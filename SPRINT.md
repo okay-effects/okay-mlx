@@ -141,3 +141,19 @@ are read by rows), so it does fit — what collapses is a session decoding while
   is sized to ~400 ms of MLX work (32 .. OKAY_MLX_SHARED_CHUNK tokens, from the chunk just measured). Why: a 512-token
   chunk at 40k depth is 1.7 s and a session decoding beside it got exactly one step a chunk — 0.4 tok/s against 30
   alone. bench/fairness.sh measures A's pieces while B is read.
+
+OUTCOME (2026-12-04, installed 22:14, branch `optimal` = master 451912f + the hot-experts ladder and the
+one-heavy-at-a-time queue from the other session's uncommitted work + the two above):
+
+- Qwen4 loads with `hot_experts: false, expert_slots: 0` and the log says so (`loaded: MLX holds 21.1 GB (0 hot
+  experts a layer)`). No `reloaded` line since — 129 of them before, each a 35.2 GB reload and the prefix cache lost.
+- Live agent traffic through the gateway is healthy: `72287 in (71926 cached), prefill 2786 ms; 229 out, 24.3 tok/s`
+  and `73421 in (72392 cached), prefill 8030 ms; 451 out, 25.5 tok/s` — the cache holds, the chunk change costs
+  nothing on a prompt that is already there.
+- Fairness, measured (`bench/fairness.sh 8090 Qwen4 20000`): session A decoded 192 tokens through B's prefill with a
+  largest gap of **123 ms**; B's first token after 74 s. Before: A got exactly one step per 1.7 s chunk (0.4 tok/s).
+- The ladder (0/64/32/16, walked by the room, the pressure and the last decode's tok/s) is in and tested, and for
+  Qwen4 it is inert on purpose — there are no hot experts to walk. It serves Qwen3.5/3.6.
+- What is NOT fixed, and is not in okay-mlx: a 35.2 GB model on a 36 GB machine still pages. mlx-scala's `Qwen4Load`
+  maps every expert and has no `ExpertCache` (Qwen35 has one), so the 12.8 GB of n-gram tables and the experts are
+  read through the file map at every step. That is a mlx-scala change (`feature/qwen4`), owned by another session.
