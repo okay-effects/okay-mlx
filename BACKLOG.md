@@ -8,6 +8,11 @@
   not only the log.
 - **Runtime memory knobs**: `OKAY_MLX_CACHE_GB` / `OKAY_MLX_PREFIX_GB` changeable through a control route without a
   restart (FreeToken's elastic re-allocation, `server/control_api.py`); pools' occupancy in a stats route.
+- **A guest beside a 35B never loads**: `Switching.guestFor` wants half the loaded model's size *and* 8 GB *and*
+  `OKAY_MLX_GUEST_MARGIN_GB` (4) of room ~6.5 GB free; Qwen4 leaves 1.6–8.4 GB, so a small model named by a request
+  (a title, a summary on the 4B) still switches the big one out — 236 loads of the 4B, 0 guests in the log. A guest
+  smaller than the margin should count against the margin, not the free room: a 2.4 GB 4B beside Qwen4 costs a page
+  cache's worth, not a switch's ten minutes of prefill.
 - **Panel: downloads queued** — several downloads at once, a queue view, pause; now one at a time.
 - **Panel: per-client default model** — which model each client (Claude Code, opencode) gets when it names none;
   now the one in memory. Needs the client known in `Switching.wanted` (see SPRINT live-work's ThreadLocal).
