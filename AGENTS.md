@@ -41,3 +41,14 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
   Why: opencode/rozum/okay-agent small requests on a 4B model unloaded Qwen4 with 100k tokens cached — ten minutes of
   prefill again. A request for another model than the loaded one is logged with the name asked and the client.
 - Qwen4 snapshots are big (~24 KB a token): the service runs with `OKAY_MLX_PREFIX_GB=4` (LaunchAgent plist).
+
+## The room for a request (2026-12-04)
+
+- `Switching.awaitRoom` (`hold`): a request estimated at `OKAY_MLX_GATE_TOKENS` (8k, text/4) or more, arriving while
+  generations run and the room short of `Memory.reserve` (OKAY_MLX_RESERVE_GB, 3 GB) for each of them
+  (`Memory.roomFor`), waits — they let end; `OKAY_MLX_GATE_SECONDS` (300) and it starts anyway, logged. Why: two
+  117k-token opencode streams on Qwen4-35B-oQ4e (32.8 GB in a 36 GB machine) gave 0.2–0.6 tok/s each, one gives 31;
+  a request under the gate never waits (a title between an agent's steps), nor does a lone one.
+- The idle thread fits memory every 30 s with nothing running: `slotsWanted` drops 64 → 32 hot experts the moment the
+  room is under half the model, and grows back only after ten easy minutes (64 → 32 → 64 each quiet second was what
+  kept Qwen4 paging).

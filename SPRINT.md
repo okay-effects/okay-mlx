@@ -97,3 +97,30 @@ and the machine's memory a third. In order (the work is in mlx-scala; okay-mlx t
 - [ ] **a missing expert skipped** (an approximation, LAST and only measured) — no wait at all: a pick not in the
   slots left out and the rest's weights renormalized. Only after its quality is measured against the whole model on
   the teacher's tasks; never where exactness is the point.
+
+## The room for a request (2026-12-04, the owner: "чтобы qwen4 оптимально работал и динамически подстраивался")
+
+Qwen4-35B-oQ4e is 32.8 GB on a 36 GB machine: 64 hot experts a layer hold ~21 GB, and a prompt's prefill brings the
+mapped experts' pages in whole (mlx-scala's `ExpertCache` doc), so a generation's peak is the whole model (35.3 GB
+measured). One stream of 30–100k tokens: 31–34 tok/s, prefill 10–20 s (51 675 completions in the log). Two of them
+(two opencode sessions, 117k each): room 1.6 GB, both at 0.2–0.6 tok/s, a prefill of 115k tokens 798 s.
+`fitMemory` runs only when a request arrives and nothing runs, so the collapse held for hours; the model was back on
+64 hot experts the first quiet second.
+
+- [~] **a heavy request waits for the room** — `Switching.hold`: before a generation joins one running, wait while
+  `room < reserve × (running + 1)` (`OKAY_MLX_RESERVE_GB` 3: a 35B's KV ~20 KB a token and a prefill's buffers), a
+  request estimated under `OKAY_MLX_GATE_TOKENS` (8k, text/4) never waiting — a title must not queue behind an agent;
+  `OKAY_MLX_GATE_SECONDS` (300) then it starts anyway, logged. Done when: two 117k-token requests to Qwen4 give one at
+  31 tok/s and one waiting (the log says who, the room, the need), no request under the gate waits, an idle gateway
+  starts at once; `MemorySuite` on the pure decision.
+  OUTCOME 2026-12-04 (the branch `adaptive-memory`, a 0.8B model on port 8095, `OKAY_MLX_RESERVE_GB=100` to force the
+  gate): three requests, a 10k-token one alone, a 30-char one, a second 10k one — the lone heavy one started at once
+  (2.7 s), the small one ran between its steps (1.3 s), the second heavy one logged "waits for room: 12.4 GB free, 2
+  generation(s) …, 300.0 GB wanted" and started when the first ended (3.6 s). Two heavy ones together: 1.8 s and 1.2 s
+  serialized, the second hitting the prefix cache. MemorySuite 7 tests, the machine's own weather ones included.
+  NOT YET LIVE on Qwen4 — the other session holds the model; the numbers above are the 0.8B's.
+- [~] **32 hot experts, not 64, when the room is under half the model** (carried from the other session's uncommitted
+  change) — and measured: 8 completions on Qwen4 at 32 hot experts give 32.7 tok/s decode on 30–100k prompts (105 at
+  64: 31.7) and 6.2 s prefill (20.4) — no loss, and the collapse to 0.3 tok/s when two big prompts met is what the
+  gate above prevents. The idle thread now fits memory too, so the drop happens without waiting for a request.
+

@@ -163,12 +163,38 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         (g, r)
       case None =>
         ensure(w, a)
+        // a heavy request on a model that does not fit whole: it waits for the ones running to end, rather than page
+        // with them (two 117k-token streams on Qwen4: 0.3 tok/s each; one: 31)
+        awaitRoom(ask, client, current.nn)
         if running.isEmpty then fitMemory()
         used = System.nanoTime(); trimmed = false
         val r = Running(name, client)
         running += r
         (current.nn, r)
   }
+
+  /** THE ROOM WAIT: a heavy request (`Memory.heavy`) while generations run and the room does not hold its
+   * reservation and theirs (`Memory.roomFor`), waits — the ones running let end. A request under the gate never
+   * waits, nor does one alone (nothing to compete with); `OKAY_MLX_GATE_SECONDS` (300) and it starts anyway,
+   * logged. Called holding the lock: `wait` gives it up, a released generation wakes this one. */
+  private def awaitRoom(ask: Ask, client: String, model: MlxBackend): Unit =
+    if running.nonEmpty && Memory.heavy(ask) && !Memory.roomFor(Memory.room, running.size, Memory.reserve) then
+      val reserve = Memory.reserve
+      val need = reserve * (running.size + 1)
+      val deadline = System.nanoTime() + Switching.gateSeconds * 1000000000L
+      var said = 0L
+      // the ones running let end: alone, nothing to compete with (waiting on the room itself would hold a lone request)
+      def short = running.nonEmpty && !Memory.roomFor(Memory.room, running.size, reserve)
+      while short && System.nanoTime() < deadline do
+        used = System.nanoTime() // waiting is being asked for: the idle unload must not take the model from under it
+        if System.nanoTime() - said > 15L * 1000000000L then
+          said = System.nanoTime()
+          System.err.println(f"[Info] $client waits for room: ${Memory.room / 1e9}%.1f GB free, " +
+            f"${running.size} generation(s) on ${model.name}, ${need / 1e9}%.1f GB wanted")
+        wait(1000)
+      if short then
+        System.err.println(f"[Warn] $client starts with ${Memory.room / 1e9}%.1f GB free, " +
+          f"${running.size} generation(s) on ${model.name}, ${need / 1e9}%.1f GB wanted")
 
   /** a model (`<repo>` or `<repo>+<adapter>`) in memory now — or loaded again (`reload`: its settings read anew) */
   def switchTo(model: String, reload: Boolean): Either[String, String] =
@@ -215,6 +241,14 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           val freed = current.nn.trim()
           if freed > (64L << 20) then
             System.err.println(f"[Info] a pause: ${freed / 1e9}%.2f GB of MLX's buffers given back")
+      }
+      // the room shrank while requests ran (fitMemory runs only when a request arrives and nothing runs): fitted at
+      // the first quiet second, no request needed — 64 hot experts of a 35 GB model on a 36 GB machine leave the room
+      // to nobody, and the next two requests page each other (2026-12-04)
+      synchronized {
+        if running.isEmpty && !switching && current != null && current.nn.mixture &&
+            System.nanoTime() - used > Switching.pause then
+          try fitMemory() catch case e: Exception => System.err.println(s"[Warn] fitting memory: ${e.getMessage}")
       }
       val after = Settings.unloadAfter
       synchronized {
@@ -271,8 +305,6 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       // use real room (not roomWith) to decide slots — the model's own memory shouldn't count as available
       val realRoom = Memory.room
       val want = Memory.slotsWanted(c.slots, c.bytes, realRoom, p, System.nanoTime() - changed)
-      System.err.println(f"[Debug] fitMemory: slots=${c.slots}, want=$want, realRoom=${realRoom / 1e9}%.1f GB, " +
-        f"bytes=${c.bytes / 1e9}%.1f GB, pressure=$p")
       if want != c.slots then
         // in place when the model can (mlx-scala's reslot: the weights stay mapped, the prefixes and the adapter
         // hold — seconds, not a reload of 20 GB and the cache lost); else reloaded
@@ -353,6 +385,8 @@ object Switching:
   val abandoned: Long = 60L * 1000 * 1000 * 1000
   /** nothing generating for this long: a pause, MLX's buffers kept for reuse given back */
   val pause: Long = 60L * 1000 * 1000 * 1000
+  /** a heavy request waits for the room this long, then starts anyway (OKAY_MLX_GATE_SECONDS, 300) */
+  def gateSeconds: Long = sys.env.get("OKAY_MLX_GATE_SECONDS").flatMap(_.toLongOption).getOrElse(300L)
 
   /** THE IDLE RESTART: whether this process gives its memory back by exiting after an idle unload — when launchd
    * runs it as the service (it starts it again at once: KeepAlive), or OKAY_MLX_RECYCLE=1; OKAY_MLX_RECYCLE=0 never */

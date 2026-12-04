@@ -109,6 +109,27 @@ class MemorySuite extends munit.FunSuite:
   test("a mixture of experts, or not, by its config"):
     for dir <- Models.snapshot("mlx-community/Qwen3.6-35B-A3B-4bit") do assert(Memory.mixture(dir))
     for dir <- Models.snapshot("mlx-community/Qwen3.5-9B-MLX-4bit") do assert(!Memory.mixture(dir))
+  test("hot 64 and the room under half the model: 32 at once (Qwen4's state on 2026-12-04)"):
+    val qwen4 = 35 * gb
+    assertEquals(Memory.slotsWanted(64, qwen4, 16 * gb, 1, 30 * minute), 32)
+    assertEquals(Memory.slotsWanted(64, qwen4, 30 * gb, 4, 30 * minute), 32)
+    // 32 and the room between half and a fifth short: it stays 32 (no room to grow into)
+    assertEquals(Memory.slotsWanted(32, qwen4, 30 * gb, 1, 30 * minute), 32)
+  test("the room for a generation: its own reservation and those of the ones running"):
+    val reserve = 3 * gb
+    assert(Memory.roomFor(3 * gb, 0, reserve))
+    assert(!Memory.roomFor(2 * gb, 0, reserve))
+    assert(Memory.roomFor(6 * gb, 1, reserve))
+    // one 117k-token stream on Qwen4 leaves 3.5 GB: a second heavy one waits rather than page with it
+    assert(!Memory.roomFor(35L * gb / 10, 1, reserve))
+  test("a request's size, from its text: heavy from the gate on, the tools counted"):
+    import okay.effects.json.Json
+    def ask(chars: Int) = Ask(Vector(Json.obj("role" -> Json.Str("user"), "content" -> Json.Str("x" * chars))))
+    assert(!Memory.heavy(ask(1000)), s"${Memory.estimated(ask(1000))} tokens estimated")
+    assert(Memory.heavy(ask(40000)), s"${Memory.estimated(ask(40000))} tokens estimated")
+    val withTools = Ask(Vector(Json.obj("role" -> Json.Str("user"), "content" -> Json.Str("hi"))),
+      tools = Vector(Json.obj("name" -> Json.Str("t"), "description" -> Json.Str("y" * 60000))))
+    assert(Memory.heavy(withTools))
 
 /** the chat template's arguments: the past think blocks kept, so a prompt's beginning stays (the prefix cache) */
 class KwargsSuite extends munit.FunSuite:

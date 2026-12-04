@@ -2,6 +2,7 @@ package okay.mlx
 
 import java.nio.file.{Files, Path}
 import okay.effects.json.Json
+import okay.llm.Ask
 
 /** THE MACHINE'S MEMORY, as it bears on a model: macOS's pressure (1 normal, 2 warning, 4 critical) and the share
  * free. A mixture of experts mapped whole, under pressure, pages its experts in and out — Metal brings a layer's
@@ -33,8 +34,29 @@ object Memory:
    * reads the mapped experts whole: 8.5 s for 500 tokens on 2.7k cached, whole 0.4 s; decode 10 against 110 tok/s) */
   def slotsWanted(now: Int, bytes: Long, room: Long, pressure: Int, sinceNanos: Long): Int =
     if now == 0 then slotsFor(bytes, room, pressure)
+    // half its size gone to others: 32, at once (hot, and the room shrank under it: 64 -> 32 -> 64 and back each
+    // quiet second was what kept Qwen4 paging — 2026-12-04)
+    else if pressure >= 4 || room < bytes / 2 then 32
     else if pressure == 1 && room > bytes + bytes / 5 && sinceNanos > 10L * 60 * 1000 * 1000 * 1000 then 0
     else now
+
+  /** A GENERATION'S RESERVATION: the room it needs besides the weights — its context's KV (the hybrid models keep it
+   * in one layer of four: ~20 KB a token on a 35B, ~24 KB Qwen4's snapshots), a prefill's buffers —
+   * OKAY_MLX_RESERVE_GB (3). Two of them on a model that does not fit page each other: 0.3 tok/s for both against 31
+   * for one */
+  def reserve: Long = gigabytes("OKAY_MLX_RESERVE_GB", 3.0)
+
+  /** whether a request may start now: the room for its own reservation and those of the generations running */
+  def roomFor(room: Long, running: Int, reserve: Long): Boolean = room >= reserve * (running + 1)
+
+  /** a request's prompt as tokens, roughly: its messages' and tools' text, four characters a token — over-estimated
+   * on purpose (a request that waits a little loses less than two that page each other) */
+  def estimated(ask: Ask): Int = (ask.messages.map(_.toString.length).sum + ask.tools.map(_.toString.length).sum) / 4
+
+  /** a request heavy enough to wait for the room: OKAY_MLX_GATE_TOKENS (8000) — under it never (a title, a summary
+   * while an agent works: it runs between the steps of the one there, its prefill a second) */
+  def heavy(ask: Ask): Boolean = estimated(ask) >= gateTokens
+  def gateTokens: Int = sys.env.get("OKAY_MLX_GATE_TOKENS").flatMap(_.toIntOption).getOrElse(8000)
 
   /** a size set in gigabytes by a variable, else `default`; bytes */
   def gigabytes(variable: String, default: Double): Long =
