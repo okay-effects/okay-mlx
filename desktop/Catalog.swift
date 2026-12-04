@@ -4,7 +4,7 @@ import SwiftUI
 /// Models found on Hugging Face (spec §3.1): one request to the hub's model list with each model's config and
 /// parameter counts expanded, the architectures okay-mlx runs kept, each with its size in memory.
 enum Catalog {
-    static let supported: Set<String> = ["qwen3", "qwen3_5", "qwen3_5_moe"]
+    static let supported: Set<String> = ["qwen3", "qwen3_5", "qwen3_5_moe", "qwen4_moe"]
 
     struct Found: Identifiable, Sendable, Hashable {
         let id: String

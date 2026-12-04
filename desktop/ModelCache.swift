@@ -31,7 +31,7 @@ enum ModelCache {
     static func validate(_ snapshot: URL) throws {
         let config = try json(snapshot.appending(path: "config.json"))
         guard let type = config["model_type"] as? String,
-              ["qwen3", "qwen3_5", "qwen3_5_moe"].contains(type) else {
+              ["qwen3", "qwen3_5", "qwen3_5_moe", "qwen4_moe"].contains(type) else {
             throw InstallFailure(String(localized: "This model architecture is not supported by okay-mlx."))
         }
         let tokenizer = snapshot.appending(path: "tokenizer.json")

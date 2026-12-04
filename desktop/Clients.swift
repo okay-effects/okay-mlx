@@ -156,7 +156,9 @@ struct OpenCode: Sendable {
         let inner = indent + "  "
         let entries = models.map { model -> String in
             var fields = ["\"name\": \(quoted(model.title + " (okay-mlx)"))", "\"tool_call\": true"]
-            if let context = model.context {
+            // a model's own window can be far past what a machine holds (Qwen4: 1M): opencode is told at most 256k,
+            // so it compacts a session before it grows past what the KV caches and the memory allow
+            if let context = model.context.map({ min($0, 262_144) }) {
                 fields.append("\"limit\": { \"context\": \(context), \"output\": \(min(32768, context / 4)) }")
             }
             return "\(inner)  \(quoted(model.id)): { \(fields.joined(separator: ", ")) }"
