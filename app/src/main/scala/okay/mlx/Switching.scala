@@ -4,7 +4,10 @@ import okay.llm.{Ask, Llm, Timing}
 import mlx.llm.Models
 
 /** MODELS BY REQUEST: the model a request names — a repository in the HuggingFace cache that loads
- * (`mlx-community/Qwen3.5-9B-MLX-4bit`) — loaded in place of the one there, ONE in memory at a time; any other name
+ * (`mlx-community/Qwen3.5-9B-MLX-4bit`) — loaded in place of the one there, ONE in memory at a time — but a SMALL one
+ * (at most half the size of the one there, 8 GB, with the room for it) is loaded BESIDE it as a GUEST: a title
+ * request on a 4B model must not unload a 35B model with 100k tokens of conversation cached (its prefixes lost: ten
+ * minutes to compute them again); any other name
  * (Claude Code's `claude-…`, rozum's `claude-rozum-…` for its small requests) the one there now, so those never
  * switch it. A switch waits for the generations on the old model to end — one with no token asked for a minute
  * (its client gone) closed — then frees the old model before loading the new. All on one MLX thread.
@@ -14,6 +17,9 @@ import mlx.llm.Models
  * minutes with nothing asked; its state read without waiting for a load (`state`) */
 final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThread.shared) extends Llm.Backend:
   private var current: MlxBackend | Null = null
+  // a small model beside `current` (see above), unloaded after its own idle time; its requests do not keep `current` busy
+  private var guest: MlxBackend | Null = null
+  @volatile private var guestUsed = System.nanoTime()
   // the model to load when none is: the one there last (and its adapter)
   @volatile private var last: (String, Option[String]) = (first, None)
   private val running = scala.collection.mutable.LinkedHashSet.empty[Running]
@@ -40,16 +46,17 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         System.err.println(s"[Warn] $first did not load: ${e.getMessage}")
         null
 
-  private def load(repo: String, hot: Option[Int] = None): MlxBackend =
+  private def load(repo: String, hot: Option[Int] = None, asGuest: Boolean = false): MlxBackend =
     val dir = Models.snapshot(repo).getOrElse(sys.error(s"$repo is not in the HuggingFace cache"))
-    System.err.println(s"[Info] loading $repo")
+    System.err.println(s"[Info] loading $repo" + (if asGuest then " (a guest)" else ""))
     loading = Some(repo)
     try
-      changed = System.nanoTime()
+      if !asGuest then changed = System.nanoTime()
       val b = MlxBackend.open(repo, dir, mlx, hot)
       System.err.println(f"[Info] $repo loaded: MLX holds ${mlx(_root_.mlx.Mlx.activeMemory) / 1e9}%.1f GB")
-      last = (repo, b.adapter)
-      snapshot = Switching.Loaded(repo, b.adapter, b.bytes, b.mixture, b.slots, System.currentTimeMillis())
+      if !asGuest then
+        last = (repo, b.adapter)
+        snapshot = Switching.Loaded(repo, b.adapter, b.bytes, b.mixture, b.slots, System.currentTimeMillis())
       b
     finally loading = None
 
@@ -61,6 +68,39 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       current = null
       snapshot = null
       System.err.println(f"[Info] ${c.name} closed: MLX holds ${mlx(_root_.mlx.Mlx.activeMemory) / 1e9}%.1f GB")
+
+  private def freeGuest(): Unit =
+    val g = guest
+    if g != null then
+      guest = null
+      g.close()
+      System.err.println(f"[Info] guest ${g.name} closed: MLX holds ${mlx(_root_.mlx.Mlx.activeMemory) / 1e9}%.1f GB")
+
+  /** the guest for a request naming `w` (no adapter) while `current` is another model: the one there, or one loaded now
+   * when it is small and the room allows; none when the request should switch `current` instead. Called holding the lock */
+  private def guestFor(w: String, a: Option[String]): Option[MlxBackend] =
+    val c = current
+    if c == null || Switching.guestsOff || a.nonEmpty || (w == c.name && a == c.adapter) then None
+    else if guest != null && guest.nn.name == w then Some(guest.nn)
+    else
+      val bytes = Models.snapshot(w).map(Memory.bytes).getOrElse(Long.MaxValue)
+      val room = Memory.room
+      val ok = !switching && bytes <= c.bytes / 2 && bytes <= (8L << 30) && room >= bytes + Switching.guestMargin && Memory.pressure < 2
+      if !ok then
+        System.err.println(f"[Info] $w (${bytes / 1e9}%.1f GB) is not a guest beside ${c.name} " +
+          f"(${c.bytes / 1e9}%.1f GB; room ${room / 1e9}%.1f GB, pressure ${Memory.pressure}): it takes its place")
+        None
+      else
+        freeGuest()
+        try
+          val b = load(w, asGuest = true)
+          guest = b
+          guestUsed = System.nanoTime()
+          System.err.println(f"[Info] guest $w beside ${c.name}: MLX holds ${mlx(_root_.mlx.Mlx.activeMemory) / 1e9}%.1f GB")
+          Some(b)
+        catch case e: Exception =>
+          System.err.println(s"[Warn] guest $w did not load: ${e.getMessage}")
+          None
 
   def name: String =
     val (m, a) = Option(snapshot).fold(last)(s => (s.model, s.adapter))
@@ -92,6 +132,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       try
         drain()
         if current == null || reload || w != current.nn.name then
+          freeGuest()
           free()
           current = load(w)
         current.nn.use(a)
@@ -107,12 +148,26 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
    * generation) until released */
   private def hold(ask: Ask): (MlxBackend, Running) = synchronized {
     val (w, a) = wanted(ask)
-    ensure(w, a)
-    if running.isEmpty then fitMemory()
-    used = System.nanoTime(); trimmed = false
-    val r = Running(name, Option(Switching.client.get).getOrElse("?"))
-    running += r
-    (current.nn, r)
+    val client = Option(Switching.client.get).getOrElse("?")
+    // who asks for another model than the one there: the name asked, the client, what runs (a switch loses the
+    // prefixes of the model unloaded: with 100k tokens of an agent's conversation, ten minutes to compute again)
+    val c0 = current
+    if c0 != null && (w != c0.name || a != c0.adapter) then
+      System.err.println(s"[Info] request for $w${a.fold("")("+" + _)} (named: ${ask.model.getOrElse("-")}, client: $client) " +
+        s"while ${c0.name} is loaded and ${running.size} generation(s) run")
+    guestFor(w, a) match
+      case Some(g) =>
+        guestUsed = System.nanoTime()
+        val r = Running(g.name, client, onGuest = true)
+        running += r
+        (g, r)
+      case None =>
+        ensure(w, a)
+        if running.isEmpty then fitMemory()
+        used = System.nanoTime(); trimmed = false
+        val r = Running(name, client)
+        running += r
+        (current.nn, r)
   }
 
   /** a model (`<repo>` or `<repo>+<adapter>`) in memory now — or loaded again (`reload`: its settings read anew) */
@@ -131,6 +186,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     if running.nonEmpty && !force then Left(s"${running.size} generation(s) running")
     else
       running.toVector.foreach(_.abandon())
+      freeGuest()
       free()
       Right(())
   }
@@ -161,6 +217,12 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
             System.err.println(f"[Info] a pause: ${freed / 1e9}%.2f GB of MLX's buffers given back")
       }
       val after = Settings.unloadAfter
+      synchronized {
+        if guest != null && after > 0 && !switching && !running.exists(_.onGuest) &&
+            System.nanoTime() - guestUsed > after * 60L * 1000 * 1000 * 1000 then
+          System.err.println(s"[Info] nothing asked of the guest ${guest.nn.name} for $after min: it is unloaded")
+          freeGuest()
+      }
       if after > 0 && current != null && System.nanoTime() - used > after * 60L * 1000 * 1000 * 1000 then
         synchronized {
           if running.isEmpty && !switching && current != null then
@@ -206,7 +268,11 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           s"${c.name} may page")
       warned = tight
     else if Settings.expertSlotsSet(c.name).isEmpty then
-      val want = Memory.slotsWanted(c.slots, c.bytes, room, p, System.nanoTime() - changed)
+      // use real room (not roomWith) to decide slots — the model's own memory shouldn't count as available
+      val realRoom = Memory.room
+      val want = Memory.slotsWanted(c.slots, c.bytes, realRoom, p, System.nanoTime() - changed)
+      System.err.println(f"[Debug] fitMemory: slots=${c.slots}, want=$want, realRoom=${realRoom / 1e9}%.1f GB, " +
+        f"bytes=${c.bytes / 1e9}%.1f GB, pressure=$p")
       if want != c.slots then
         // in place when the model can (mlx-scala's reslot: the weights stay mapped, the prefixes and the adapter
         // hold — seconds, not a reload of 20 GB and the cache lost); else reloaded
@@ -228,7 +294,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           snapshot = snapshot.nn.copy(adapter = a)
 
   /** a generation going on: its model and client, its prompt (and how much a cache gave), its tokens so far */
-  private final class Running(val model: String, val client: String):
+  private final class Running(val model: String, val client: String, val onGuest: Boolean = false):
     val started: Long = System.nanoTime()
     @volatile var tokens = 0
     @volatile var prompt = -1
@@ -239,7 +305,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     @volatile var generation: Llm.Generation | Null = null
     def release(): Unit = Switching.this.synchronized {
       running -= this
-      used = System.nanoTime(); trimmed = false
+      if onGuest then guestUsed = System.nanoTime()
+      else { used = System.nanoTime(); trimmed = false }
       Switching.this.notifyAll() }
     def abandon(): Unit =
       val g = generation
@@ -277,6 +344,11 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         r.release()
 
 object Switching:
+  /** OKAY_MLX_GUESTS=0: a request for another model always takes the place of the one loaded (no guest beside it) */
+  def guestsOff: Boolean = sys.env.get("OKAY_MLX_GUESTS").contains("0")
+  /** the room a guest leaves free beside its own size (OKAY_MLX_GUEST_MARGIN_GB, 4 GB) */
+  def guestMargin: Long = Memory.gigabytes("OKAY_MLX_GUEST_MARGIN_GB", 4.0)
+
   /** a generation with no token asked for this long: its client gone */
   val abandoned: Long = 60L * 1000 * 1000 * 1000
   /** nothing generating for this long: a pause, MLX's buffers kept for reuse given back */

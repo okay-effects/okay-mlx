@@ -31,3 +31,13 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
   `generation.done`; opencode ≥ 2.3 (`experimental.mcp_events`) sleeps on them; the machine an effect (`Gauge`).
 - The desktop app (`desktop/`, SwiftUI, `desktop/build.sh`) manages models over these and the files: the HF cache,
   `~/.config/okay-mlx/models.json`, the LaunchAgent's MLX_MODEL, and opencode's provider (OpenChamber).
+
+## Guests (2026-12-04)
+
+- `Switching` keeps ONE model, except a SMALL one named by a request: at most half the size of the one loaded and 8 GB,
+  with `OKAY_MLX_GUEST_MARGIN_GB` (4) of room, pressure < 2 — it is loaded BESIDE it as a guest (`guestFor`), serves its
+  own requests, is unloaded after its own idle time (`Settings.unloadAfter`; its requests do not keep the main model
+  busy) and with the main one (`ensure` of another main model, `unload`). `OKAY_MLX_GUESTS=0`: always switch as before.
+  Why: opencode/rozum/okay-agent small requests on a 4B model unloaded Qwen4 with 100k tokens cached — ten minutes of
+  prefill again. A request for another model than the loaded one is logged with the name asked and the client.
+- Qwen4 snapshots are big (~24 KB a token): the service runs with `OKAY_MLX_PREFIX_GB=4` (LaunchAgent plist).
