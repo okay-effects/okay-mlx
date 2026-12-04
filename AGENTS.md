@@ -64,3 +64,14 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
   400 ms of MLX work (32 .. OKAY_MLX_SHARED_CHUNK tokens, measured chunk by chunk). A 512-token chunk at 40k depth is
   1.7 s, and a session decoding beside it got exactly one step a chunk — 0.4 tok/s against 30 alone.
 
+
+## The ladder, and what Qwen4 is not (2026-12-04)
+
+- `Memory.slotsWanted` walks `ladder` (0 → 64 → 32 → 16) one step at a time: the room under `reserve`, the pressure
+  up, or a last decode under `slow` (3 tok/s) walks it down at once; ten easy minutes at `fast` (20 tok/s) and room
+  to spare walk it up. `fitMemory` acts on a generation's measurement once (`judgedAt`), so one slow decode does not
+  walk the whole ladder down.
+- A mixture whose loader maps every expert has NO hot experts to walk: `Memory.hotExperts` says which those are
+  (everything but `qwen4_moe`), `MlxBackend.hot` carries it, and `fitMemory` treats such a model as dense — a warning
+  under pressure, never a reload. Before, every fit asked for 32/64 slots, `reslot` said no, and the gateway reloaded
+  35.2 GB and dropped the prefix cache to change nothing.
