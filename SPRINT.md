@@ -124,3 +124,20 @@ measured). One stream of 30–100k tokens: 31–34 tok/s, prefill 10–20 s (51 
   64: 31.7) and 6.2 s prefill (20.4) — no loss, and the collapse to 0.3 tok/s when two big prompts met is what the
   gate above prevents. The idle thread now fits memory too, so the drop happens without waiting for a request.
 
+
+## Qwen4 on this machine (2026-12-04, the owner: "оптимизировать okay-mlx для qwen4")
+
+Measured on the 36 GB M4 Max with the gateway serving Qwen4-35B-oQ4e: prefill 191 tok/s and decode 30–37 tok/s for
+one session; two long ones batched at 0.3–0.4 tok/s. The model's trunk is ~20.6 GB mapped (the 12.8 GB n-gram tables
+are read by rows), so it does fit — what collapses is a session decoding while another's prompt is read.
+
+- [x] **Qwen4 keeps no hot experts, and is never reloaded for a slot count** — `Memory.hotExperts` (a mixture whose
+  loader maps every expert: everything but `qwen4_moe`), `MlxBackend.hot`, `Switching.Loaded.hot`; `fitMemory` treats
+  a non-hot mixture as dense — a warning under pressure, no reload. Why: `Qwen4Load` ignores `expertSlots`, so
+  `reslot` always said no and every fit reloaded 35.2 GB and dropped the prefix cache to change nothing (129
+  "reloaded" lines in the log). MemorySuite: hot for Qwen3.6's mixture, not for Qwen4's. `/admin/status`:
+  `"hot_experts"` beside `"mixture"`.
+- [x] **A chunk yields** — `MlxBackend.chunkTargetMs` (OKAY_MLX_CHUNK_MS, 400): while others are going a prompt's chunk
+  is sized to ~400 ms of MLX work (32 .. OKAY_MLX_SHARED_CHUNK tokens, from the chunk just measured). Why: a 512-token
+  chunk at 40k depth is 1.7 s and a session decoding beside it got exactly one step a chunk — 0.4 tok/s against 30
+  alone. bench/fairness.sh measures A's pieces while B is read.

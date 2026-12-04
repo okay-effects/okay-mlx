@@ -46,7 +46,7 @@ object Admin:
     val st = sw.state
     val loaded = st.loaded.fold(Json.Null: Json)(l => Json.obj("model" -> s(l.model),
       "adapter" -> l.adapter.fold(Json.Null: Json)(s), "bytes" -> n(l.bytes), "mixture" -> Json.Bool(l.mixture),
-      "expert_slots" -> n(l.slots), "since" -> n(l.since)))
+      "hot_experts" -> Json.Bool(l.hot), "expert_slots" -> n(l.slots), "since" -> n(l.since)))
     val last = st.lastTiming.fold(Json.Null: Json) { (t, at) =>
       Json.obj("prompt_tokens" -> n(t.promptTokens), "cached_tokens" -> n(t.cachedTokens),
         "prefill_ms" -> n(t.prefillNanos / 1000000), "tokens" -> n(t.tokens),

@@ -52,3 +52,15 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
 - The idle thread fits memory every 30 s with nothing running: `slotsWanted` drops 64 → 32 hot experts the moment the
   room is under half the model, and grows back only after ten easy minutes (64 → 32 → 64 each quiet second was what
   kept Qwen4 paging).
+
+## Qwen4 keeps no hot experts; a chunk yields (2026-12-04)
+
+- `Memory.hotExperts`: hot experts exist only where mlx-scala's `ExpertCache` serves them — Qwen3.5/3.6's mixture.
+  Qwen4's loader ignores `expertSlots` (`Qwen4Load` maps every expert), so `MlxBackend` loads it whole, `Loaded.hot` is
+  false and `fitMemory` treats it as dense: a warning under pressure, never a reload. Before: every fit asked for
+  32/64 slots, `reslot` said no, and the gateway reloaded 35.2 GB and dropped the prefix cache to change nothing
+  (129 "reloaded" lines in the service's log). `Admin`'s `/admin/status` says `"hot_experts"` beside `"mixture"`.
+- `MlxBackend.chunkTargetMs` (OKAY_MLX_CHUNK_MS, 400): while other requests are going a prompt's chunk shrinks to about
+  400 ms of MLX work (32 .. OKAY_MLX_SHARED_CHUNK tokens, measured chunk by chunk). A 512-token chunk at 40k depth is
+  1.7 s, and a session decoding beside it got exactly one step a chunk — 0.4 tok/s against 30 alone.
+

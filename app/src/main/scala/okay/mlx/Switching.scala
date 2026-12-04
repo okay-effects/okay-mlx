@@ -56,7 +56,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       System.err.println(f"[Info] $repo loaded: MLX holds ${mlx(_root_.mlx.Mlx.activeMemory) / 1e9}%.1f GB")
       if !asGuest then
         last = (repo, b.adapter)
-        snapshot = Switching.Loaded(repo, b.adapter, b.bytes, b.mixture, b.slots, System.currentTimeMillis())
+        snapshot = Switching.Loaded(repo, b.adapter, b.bytes, b.mixture, b.hot, b.slots, System.currentTimeMillis())
       b
     finally loading = None
 
@@ -246,7 +246,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       // the first quiet second, no request needed — 64 hot experts of a 35 GB model on a 36 GB machine leave the room
       // to nobody, and the next two requests page each other (2026-12-04)
       synchronized {
-        if running.isEmpty && !switching && current != null && current.nn.mixture &&
+        if running.isEmpty && !switching && current != null && current.nn.hot &&
             System.nanoTime() - used > Switching.pause then
           try fitMemory() catch case e: Exception => System.err.println(s"[Warn] fitting memory: ${e.getMessage}")
       }
@@ -288,15 +288,15 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
 
   /** MEMORY AS IT IS NOW, before a request: a mixture of experts whole under pressure put on its hot experts alone;
    * hot, and memory easy again for ten minutes, whole again — IN PLACE (mlx-scala's reslot: no reload, the prefixes
-   * kept), a reload only for a model that cannot — unless the owner set its hot experts. A dense model under
-   * pressure: a warning (nothing to keep apart) */
+   * kept), a reload only for a model that cannot — unless the owner set its hot experts. A model that keeps no hot
+   * experts (Qwen4 maps every expert) is treated as dense: under pressure it may page, and a warning says so. */
   private def fitMemory(): Unit =
     val c = current.nn
     val p = Memory.pressure
     // the model's own memory counted as its room (a reload frees it first)
     val room = Memory.roomWith(Memory.room, mlx(_root_.mlx.Mlx.activeMemory), c.bytes)
     val tight = p >= 2 || room < c.bytes + c.bytes / 10
-    if !c.mixture then
+    if !c.hot then
       if tight && !warned then
         System.err.println(f"[Warn] memory: room ${room / 1e9}%.1f GB for ${c.bytes / 1e9}%.1f, pressure $p: " +
           s"${c.name} may page")
@@ -414,10 +414,10 @@ object Switching:
         Some(m).filter(_.nonEmpty)
     catch case _: Exception => None
 
-  /** the model in memory: its name, adapter, weights' bytes, whether a mixture of experts and its hot experts a
-   * layer (0: whole), when it loaded (ms since the epoch) */
-  final case class Loaded(model: String, adapter: Option[String], bytes: Long, mixture: Boolean, slots: Int,
-      since: Long)
+  /** the model in memory: its name, adapter, weights' bytes, whether a mixture of experts, whether it keeps HOT
+   * experts at all (Qwen4 maps them all: no slot count to fit), its hot experts a layer (0: whole), when it loaded */
+  final case class Loaded(model: String, adapter: Option[String], bytes: Long, mixture: Boolean, hot: Boolean,
+      slots: Int, since: Long)
   /** `loaded`: none when unloaded; `last`: the model the next request loads by default; `loading`: one loading now;
    * `held`: MLX's active memory (bytes, -1 when the MLX thread is busy); the last generation's timing and when */
   /** the client of the request this thread serves (`Main` sets it from the request's User-Agent): the gateway runs a

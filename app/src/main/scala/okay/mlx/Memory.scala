@@ -75,3 +75,15 @@ object Memory:
       val t = j.field("text_config").getOrElse(j)
       t.field("num_experts").exists(_.int > 0)
     }
+
+  /** a model's architecture (config.json's model_type), "" when it has none */
+  def modelType(dir: Path): String =
+    val f = dir.resolve("config.json")
+    if !Files.exists(f) then ""
+    else Json.fromText(Files.readString(f)).field("model_type").map(_.string).getOrElse("")
+
+  /** whether mlx-scala keeps HOT EXPERTS for it at all: its `ExpertCache` serves Qwen3.5/3.6's mixture. Qwen4's loader
+   * maps every expert and takes no slots (`Qwen4Load` ignores `expertSlots`), so asking it for some changes nothing —
+   * while the fit that asks reloads 35 GB and loses the prefix cache (129 "reloaded" lines in the service's log,
+   * 2026-12-04) */
+  def hotExperts(dir: Path): Boolean = mixture(dir) && modelType(dir) != "qwen4_moe"

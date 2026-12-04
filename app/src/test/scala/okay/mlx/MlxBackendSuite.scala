@@ -109,6 +109,11 @@ class MemorySuite extends munit.FunSuite:
   test("a mixture of experts, or not, by its config"):
     for dir <- Models.snapshot("mlx-community/Qwen3.6-35B-A3B-4bit") do assert(Memory.mixture(dir))
     for dir <- Models.snapshot("mlx-community/Qwen3.5-9B-MLX-4bit") do assert(!Memory.mixture(dir))
+  test("hot experts only for a model that keeps them: Qwen4 maps every expert and takes no slots"):
+    for dir <- Models.snapshot("mlx-community/Qwen4-35B-A3B-oQ4e-mtp") do
+      assert(Memory.mixture(dir))
+      assert(!Memory.hotExperts(dir))
+    for dir <- Models.snapshot("mlx-community/Qwen3.6-35B-A3B-4bit") do assert(Memory.hotExperts(dir))
   test("hot 64 and the room under half the model: 32 at once (Qwen4's state on 2026-12-04)"):
     val qwen4 = 35 * gb
     assertEquals(Memory.slotsWanted(64, qwen4, 16 * gb, 1, 30 * minute), 32)

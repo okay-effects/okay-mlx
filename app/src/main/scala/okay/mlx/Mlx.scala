@@ -14,7 +14,7 @@ import mlx.llm.{Adaptable, Batch, Chat, Lora, Model, PrefixCache, PrefixStore, Q
  * generation_config.json does */
 final class MlxBackend private (val name: String, model: Model, chat: Chat, defaults: Sampling, cache: PrefixCache,
     mlx: MlxBackend.OnThread, guessesSet: Int, draftsSet: Int, slotsAtLoad: Int, val mixture: Boolean,
-    val bytes: Long) extends Llm.Backend:
+    val hot: Boolean, val bytes: Long) extends Llm.Backend:
   // THE HOT EXPERTS NOW (0: all of them): changed in place by `reslot`, no reload — guesses and drafts off on them (a
   // pass of seven tokens wants up to 56 experts a layer, mostly not there)
   @volatile private var slotsNow = slotsAtLoad
@@ -109,9 +109,21 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     // THE PROMPT IN CHUNKS, each its own task on the MLX thread: other requests' tokens run between them (a long
     // prompt no longer stops every other request until it is all read) — smaller chunks while others are going
     private var prefilled = false
+    // the chunk while others are going, in tokens: kept at about `chunkTargetMs` of work (a chunk is a read of the
+    // weights and a mask over the context: its time grows with both the tokens and the depth)
+    private var chunkNow = MlxBackend.sharedChunk
     def next(): Option[String] =
       if !prefilled then
-        while mlx(session.prefillStep(if live > 1 then MlxBackend.sharedChunk else Session.chunk)) do ()
+        var more = true
+        while more do
+          if live > 1 then
+            val t = System.nanoTime()
+            more = mlx(session.prefillStep(chunkNow))
+            val ms = math.max(1.0, (System.nanoTime() - t) / 1e6)
+            if more then
+              val want = math.round(chunkNow * MlxBackend.chunkTargetMs / ms).toInt
+              chunkNow = math.max(32, math.min(MlxBackend.sharedChunk, want))
+          else more = mlx(session.prefillStep(Session.chunk))
         prefilled = true
       mlx(session.next().map { t =>
         val piece = stream.push(t)
@@ -136,8 +148,12 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     })
 
 object MlxBackend:
-  /** a prompt's chunk while other requests are going: about a third of a second of prefill on Qwen3.6-35B */
+  /** a prompt's chunk while other requests are going: about a third of a second of prefill on Qwen3.6-35B — the most
+   * a chunk may be; the chunk actually fed shrinks to `chunkTargetMs` of work (Qwen4 at 40k depth: 512 tokens is 1.7 s
+   * of the MLX thread, and a session decoding beside it got one step a chunk — 0.4 tok/s against 30 alone) */
   val sharedChunk: Int = sys.env.get("OKAY_MLX_SHARED_CHUNK").flatMap(_.toIntOption).getOrElse(512)
+  /** how long a prefill chunk may hold the MLX thread while others are going (ms) */
+  val chunkTargetMs: Double = sys.env.get("OKAY_MLX_CHUNK_MS").flatMap(_.toDoubleOption).getOrElse(400.0)
 
   /** MLX's memory after a request: what its arrays hold, what it keeps for reuse, the most it held */
   def memory(): Unit =
@@ -160,9 +176,12 @@ object MlxBackend:
       // an unaligned file aligned where it is, once (HuggingFace's blob) — OKAY_MLX_ALIGN=copy keeps it, copies it
       val mapped = !sys.env.get("OKAY_MLX_MMAP").contains("0")
       val mixture = Memory.mixture(dir)
+      // hot experts are for a model that keeps them (Qwen3.5/3.6's ExpertCache): Qwen4 maps every expert and takes
+      // no slots, so it is loaded whole — and never reloaded for a slot count that would change nothing
+      val keepsHot = Memory.hotExperts(dir)
       // the hot experts: as asked, else as the owner set them, else as the machine's memory allows
       val slots =
-        if !mapped || !mixture then 0
+        if !mapped || !keepsHot then 0
         else hot.orElse(Settings.expertSlotsSet(name))
           .getOrElse(Memory.slotsFor(Memory.bytes(dir), Memory.room, Memory.pressure))
       if slots > 0 then System.err.println(f"[Info] $name: $slots hot experts a layer (room ${Memory.room / 1e9}%.1f GB " +
@@ -182,7 +201,7 @@ object MlxBackend:
       val sampling = Settings.of(name, Sampling.of(dir))
       System.err.println(s"[Info] $name samples as $sampling")
       MlxBackend(name, model, Chat.load(dir), sampling, PrefixCache(prefixes, store), mlx,
-        Settings.guesses(name), Settings.drafts(name), slots, mixture,
+        Settings.guesses(name), Settings.drafts(name), slots, mixture, keepsHot,
         Memory.bytes(dir))
     }
 
