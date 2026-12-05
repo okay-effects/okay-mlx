@@ -64,6 +64,11 @@ object Settings:
     read().flatMap(_.field("*")).flatMap(_.field("unload_after_minutes")).map(_.int)
       .orElse(sys.env.get("OKAY_MLX_UNLOAD_AFTER").flatMap(_.toIntOption)).getOrElse(0)
 
+  /** the same for one model: its own `"unload_after_minutes"` (a model whose conversations are costly to compute again
+   * — Qwen4 at 50–110k tokens, 5–14 minutes — is kept longer), else the general one */
+  def unloadAfter(model: String): Int =
+    read().flatMap(_.field(model)).flatMap(_.field("unload_after_minutes")).map(_.int).getOrElse(unloadAfter)
+
   def read(): Option[Json] =
     val f = file
     if !Files.exists(f) then None

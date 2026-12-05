@@ -23,6 +23,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   // the model to load when none is: the one there last (and its adapter)
   @volatile private var last: (String, Option[String]) = (first, None)
   private val running = scala.collection.mutable.LinkedHashSet.empty[Running]
+  // heavy requests waiting for their turn (a hot model serves one at a time): first come first served
+  private val heavyWaiters = scala.collection.mutable.Queue.empty[Object]
   @volatile private var switching = false
   @volatile private var loading: Option[String] = None
 
@@ -32,6 +34,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   // MLX's buffers given back in this pause already (a request starts a new one)
   @volatile private var trimmed = false
   @volatile private var lastTiming: Option[(Timing, Long)] = None
+  // when a generation's measurement was already acted on (epoch ms): one slow one walks the ladder down once
+  @volatile private var judgedAt = 0L
   @volatile private var snapshot: Switching.Loaded | Null = null
 
   // the first model: a model not there (deleted since) leaves the gateway up with none loaded; none after an idle
@@ -50,10 +54,22 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     val dir = Models.snapshot(repo).getOrElse(sys.error(s"$repo is not in the HuggingFace cache"))
     System.err.println(s"[Info] loading $repo" + (if asGuest then " (a guest)" else ""))
     loading = Some(repo)
+    val found = Memory.room
     try
       if !asGuest then changed = System.nanoTime()
       val b = MlxBackend.open(repo, dir, mlx, hot)
-      System.err.println(f"[Info] $repo loaded: MLX holds ${mlx(_root_.mlx.Mlx.activeMemory) / 1e9}%.1f GB")
+      // A HOT SET TOO BIG TO KEEP: its experts in memory take room that the model's own pages then want — Qwen4's 64
+      // hot (21.1 GB of a 35.2 GB model that found 27 GB) left nothing, and a 27k-token prompt's prefill read them
+      // back from the disk for 240 s, its decode 0.4 tok/s; 32 hot (10.6 GB) gave 32 tok/s (2026-12-04). Measured
+      // after the load — the config says the file's size, not what the hot copy costs (oQ4e keeps them wider)
+      if !asGuest && hot.isEmpty then
+        val held = mlx(_root_.mlx.Mlx.activeMemory)
+        if b.mixture && b.slots > 32 && Memory.tooHot(held, found) then
+          System.err.println(f"[Warn] ${b.name}: ${b.slots} hot experts take ${held / 1e9}%.1f GB of the " +
+            f"${found / 1e9}%.1f GB it found: 32, the pages of its own experts need the room")
+          if b.reslot(32) then changed = System.nanoTime()
+      System.err.println(f"[Info] $repo loaded: MLX holds ${mlx(_root_.mlx.Mlx.activeMemory) / 1e9}%.1f GB " +
+        s"(${b.slots} hot experts a layer)")
       if !asGuest then
         last = (repo, b.adapter)
         snapshot = Switching.Loaded(repo, b.adapter, b.bytes, b.mixture, b.slots, System.currentTimeMillis())
@@ -162,39 +178,47 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         running += r
         (g, r)
       case None =>
+        val heavy = Memory.heavy(ask)
         ensure(w, a)
         // a heavy request on a model that does not fit whole: it waits for the ones running to end, rather than page
         // with them (two 117k-token streams on Qwen4: 0.3 tok/s each; one: 31)
-        awaitRoom(ask, client, current.nn)
+        awaitRoom(ask, client, current.nn, heavy)
         if running.isEmpty then fitMemory()
         used = System.nanoTime(); trimmed = false
-        val r = Running(name, client)
+        val r = Running(name, client, heavy = heavy)
         running += r
         (current.nn, r)
   }
 
-  /** THE ROOM WAIT: a heavy request (`Memory.heavy`) while generations run and the room does not hold its
-   * reservation and theirs (`Memory.roomFor`), waits — the ones running let end. A request under the gate never
-   * waits, nor does one alone (nothing to compete with); `OKAY_MLX_GATE_SECONDS` (300) and it starts anyway,
-   * logged. Called holding the lock: `wait` gives it up, a released generation wakes this one. */
-  private def awaitRoom(ask: Ask, client: String, model: MlxBackend): Unit =
-    if running.nonEmpty && Memory.heavy(ask) && !Memory.roomFor(Memory.room, running.size, Memory.reserve) then
-      val reserve = Memory.reserve
-      val need = reserve * (running.size + 1)
+  /** THE ROOM WAIT: a heavy request (`Memory.heavy`) waits while another heavy generation runs (a hot model's decode
+   * pages for both: two 27k-token streams on Qwen4 batched at 0.3 tok/s each, one alone at 30) or the room is short
+   * for another generation (`Memory.roomFor`). Only one heavy starts at a time and the head of the queue first — two
+   * heavy requests arriving together both passed the room test at the same moment when waiting was not counted, and
+   * ran batched at 0.3 tok/s (2026-12-04). A light request never waits (a title between an agent's steps), nor does a
+   * heavy one alone; `OKAY_MLX_GATE_SECONDS` (300) and it starts anyway, logged. Called holding the lock: `wait`
+   * gives it up, a released generation wakes this one. */
+  private def awaitRoom(ask: Ask, client: String, model: MlxBackend, heavy: Boolean): Unit =
+    if heavy then
+      val ticket = new Object
+      heavyWaiters.enqueue(ticket)
       val deadline = System.nanoTime() + Switching.gateSeconds * 1000000000L
       var said = 0L
-      // the ones running let end: alone, nothing to compete with (waiting on the room itself would hold a lone request)
-      def short = running.nonEmpty && !Memory.roomFor(Memory.room, running.size, reserve)
-      while short && System.nanoTime() < deadline do
-        used = System.nanoTime() // waiting is being asked for: the idle unload must not take the model from under it
-        if System.nanoTime() - said > 15L * 1000000000L then
-          said = System.nanoTime()
-          System.err.println(f"[Info] $client waits for room: ${Memory.room / 1e9}%.1f GB free, " +
-            f"${running.size} generation(s) on ${model.name}, ${need / 1e9}%.1f GB wanted")
-        wait(1000)
-      if short then
-        System.err.println(f"[Warn] $client starts with ${Memory.room / 1e9}%.1f GB free, " +
-          f"${running.size} generation(s) on ${model.name}, ${need / 1e9}%.1f GB wanted")
+      def blocked =
+        running.exists(_.heavy) || (running.nonEmpty && !Memory.roomFor(Memory.room, running.size, Memory.reserve))
+      try
+        while !heavyWaiters.headOption.contains(ticket) || blocked do
+          if System.nanoTime() >= deadline then
+            System.err.println(f"[Warn] $client starts with ${Memory.room / 1e9}%.1f GB free, " +
+              f"${running.size} generation(s) on ${model.name}, ${heavyWaiters.size} waiting: " +
+              f"${Switching.gateSeconds} s passed")
+            return
+          used = System.nanoTime() // waiting is being asked for: the idle unload must not take the model from under it
+          if System.nanoTime() - said > 15L * 1000000000L then
+            said = System.nanoTime()
+            System.err.println(f"[Info] $client waits for room: ${Memory.room / 1e9}%.1f GB free, " +
+              f"${running.size} generation(s) on ${model.name}, ${heavyWaiters.size} waiting")
+          wait(1000)
+      finally heavyWaiters.dequeueFirst(_ eq ticket)
 
   /** a model (`<repo>` or `<repo>+<adapter>`) in memory now — or loaded again (`reload`: its settings read anew) */
   def switchTo(model: String, reload: Boolean): Either[String, String] =
@@ -250,11 +274,12 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
             System.nanoTime() - used > Switching.pause then
           try fitMemory() catch case e: Exception => System.err.println(s"[Warn] fitting memory: ${e.getMessage}")
       }
-      val after = Settings.unloadAfter
+      val after = Option(current).fold(Settings.unloadAfter)(c => Settings.unloadAfter(c.name))
       synchronized {
-        if guest != null && after > 0 && !switching && !running.exists(_.onGuest) &&
-            System.nanoTime() - guestUsed > after * 60L * 1000 * 1000 * 1000 then
-          System.err.println(s"[Info] nothing asked of the guest ${guest.nn.name} for $after min: it is unloaded")
+        val guestAfter = Option(guest).fold(0)(g => Settings.unloadAfter(g.name))
+        if guest != null && guestAfter > 0 && !switching && !running.exists(_.onGuest) &&
+            System.nanoTime() - guestUsed > guestAfter * 60L * 1000 * 1000 * 1000 then
+          System.err.println(s"[Info] nothing asked of the guest ${guest.nn.name} for $guestAfter min: it is unloaded")
           freeGuest()
       }
       if after > 0 && current != null && System.nanoTime() - used > after * 60L * 1000 * 1000 * 1000 then
@@ -283,7 +308,9 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     val going = now.map(r => Switching.Going(r.model, r.client, r.prompt, r.cached, r.tokens,
       (System.nanoTime() - r.started) / 1000000L))
     Switching.State(Option(snapshot), last._1, loading, switching, going,
-      if loading.nonEmpty || switching then -1L else mlx(_root_.mlx.Mlx.activeMemory),
+      // MLX's counter read where we are, not through the MLX thread: a long prefill step (seconds, minutes at depth)
+      // held the status — and the panel and the events with it — until it ended
+      if loading.nonEmpty || switching then -1L else _root_.mlx.Mlx.activeMemory,
       (System.nanoTime() - used) / 1000000000L, t)
 
   /** MEMORY AS IT IS NOW, before a request: a mixture of experts whole under pressure put on its hot experts alone;
@@ -304,15 +331,21 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     else if Settings.expertSlotsSet(c.name).isEmpty then
       // use real room (not roomWith) to decide slots — the model's own memory shouldn't count as available
       val realRoom = Memory.room
-      val want = Memory.slotsWanted(c.slots, c.bytes, realRoom, p, System.nanoTime() - changed)
+      // what the last generation measured, once: a hot set that pages its own experts decodes at 0.4 tok/s, and the
+      // same measurement must not walk the ladder down again at the next tick
+      val judged = lastTiming.filter((t, at) => at > judgedAt && t.tokens >= 8)
+      val speed = judged.map(_._1.decodePerSecond).getOrElse(0.0)
+      val want = Memory.slotsWanted(c.slots, c.bytes, realRoom, p, System.nanoTime() - changed, speed)
       if want != c.slots then
+        judged.foreach((_, at) => judgedAt = at)
         // in place when the model can (mlx-scala's reslot: the weights stay mapped, the prefixes and the adapter
         // hold — seconds, not a reload of 20 GB and the cache lost); else reloaded
         val t = System.nanoTime()
         if c.reslot(want) then
           changed = System.nanoTime()
           snapshot = snapshot.nn.copy(slots = c.slots)
-          System.err.println(f"[Warn] memory: room ${room / 1e9}%.1f GB for ${c.bytes / 1e9}%.1f, pressure $p: " +
+          System.err.println(f"[Warn] memory: room ${room / 1e9}%.1f GB for ${c.bytes / 1e9}%.1f, pressure $p" +
+            (if judged.nonEmpty then f", last decode ${speed}%.1f tok/s" else "") + ": " +
             s"${c.name} " + (if want > 0 then s"on $want hot experts a layer" else "on all its experts") +
             f", in place (${(System.nanoTime() - t) / 1e9}%.1f s): MLX holds " +
             f"${mlx(_root_.mlx.Mlx.activeMemory) / 1e9}%.1f GB")
@@ -326,7 +359,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           snapshot = snapshot.nn.copy(adapter = a)
 
   /** a generation going on: its model and client, its prompt (and how much a cache gave), its tokens so far */
-  private final class Running(val model: String, val client: String, val onGuest: Boolean = false):
+  private final class Running(val model: String, val client: String, val onGuest: Boolean = false,
+      val heavy: Boolean = false):
     val started: Long = System.nanoTime()
     @volatile var tokens = 0
     @volatile var prompt = -1
