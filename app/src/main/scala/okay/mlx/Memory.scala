@@ -19,26 +19,57 @@ object Memory:
    * its first request, so it was reloaded with hot experts each time — its cache lost, its drafts off) */
   def roomWith(room: Long, held: Long, bytes: Long): Long = room + math.max(0L, math.min(held, bytes))
 
+  /** THE LADDER of hot experts a layer, from the most in memory to the fewest: whole (0), 64, 32, 16 — a model moves
+   * along it as the machine's room and its own speed say (16 is the floor: fewer hot experts and a decode reads them
+   * from the disk at every step) */
+  val ladder: Vector[Int] = Vector(0, 64, 32, 16)
+
+  /** one step toward more pages for the model's own experts (Qwen4's 64 hot left nothing of 27 GB: 11.1 GB a step) */
+  def down(now: Int): Int =
+    val i = ladder.indexOf(now)
+    ladder(math.min(if i < 0 then ladder.size - 1 else i + 1, ladder.size - 1))
+
+  /** one step toward more experts in memory */
+  def up(now: Int): Int =
+    val i = ladder.indexOf(now)
+    ladder(math.max(if i < 0 then 0 else i - 1, 0))
+
   /** the experts a layer a mixture of experts of `bytes` should keep, given the room and the pressure: whole (0) when
-   * it fits — with a tenth to spare, no pressure; 64 a layer when it does not; 32 when not half of it does, or the
-   * pressure is critical. (The pressure alone said normal while others' compressed memory left 16.7 GB of 38 for a
-   * model of 19.5: it paged, 0.2 tok/s) */
+   * it fits — with a tenth to spare, no pressure; 64 a layer when it does not; 32 when not half of it does; 16 when
+   * not a quarter, or the pressure is critical. (The pressure alone said normal while others' compressed memory left
+   * 16.7 GB of 38 for a model of 19.5: it paged, 0.2 tok/s) */
   def slotsFor(bytes: Long, room: Long, pressure: Int): Int =
-    if pressure >= 4 || room < bytes / 2 then 32
-    else if pressure >= 2 || room < bytes + bytes / 10 then 64
+    if pressure >= 4 || room < bytes / 4 then 16
+    else if pressure >= 2 || room < bytes / 2 then 32
+    else if room < bytes + bytes / 10 then 64
     else 0
 
-  /** the hot experts a mixture of experts running with `now` (0: whole) should run with: whole and not fitting →
-   * hot; hot, room for a fifth more than it, the last change `sinceNanos` ago — ten minutes or more → whole. (Half as
-   * much again, before: never on a 38 GB machine with an IDE and a browser open — stuck hot, where a prompt's prefill
-   * reads the mapped experts whole: 8.5 s for 500 tokens on 2.7k cached, whole 0.4 s; decode 10 against 110 tok/s) */
-  def slotsWanted(now: Int, bytes: Long, room: Long, pressure: Int, sinceNanos: Long): Int =
-    if now == 0 then slotsFor(bytes, room, pressure)
-    // half its size gone to others: 32, at once (hot, and the room shrank under it: 64 -> 32 -> 64 and back each
-    // quiet second was what kept Qwen4 paging — 2026-12-04)
-    else if pressure >= 4 || room < bytes / 2 then 32
-    else if pressure == 1 && room > bytes + bytes / 5 && sinceNanos > 10L * 60 * 1000 * 1000 * 1000 then 0
+  /** ten easy minutes before a hot model grows again (a change each quiet second kept Qwen4 paging) */
+  val quiet: Long = 10L * 60 * 1000 * 1000 * 1000
+
+  /** a decode slower than this (tok/s, on a real generation) is a hot set paging its own experts: Qwen4's 64 hot gave
+   * 0.4, its 32 gave 28–35 */
+  def slow: Double = 3.0
+  def fast: Double = 20.0
+
+  /** THE HOT EXPERTS OF A MIXTURE OF EXPERTS, moved one step along the ladder by what the machine and the last
+   * generation said: the room gone — under one generation's reservation (the room here is what is FREE beside the model
+   * already in memory, so a quarter of the model, the load rule's test, would call every ordinary moment of a 36 GB
+   * machine a collapse) — (or pressure up, or a decode that crawled) → down at once; easy and fast for ten
+   * minutes → up; whole and no longer fitting → as the load rule says. `speed` 0: nothing measured yet */
+  def slotsWanted(now: Int, bytes: Long, room: Long, pressure: Int, sinceNanos: Long,
+      speed: Double = 0.0): Int =
+    if pressure >= 4 || room < reserve then down(now)
+    else if speed > 0 && speed < slow then down(now)
+    else if pressure == 1 && (speed == 0 || speed >= fast) && sinceNanos > quiet && grown(now, bytes, room) then
+      up(now)
+    else if now == 0 then slotsFor(bytes, room, pressure)
     else now
+
+  /** whether the room is there to grow a step: to all of them the whole model must fit with a fifth to spare, else
+   * two generations' reservations */
+  private def grown(now: Int, bytes: Long, room: Long): Boolean =
+    if now == 64 then room > bytes + bytes / 5 else room > reserve * 2
 
   /** A GENERATION'S RESERVATION: the room it needs besides the weights — its context's KV (the hybrid models keep it
    * in one layer of four: ~20 KB a token on a 35B, ~24 KB Qwen4's snapshots), a prefill's buffers —
@@ -57,6 +88,11 @@ object Memory:
    * while an agent works: it runs between the steps of the one there, its prefill a second) */
   def heavy(ask: Ask): Boolean = estimated(ask) >= gateTokens
   def gateTokens: Int = sys.env.get("OKAY_MLX_GATE_TOKENS").flatMap(_.toIntOption).getOrElse(8000)
+
+  /** whether a hot set is too big to keep: more than half the room the model found — the rest is what its own
+   * experts' pages are read through (Qwen4: 64 hot take 21.1 GB of a 27 GB find; a 27k-token prompt then read from
+   * the disk 240 s, decode 0.4 tok/s; 32 hot, 10.6 GB: 32 tok/s) */
+  def tooHot(held: Long, found: Long): Boolean = held > found / 2
 
   /** a size set in gigabytes by a variable, else `default`; bytes */
   def gigabytes(variable: String, default: Double): Long =

@@ -77,44 +77,71 @@ class SettingsSuite extends munit.FunSuite:
     assertEquals(Settings.guesses("a/b", Some(j)), 0)
     assertEquals(Settings.guesses("c/d", Some(j)), 6)
 
-/** memory as it bears on a mixture of experts: hot under pressure, whole again when it has been easy a while */
+/** memory as it bears on a mixture of experts: the ladder of hot experts, the room a generation reserves, the
+ * requests that wait for it — the pure decisions, no model */
 class MemorySuite extends munit.FunSuite:
   private val minute = 60L * 1000 * 1000 * 1000
   private val gb = 1000L * 1000 * 1000
-  test("whole when it fits; hot when not (fewer when not half fits, or critical); whole again with room, later"):
+
+  test("the ladder: whole, 64, 32, 16 — a step at a time, 16 the floor, whole the top"):
+    assertEquals(Memory.down(0), 64)
+    assertEquals(Memory.down(64), 32)
+    assertEquals(Memory.down(32), 16)
+    assertEquals(Memory.down(16), 16)
+    assertEquals(Memory.up(16), 32)
+    assertEquals(Memory.up(32), 64)
+    assertEquals(Memory.up(64), 0)
+    assertEquals(Memory.up(0), 0)
+
+  test("where the ladder starts: whole with a tenth to spare; 64, 32, 16 as the room and the pressure fall"):
     assertEquals(Memory.slotsFor(20 * gb, 30 * gb, 1), 0)
     assertEquals(Memory.slotsFor(20 * gb, 17 * gb, 1), 64)     // pressure normal, room short: it pages
-    assertEquals(Memory.slotsFor(20 * gb, 30 * gb, 2), 64)
+    assertEquals(Memory.slotsFor(20 * gb, 30 * gb, 2), 32)
     assertEquals(Memory.slotsFor(20 * gb, 9 * gb, 1), 32)
-    assertEquals(Memory.slotsFor(20 * gb, 30 * gb, 4), 32)
-    assertEquals(Memory.slotsWanted(64, 20 * gb, 31 * gb, 1, 11 * minute), 0)
-    assertEquals(Memory.slotsWanted(64, 20 * gb, 31 * gb, 1, 5 * minute), 64)
-    assertEquals(Memory.slotsWanted(64, 20 * gb, 25 * gb, 1, 30 * minute), 0)
-    assertEquals(Memory.slotsWanted(64, 20 * gb, 23 * gb, 1, 30 * minute), 64)    // not a fifth to spare
+    assertEquals(Memory.slotsFor(20 * gb, 4 * gb, 1), 16)
+    assertEquals(Memory.slotsFor(20 * gb, 30 * gb, 4), 16)
+
+  test("down at once when the room is gone, the pressure up, or a decode crawled; up after ten easy minutes"):
+    val qwen4 = 35 * gb
+    // Qwen4's state on 2026-12-04: 2.0 GB of room at 32 hot — under a reservation: 16
+    assertEquals(Memory.slotsWanted(32, qwen4, 2 * gb, 1, 30 * minute), 16)
+    assertEquals(Memory.slotsWanted(64, qwen4, 30 * gb, 4, 30 * minute), 32)
+    // the measured collapse: 64 hot at 0.4 tok/s — one step down, and once (the measurement is used once)
+    assertEquals(Memory.slotsWanted(64, qwen4, 6 * gb, 1, 30 * minute, speed = 0.4), 32)
+    assertEquals(Memory.slotsWanted(32, qwen4, 6 * gb, 1, 30 * minute, speed = 30.0), 32) // no room to grow into
+    // ten easy minutes with the room: 16 grows to 32, and 64 to whole only when the model fits with a fifth
+    assertEquals(Memory.slotsWanted(16, qwen4, 30 * gb, 1, 11 * minute, speed = 30.0), 32)
+    assertEquals(Memory.slotsWanted(64, 20 * gb, 30 * gb, 1, 11 * minute), 0)
+    assertEquals(Memory.slotsWanted(64, 20 * gb, 23 * gb, 1, 11 * minute), 64)   // not a fifth to spare
+    assertEquals(Memory.slotsWanted(64, 20 * gb, 30 * gb, 1, 5 * minute), 64)    // not ten minutes yet
+    // whole and no longer fitting: as the load rule says
     assertEquals(Memory.slotsWanted(0, 20 * gb, 17 * gb, 1, 0), 64)
+    assertEquals(Memory.slotsWanted(0, 20 * gb, 4 * gb, 1, 0), 16)
+
   test("a model loaded counts its own memory as its room; real pressure, or nothing to spare, still makes it hot"):
     val model = 204L * gb / 10 // Qwen3.6-35B-A3B-4bit
-    // whole, its own 20 GB in, 6 GB free: stays whole (its own not counted, it was reloaded hot after each request)
-    assertEquals(Memory.slotsWanted(0, model, Memory.roomWith(6 * gb, 20 * gb, model), 1, minute), 0)
+    val room = Memory.roomWith(6 * gb, 20 * gb, model)
+    assertEquals(Memory.slotsWanted(0, model, room, 1, minute), 0)
     assertEquals(Memory.slotsWanted(0, model, 6 * gb, 1, minute), 32)
-    assertEquals(Memory.slotsWanted(0, model, Memory.roomWith(6 * gb, 20 * gb, model), 2, minute), 64)
-    assertEquals(Memory.slotsWanted(0, model, Memory.roomWith(gb / 2, 20 * gb, model), 1, minute), 64)
+    assertEquals(Memory.slotsWanted(0, model, room, 2, minute), 32)
     assertEquals(Memory.roomWith(gb, 25 * gb, model), gb + model) // MLX's caches beyond the model: not its room
-    // hot, its 6 GB counted: whole again after ten easy minutes
-    assertEquals(Memory.slotsWanted(64, model, Memory.roomWith(19 * gb, 6 * gb, model), 1, 11 * minute), 0)
+
   test("the machine tells its pressure and what is free"):
     assert(Set(1, 2, 4).contains(Memory.pressure), Memory.pressure.toString)
     assert(Memory.freePercent >= 0 && Memory.freePercent <= 100)
     assert(Memory.room > 0, Memory.room.toString)
+
   test("a mixture of experts, or not, by its config"):
     for dir <- Models.snapshot("mlx-community/Qwen3.6-35B-A3B-4bit") do assert(Memory.mixture(dir))
     for dir <- Models.snapshot("mlx-community/Qwen3.5-9B-MLX-4bit") do assert(!Memory.mixture(dir))
-  test("hot 64 and the room under half the model: 32 at once (Qwen4's state on 2026-12-04)"):
-    val qwen4 = 35 * gb
-    assertEquals(Memory.slotsWanted(64, qwen4, 16 * gb, 1, 30 * minute), 32)
-    assertEquals(Memory.slotsWanted(64, qwen4, 30 * gb, 4, 30 * minute), 32)
-    // 32 and the room between half and a fifth short: it stays 32 (no room to grow into)
-    assertEquals(Memory.slotsWanted(32, qwen4, 30 * gb, 1, 30 * minute), 32)
+
+  test("a hot set more than half the room the model found is too big to keep"):
+    // Qwen4's 64 hot experts: 21.1 GB taken of the 27 GB it found, a 27k prompt then read from the disk 240 s
+    assert(Memory.tooHot(211L * gb / 10, 27 * gb))
+    // Qwen3.6-35B's 64: ~6 GB of 17 — kept, its own pages have the rest
+    assert(!Memory.tooHot(6 * gb, 17 * gb))
+    assert(!Memory.tooHot(0, 30 * gb))
+
   test("the room for a generation: its own reservation and those of the ones running"):
     val reserve = 3 * gb
     assert(Memory.roomFor(3 * gb, 0, reserve))
@@ -122,6 +149,7 @@ class MemorySuite extends munit.FunSuite:
     assert(Memory.roomFor(6 * gb, 1, reserve))
     // one 117k-token stream on Qwen4 leaves 3.5 GB: a second heavy one waits rather than page with it
     assert(!Memory.roomFor(35L * gb / 10, 1, reserve))
+
   test("a request's size, from its text: heavy from the gate on, the tools counted"):
     import okay.effects.json.Json
     def ask(chars: Int) = Ask(Vector(Json.obj("role" -> Json.Str("user"), "content" -> Json.Str("x" * chars))))

@@ -66,3 +66,14 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
   is; the very same request is not).
 - `Switching.sessionKey` (client + the first two messages): a heavy request asking again for its session drops the
   waiting one and stops (`MlxBackend.Cancellable`) the generation still prefilling — no ghosts.
+
+## The ladder of hot experts (2026-12-07/08)
+
+- `Memory.ladder` whole → 64 → 32 → 16 hot experts a layer; `slotsWanted` moves ONE step: down at once when the room
+  free beside the model is under one generation's reservation, the pressure is critical, or the last real generation
+  decoded under `Memory.slow` (3 tok/s: a hot set paging its own experts, Qwen4 64 hot gave 0.4, 32 gave 28–35); up
+  after ten easy minutes with the room for it (`quiet`). `Memory.tooHot`: a hot set over half the room found at load
+  → 32. MTP drafts and guesses are off on hot experts (a pass of seven tokens wants ~56 experts a layer).
+- `OKAY_MLX_WIRED_LIMIT` (mlx-scala `Mlx.setWiredLimit`, okm_set_wired_limit): Metal's residency budget; "0" disables;
+  unset leaves MLX's. Shown in /admin/status as `wired_limit_bytes`.
+- `scripts/update.sh` builds, installs (backup `okay-mlx.backup`), restarts and checks; `scripts/rollback.sh` undoes.

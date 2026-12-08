@@ -202,6 +202,13 @@ object MlxBackend:
       val prefixes = Memory.gigabytes("OKAY_MLX_PREFIX_GB", if store == null then 4.0 else 1.5)
       val sampling = Settings.of(name, Sampling.of(dir))
       System.err.println(s"[Info] $name samples as $sampling")
+      // WIRED LIMIT (Metal residency budget): OKAY_MLX_WIRED_LIMIT — "0" disables (Metal pages buffers in and out;
+      // stable speed, but system GPU memory grows); else a byte value caps residency (speed when under the cap, drops
+      // ~5x when buffers are evicted — see github.com/jundot/omlx/issues/5996). The previous limit back (0: disabled)
+      sys.env.get("OKAY_MLX_WIRED_LIMIT").foreach { v =>
+        val prev = _root_.mlx.Mlx.setWiredLimit(v.toLong)
+        System.err.println(s"[Info] $name: wired limit ${prev / 1e9} -> ${v.toLong / 1e9} GB")
+      }
       MlxBackend(name, model, Chat.load(dir), sampling, PrefixCache(prefixes, store), mlx,
         Settings.guesses(name), Settings.drafts(name), slots, mixture,
         Memory.bytes(dir))

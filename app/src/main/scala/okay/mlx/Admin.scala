@@ -58,5 +58,6 @@ object Admin:
         "tokens" -> n(g.tokens), "millis" -> n(g.millis),
         "per_second" -> Json.num(math.round(g.perSecond * 10) / 10.0)))),
       "mlx_active_bytes" -> n(st.held), "idle_seconds" -> n(st.idleSeconds),
+      "wired_limit_bytes" -> n(_root_.mlx.Mlx.wiredLimit),
       "memory_room_bytes" -> n(Memory.room), "memory_pressure" -> n(Memory.pressure),
       "unload_after_minutes" -> n(Settings.unloadAfter), "last_generation" -> last)
