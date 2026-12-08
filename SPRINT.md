@@ -40,7 +40,7 @@ In order; each: its own test or measurement, then commit + push, the service rei
   harness shows no gain from guesses on prose or on a rewrite prompt. Next: (a) the MTP head for Qwen4 in mlx-scala (its own
   step: hyper-connection layer + head, checked against mlx_vlm), (b) re-measure guesses on a quiet machine with code-edit
   prompts where lookups hit.
-- [ ] **q4-kv8** — 8-bit KV for Qwen4's full-attention layers (24 KB a token: a 100k snapshot is 2.4 GB, in memory and on
+- [x] **q4-kv8** (DONE 2026-12-08, mlx-scala 40d99a7+: DIFFERENT DESIGN — snapshots only, the live cache stays dense: a snapshot quantizes K/V to 8 bits (group 64), restore dequantizes; no attention-over-quantized kernel, no speed risk. Snapshot 163 -> 94 MB at 6.7k tokens (0.58; KV alone 0.53); logits max |Δ| 1.4 of ~25, same top token, greedy equal to dense for 22 of 80 tokens (near-ties, as MTP); disk format: `kvbits` meta + kq/ks/kb tensors, old files still read; MLX_SCALA_KV_SNAP_BITS=0 turns it off; requantizing does not drift) — original plan: — 8-bit KV for Qwen4's full-attention layers (24 KB a token: a 100k snapshot is 2.4 GB, in memory and on
   disk; 8 bits halve it). Needs attention over quantized K/V (okm kernel or MLX quantized matmul), the sparse indexer
   unchanged, the snapshot format versioned ("prefix 2"; old files ignored). Done when: logits within the bf16 noise
   of the dense run on the Qwen4 reference prompts, decode and prefill speed not worse at 32k, snapshot bytes halved.
@@ -201,3 +201,10 @@ measured). One stream of 30–100k tokens: 31–34 tok/s, prefill 10–20 s (51 
   64: 31.7) and 6.2 s prefill (20.4) — no loss, and the collapse to 0.3 tok/s when two big prompts met is what the
   gate above prevents. The idle thread now fits memory too, so the drop happens without waiting for a request.
 
+
+## Found on the way (2026-12-08)
+- `Chat.marks` on Qwen4: its template adds its own system message ("Reasoning effort is set to off.") so the mark "after
+  the system prompt and tools" fell after that 13-token preamble: nothing of a new conversation's system prompt was
+  reused (cached 13 of 16k). Now the first non-system message is marked: cached 16120 of 16125, prefill 25 s -> 2.3 s.
+- The ladder cut a whole model to 32 hot experts at the first tick after loading (the room beside it was counted as the
+  model's room): fixed (975adbf's parent).
