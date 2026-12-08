@@ -57,9 +57,10 @@ In order; each: its own test or measurement, then commit + push, the service rei
   slots, running, waiting, MLX active, room, pressure, prefix bytes memory/disk) and `recent` (20 of them) in /admin/status.
   NOT done: Events kinds on /mcp (slots.changed, prefix.persisted, generation.cancelled) and the memory/swap sampling every
   30 s — left in BACKLOG.
-- [ ] **panel-qwen4** — the desktop panel (desktop/): prefill progress bar per generation, ladder state (slots, why),
+- [~] **panel-qwen4** — the desktop panel (desktop/): prefill progress bar per generation, ladder state (slots, why),
   prefix cache sizes, buttons Cancel all / Slots (0, 16, 32, 64) / Persist cache / Clear memory cache, over the new
   routes; the menu-bar item shows "prefill 43%". Done when: seen live on the Mac (screenshot).
+  Built and committed (4a36384, ru/uk/en strings); NOT yet installed or seen live.
 - [x] **tests-gateway** — unit tests with no model for what landed without them: `Early` (head once, comment after idle,
   gateway head dropped, write failure cancels the token), `Switching.sessionKey` (same session same key, other system
   prompt other key), `Switching.Token` attach/cancel order, `Memory` rules for the resident-size change.
