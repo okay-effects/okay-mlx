@@ -238,3 +238,15 @@
 "unloaded" = "unloaded";
 "%@ · %lld hot experts" = "%@ · %lld hot experts";
 "A sample every 5 seconds while the app runs. The gateway process: its own memory; the model's (MLX, on the GPU) apart. Bands: memory pressure (orange elevated, red critical). Lines: the model changed." = "A sample every 5 seconds while the app runs. The gateway process: its own memory; the model's (MLX, on the GPU) apart. Bands: memory pressure (orange elevated, red critical). Lines: the model changed.";
+"All in memory" = "All in memory";
+"Cache" = "Cache";
+"Cancel all" = "Cancel all";
+"Clear the memory copies" = "Clear the memory copies";
+"Experts" = "Experts";
+"Write to disk now" = "Write to disk now";
+"Setting the hot experts…" = "Setting the hot experts…";
+"%lld request(s) waiting for room" = "%lld request(s) waiting for room";
+"reading the prompt… %lld%%" = "reading the prompt… %lld%%";
+"Prefix cache: %lld in memory (%@), %lld on disk (%@)" = "Prefix cache: %lld in memory (%@), %lld on disk (%@)";
+"Set the hot experts a layer by hand; the memory fitting may move them again." = "Set the hot experts a layer by hand; the memory fitting may move them again.";
+"Stop every generation and drop the requests waiting for room." = "Stop every generation and drop the requests waiting for room.";

@@ -238,3 +238,15 @@
 "unloaded" = "выгружена";
 "%@ · %lld hot experts" = "%@ · горячих экспертов: %lld";
 "A sample every 5 seconds while the app runs. The gateway process: its own memory; the model's (MLX, on the GPU) apart. Bands: memory pressure (orange elevated, red critical). Lines: the model changed." = "Замер каждые 5 секунд, пока приложение работает. Процесс шлюза — его собственная память; память модели (MLX, на GPU) — отдельно. Полосы: давление на память (оранжевая — повышенное, красная — критическое). Линии: смена модели.";
+"All in memory" = "Все в памяти";
+"Cache" = "Кэш";
+"Cancel all" = "Отменить всё";
+"Clear the memory copies" = "Очистить копии в памяти";
+"Experts" = "Эксперты";
+"Write to disk now" = "Записать на диск сейчас";
+"Setting the hot experts…" = "Меняю горячих экспертов…";
+"%lld request(s) waiting for room" = "Запросов ждут места: %lld";
+"reading the prompt… %lld%%" = "читает запрос… %lld%%";
+"Prefix cache: %lld in memory (%@), %lld on disk (%@)" = "Кэш префиксов: %lld в памяти (%@), %lld на диске (%@)";
+"Set the hot experts a layer by hand; the memory fitting may move them again." = "Задать горячих экспертов на слой вручную; подбор по памяти может снова их поменять.";
+"Stop every generation and drop the requests waiting for room." = "Остановить все генерации и снять запросы, ждущие места.";

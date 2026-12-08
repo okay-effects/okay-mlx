@@ -94,6 +94,18 @@ final class LibraryModel: ObservableObject {
         }
     }
 
+    func cancelAll() {
+        act(nil) { [endpoint] in try await Admin(endpoint: endpoint).cancelAll() }
+    }
+
+    func setSlots(_ slots: Int) {
+        act(String(localized: "Setting the hot experts…")) { [endpoint] in try await Admin(endpoint: endpoint).setSlots(slots) }
+    }
+
+    func prefixes(_ action: String) {
+        act(nil) { [endpoint] in try await Admin(endpoint: endpoint).prefixes(action) }
+    }
+
     func unload(force: Bool = false) {
         act(String(localized: "Unloading…")) { [endpoint] in try await Admin(endpoint: endpoint).unload(force: force) }
     }

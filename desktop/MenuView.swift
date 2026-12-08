@@ -70,7 +70,7 @@ struct MenuView: View {
             } else if let loaded = admin.loaded {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(Library.title(loaded.model)).font(.title3.weight(.semibold))
-                    Text(admin.running > 0 ? String(localized: "generating · \(admin.running)")
+                    Text(admin.running > 0 ? String(localized: "generating · \(admin.running)") + (admin.generations?.compactMap(\.prefill).max().map { " · \(Int($0 * 100))%" } ?? "")
                          : String(localized: "idle"))
                         .font(.caption).foregroundStyle(.secondary)
                 }

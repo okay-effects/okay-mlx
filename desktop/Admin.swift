@@ -30,6 +30,22 @@ struct Admin: Sendable {
         let tokens: Int
         let millis: Int64
         let per_second: Double
+        /// The prompt fed so far and its length (absent from servers before 2026-12-08).
+        let prefill_done: Int?
+        let prefill_total: Int?
+
+        /// The prompt's share read, while it is read: 0...1.
+        var prefill: Double? {
+            guard prompt_tokens < 0, let done = prefill_done, let total = prefill_total, total > 0 else { return nil }
+            return Double(done) / Double(total)
+        }
+    }
+
+    struct PrefixCache: Decodable, Sendable {
+        let memory_entries: Int
+        let memory_bytes: Int64
+        let disk_entries: Int
+        let disk_bytes: Int64
     }
 
     struct Status: Decodable, Sendable {
@@ -46,6 +62,9 @@ struct Admin: Sendable {
         let last_generation: Generation?
         /// The generations going on (absent from servers before 2026-11-14).
         let generations: [Going]?
+        /// Heavy requests waiting for room, and the prefix cache (absent from servers before 2026-12-08).
+        let waiting: Int?
+        let prefix_cache: PrefixCache?
 
         /// The room a model would have: what is free, and the loaded model's own memory (it is let go first).
         var room: Int64 {
@@ -61,6 +80,23 @@ struct Admin: Sendable {
 
     func load(_ model: String, reload: Bool = false) async throws {
         let _: [String: String] = try await call("POST", "/admin/load", ["model": model, "reload": reload], timeout: 600)
+    }
+
+    private struct Ack: Decodable {}
+
+    /// Every generation stopped, every request waiting dropped.
+    func cancelAll() async throws {
+        let _: Ack = try await call("POST", "/admin/cancel", [:], timeout: 30)
+    }
+
+    /// The hot experts a layer by hand (0: all of them).
+    func setSlots(_ slots: Int) async throws {
+        let _: Ack = try await call("POST", "/admin/slots", ["slots": slots], timeout: 120)
+    }
+
+    /// The prefix cache written to disk now (`persist`), or the memory's copies dropped (`clear`).
+    func prefixes(_ action: String) async throws {
+        let _: Ack = try await call("POST", "/admin/prefixes", ["action": action], timeout: 120)
     }
 
     func unload(force: Bool = false) async throws {

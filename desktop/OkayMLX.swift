@@ -346,11 +346,22 @@ struct ControlPanel: View {
                                                        last.decode_per_second, last.prompt_tokens, last.cached_tokens))
                         }
                     }
+                    if let cache = admin.prefix_cache {
+                        Text(String(localized: "Prefix cache: \(cache.memory_entries) in memory (\(cache.memory_bytes.formatted(.byteCount(style: .memory)))), \(cache.disk_entries) on disk (\(cache.disk_bytes.formatted(.byteCount(style: .file))))"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let waiting = admin.waiting, waiting > 0 {
+                        Text(String(localized: "\(waiting) request(s) waiting for room")).font(.caption).foregroundStyle(.orange)
+                    }
                     ForEach(Array((admin.generations ?? []).enumerated()), id: \.offset) { _, going in
                         HStack(spacing: 8) {
-                            ProgressView().controlSize(.mini)
+                            if let share = going.prefill {
+                                ProgressView(value: share).frame(width: 90)
+                            } else {
+                                ProgressView().controlSize(.mini)
+                            }
                             Text(going.client).font(.callout.weight(.medium))
-                            Text(going.prompt_tokens < 0 ? String(localized: "reading the prompt…")
+                            Text(going.prompt_tokens < 0 ? String(localized: "reading the prompt… \(Int((going.prefill ?? 0) * 100))%")
                                  : String(localized: "\(going.tokens) tokens · \(Int(going.per_second)) tok/s · prompt \(going.prompt_tokens) (\(going.cached_tokens) cached)"))
                                 .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                         }
@@ -366,6 +377,27 @@ struct ControlPanel: View {
                             .help("Give the memory back; the next request loads a model again.")
                     } else {
                         Button("Load \(Library.title(admin.last_model))") { library.load(admin.last_model) }
+                    }
+                    if admin.loaded != nil {
+                        Button("Cancel all") { library.cancelAll() }
+                            .disabled(admin.running == 0 && (admin.waiting ?? 0) == 0)
+                            .help("Stop every generation and drop the requests waiting for room.")
+                        if admin.loaded?.mixture == true {
+                            Menu("Experts") {
+                                ForEach([0, 16, 32, 64, 96], id: \.self) { n in
+                                    Button(n == 0 ? String(localized: "All in memory") : String(localized: "\(n) hot a layer")) {
+                                        library.setSlots(n)
+                                    }
+                                }
+                            }
+                            .fixedSize()
+                            .help("Set the hot experts a layer by hand; the memory fitting may move them again.")
+                        }
+                        Menu("Cache") {
+                            Button("Write to disk now") { library.prefixes("persist") }
+                            Button("Clear the memory copies") { library.prefixes("clear") }
+                        }
+                        .fixedSize()
                     }
                     Spacer()
                     Picker("Unload when idle", selection: Binding(
