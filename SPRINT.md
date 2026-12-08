@@ -1,126 +1,56 @@
 # SPRINT — okay-mlx
 
-- [x] **batch** — batched decode across requests (specs/desktop-panel.md §4). mlx-scala (in a worktree: the main
-  checkout has another session's Lora edits): `Model.stepMany`, Qwen35/Qwen3 overrides, `Session` plain-mode hooks,
-  `Batch`; a suite (stepMany ≈ logits per row; greedy tokens equal over 64 steps). okay-mlx: `MlxBackend` one Batch
-  per model, a request starting while another runs → plain + joins. Done when: 2 and 4 concurrent requests measured
-  before/after on 4B and 35B, rows in bench/history.tsv, the service reinstalled.
-  OUTCOME 2026-11-15: mlx-scala 0047b40 (stepMany, Batch, BatchSuite: rows within the code's own noise — 0.6B 1.62% vs
-  1.49%, 0.8B 0.99 vs 1.21, 35B 2.45 vs 2.76 —, copies identical; 35B three sessions 107 → 171 tok/s, same tokens).
-  Gateway (bench/history.tsv): 4B 2 requests 80 → 123, 4 requests 73 → 162 tok/s total; 35B 101 → 117, 100 → 136.
-  Before batching, concurrency was WORSE than one request (per-sequence passes interleaved). Found on the way: a
-  generation whose client vanished stayed "running" for hours (no unload, no memory fitting) — fixed 93b1b02.
-- [x] **batch-2** — the first request (alone: drafts/guesses) turned plain and joined when a second arrives — now 2
-  requests give 123 tok/s total against 146 for one; drafting → plain is one-way (the draft layer dropped: y = a step
-  over `last`). Measure n=2 again; target ≥ one request's total.
-  OUTCOME 2026-11-15 (mlx-scala b610544): every session joins the batch from its start; with two alive, one
-  guessing/drafting turns plain. Gateway: 4B 2 requests 191, 4 requests 251 tok/s total (one: 142); 35B 162 / 220 (one:
-  145) — against 80/73 and 101/100 before batching. BatchJoinSuite: the turned session's tokens its own (0.6B 80/80;
-  35B with drafts 29 then a bf16 near tie), rounds 1.71 wide.
+## Now: Qwen4 reliable and managed (opened 2026-12-08, the owner: "write it into the sprint and do it")
 
-## Done: the desktop panel (specs/desktop-panel.md)
+Context: Qwen4-35B-A3B on a 36 GB Mac stopped answering in OpenChamber (a reload per memory fit dropped the prefix cache,
+100k-token cold prefills, retries queued behind ghosts). Landed 2026-12-08: cache to disk before close and in pauses
+(mlx-scala d182524), per-session dedupe of stale requests, checkpoints every 16k tokens of a prefill, `/admin/cancel|slots|
+prefixes`, prefill progress and `prefix_cache` in `/admin/status`, light requests stay on the loaded model, keep-alive
+for streams + client-gone cancel (4ff6869), hot experts and in-place reslot for Qwen4 (mlx-scala; whole 38 tok/s 17 GB,
+64 hot 25.6 tok/s 7 GB, 32 hot 24 tok/s 4.5 GB). Details: AGENTS.md "Qwen4 managed", "Keep-alive and Qwen4's hot experts".
+In order; each: its own test or measurement, then commit + push, the service reinstalled with `scripts/update.sh`.
 
-Queue, in order (the owner, 2026-11-14: "делай всё по порядку"). Design: specs/desktop-panel.md §3.
-`[~]` in progress, `[x]` done (with the commit and the outcome).
+- [ ] **q4-resident** — the load and ladder rules size Qwen4 by its files (35.2 GB) but its resident set is ~17 GB (the 12.8 GB
+  n-gram table stays on disk, rows read by range). `Memory.bytes(dir)` for the ladder should be the resident bytes
+  (files minus `Qwen4Names.tables`), so a machine with room goes back to WHOLE (38 tok/s) by itself after ten easy
+  minutes, and `tooHot` stops counting mapped-file bytes as held. Done when: unit tests on the numbers, and a live run
+  that goes 32 → 0 with room and 0 → 32 when a balloon process takes the room, with no request failing and the prefix
+  cache hit after each change.
+- [ ] **q4-readahead** — read ahead for Qwen4's hot experts as Qwen3.5's (the next layer's router on this layer's input
+  guesses the picks, misses read on a daemon thread while the GPU computes; `ExpertCache.prefetch`). Hot decode is
+  24 tok/s at 32 slots against 38 whole: the misses and the CPU round trip per layer are the gap. Done when: greedy
+  answer unchanged (Qwen4HotSuite), tok/s at 32 and 64 slots before/after in bench/history.tsv.
+- [ ] **q4-mtp-hot** — MTP drafts with hot experts. Today drafts and guesses are off whenever slots > 0 ("a pass of seven
+  tokens wants up to 56 experts a layer"). But Qwen4's moe already falls back to the mapped full tensors when a pass picks
+  more distinct experts than slots, so drafting may work at the price of those fallbacks: measure acceptance and tok/s
+  with 3 drafts at 64 and 128 slots (and with the union of the draft pass's picks read into the slots first). Done when:
+  a table whole / hot-no-drafts / hot+drafts in bench/history.tsv, and the setting per model that wins (Settings.drafts).
+- [ ] **q4-kv8** — 8-bit KV for Qwen4's full-attention layers (24 KB a token: a 100k snapshot is 2.4 GB, in memory and on
+  disk; 8 bits halve it). Needs attention over quantized K/V (okm kernel or MLX quantized matmul), the sparse indexer
+  unchanged, the snapshot format versioned ("prefix 2"; old files ignored). Done when: logits within the bf16 noise
+  of the dense run on the Qwen4 reference prompts, decode and prefill speed not worse at 32k, snapshot bytes halved.
+  (okay-mlx BACKLOG's earlier sizing — "not now" for the 35B — was for Qwen3.6 whose KV is 20 KB in one layer of four;
+  Qwen4's disk store and persist-before-close make the bytes matter now.)
+- [ ] **metrics** — `/admin/metrics` (Prometheus text) and `/admin/status` history: decode and prefill speed per
+  generation (a ring of the last 50), prefix cache hits/misses/bytes (memory, disk), checkpoints written/resumed, persists
+  (count, seconds), ladder moves and reloads (with the reason), requests waited/dropped/cancelled/keep-alives sent,
+  memory room and pressure sampled every 30 s (the idle thread has it), swap used. Events: `slots.changed`,
+  `prefix.persisted`, `generation.cancelled` on `/mcp`. Done when: a curl shows them moving over a scripted run and
+  Events carry the new kinds.
+- [ ] **panel-qwen4** — the desktop panel (desktop/): prefill progress bar per generation, ladder state (slots, why),
+  prefix cache sizes, buttons Cancel all / Slots (0, 16, 32, 64) / Persist cache / Clear memory cache, over the new
+  routes; the menu-bar item shows "prefill 43%". Done when: seen live on the Mac (screenshot).
+- [ ] **tests-gateway** — unit tests with no model for what landed without them: `Early` (head once, comment after idle,
+  gateway head dropped, write failure cancels the token), `Switching.sessionKey` (same session same key, other system
+  prompt other key), `Switching.Token` attach/cancel order, `Memory` rules for the resident-size change.
+- [ ] **soak** — a scripted reliability run (bench/soak.scala, scala-cli, no Python): an opencode-like conversation grown to
+  100k tokens over 30 turns on Qwen4, a memory balloon taking and giving back 8–16 GB, a client killed mid-prefill, an
+  unload and a service restart in the middle; asserts: every answered turn ≤ 60 s after the first, cached_tokens
+  ≥ 90% of the conversation after each interruption, no generation left running, no request failed that had a client.
+  Done when: green twice in a row; the numbers in bench/history.tsv.
 
-- [x] **hf-search** — find models on Hugging Face in the Models tab (spec §3.1). New `desktop/Catalog.swift`
-  (search request, size from `safetensors.parameters`, arch filter), a search field + results list in
-  `ModelsView.swift` above "Downloaded models"; Download reuses `InstallModel.model`. Done when: searching "Qwen3.5"
-  lists mlx-community models with size, context-free, a fit badge, "downloaded" on the ones there; non-Qwen results
-  are left out.
-  OUTCOME 2026-11-14: Models tab → "Find on Hugging Face" (Catalog.swift, one request with config+safetensors
-  expanded). HF counts quantized U32 two ways by repo (logical weights or packed words); the BF16/U32 ratio picks
-  the formula — sizes exact within 0.2% (35B-A3B-4bit 20.39 vs 20.43 GB on disk; 4B both repos 3.03 GB).
-- [~] **menu-bar** — `MenuBarExtra` (spec §3.2). Move `PanelModel`/`LibraryModel`/`InstallModel` to the `App`
-  struct, pass them in; menu: state, model in memory, switch list, Unload, Open panel, Open OpenChamber. Done when:
-  closing the window keeps the menu, switching from the menu loads the model (status shows it).
-  BUILT 2026-11-14 (Hub in OkayMLX.swift owns the models, refreshes every 4 s, disk rescan every 30 s; MenuView.swift;
-  menu-bar symbol: cpu down / memorychip none / memorychip.fill loaded / cpu.fill generating). NOT SEEN: the screen
-  was locked (menu bar captured black; on macOS 26+ status items are drawn by the system, not in the app's window
-  list). Owner to check: the icon is there, the window opens from "Panel…", switching loads.
-- [x] **live-work** — running generations in `/admin/status` and on the Overview (spec §3.3). Server: `Main` sets a
-  `ThreadLocal` client from `User-Agent`; `Switching.Running` keeps client, prompt tokens, tokens, start. App: a
-  list under the model in memory. Done when: a curl generation shows up with its client and growing tokens.
-  OUTCOME 2026-11-14: /admin/status "generations" [model, client, prompt_tokens (-1 in prefill), cached, tokens,
-  millis, per_second]; client = User-Agent's first product (Admin.clientOf). Seen live: opencode 173→363 tokens
-  ~117 tok/s; the Overview lists them, the hub polls every 1 s while any runs.
-- [x] **chamber-closer** — OpenChamber: reload without restart if it can, default model, iPhone pairing QR (spec
-  §3.4). First investigate OpenChamber 2.5.3 / opencode 2.2.5 routes (npm -g @openchamber/web sources).
-  OUTCOME 2026-11-14: no restart needed — opencode 2.2.5 watches opencode.jsonc (OpenChamber's GET /api/model
-  listed the 9 synced models at once). ChamberAPI (Clients.swift): POST /auth/session {password from
-  ~/.config/openchamber/ui-password.txt} → cookie; GET /api/model (okay-mlx models it offers: "offers 9 of 9");
-  GET/PUT /api/config/settings {defaultModel: "okay-mlx/<id>"} (picker on the Clients tab); pairing = OpenChamber's
-  node + cli.js `connect-url --relay --json --port 3000` → connectUrl/expiresAt/fingerprint → QR (CIQRCodeGenerator,
-  320 pt + white border: the link is ~1 kB, a dense code). /api/config/reload exists (restarts managed opencode
-  only) — not needed now. Pairing checked by a harness; the QR not yet scanned by the iPhone (owner).
-- [x] **chamber-env** — clean OpenChamber's LaunchAgent environment, backup, restart once (spec §3.5).
-  OUTCOME 2026-11-14: 31 variables removed from ~/Library/LaunchAgents/dev.openchamber.web.plist (CLAUDECODE,
-  CLAUDE_CODE_* incl. a messaging token, ROZUM_MEETING_TOKEN, GIT_EDITOR=true, AI_AGENT, GHOSTTY_*, terminal and
-  XPC ones, SSH_AUTH_SOCK); kept PATH, HOME, LANG, JAVA_HOME, SDKMAN_*, HOMEBREW_*, OPENCODE_BINARY,
-  OPENCHAMBER_UI_PASSWORD. Backup ~/.config/openchamber/dev.openchamber.web.plist.before-clean-20261114 (outside
-  LaunchAgents). bootout+bootstrap once; HTTP 200, the process has none of them, 9 okay-mlx models offered. Cause:
-  the service was installed from inside an agent session (its environment copied) — reinstalling it from an agent
-  would bring them back.
-- [x] **release** — rebuild + re-upload v0.1.1 server archive and app zip, move the tag (spec §3.6).
-  OUTCOME 2026-11-14: v0.1.1 assets replaced (server 7d8f6bef…, app e2c8774c…, SHA256SUMS both), tag moved
-  3c4bb2a → aeb546e. Gotcha: build with MLX_C_SOURCE=~/work/my/mlx-scala/native-lib/src — the cached CMake build in
-  target/macos14 was made from it; the default (a fresh clone in target/macos14/src) fails "source does not match".
-- [x] **events** — DONE 2026-11-23: `Events.scala` (Gauge effect, pure `diff`, the stream a program over Gauge + Clock +
-  Http; `Mcp` route on `/mcp`); EventsSuite (6, virtual clock, no model); native gateway reinstalled
-  (okay-mlx.before-events kept); live: an opencode 2.3 session asleep on `model.loaded` woke the second a model loaded.
-  Was: (operator 2026-11-23) — the gateway as an MCP server of the draft extension `io.modelcontextprotocol/
-  events` (see rozum SPRINT "MCP Events", its spike first): `/mcp` on the same port with a `status` tool and event
-  types `model.loaded`, `model.unloaded`, `memory.room` (arguments `min_gb`: fires when the machine's room for MLX
-  reaches it), `gpu.starved` / `gpu.freed` (a generation with no token for 3 min, and its end), `generation.done`;
-  poll + push, cursor = an event counter since start (no replay across restarts: `cursor: null` after one). Who
-  consumes: opencode sessions (`opencode_watch_mcp_event`: an agent waits for room instead of polling), okay-loop's
-  `--wait-room` (now polls /admin/status each minute), the desktop app. Done when: an opencode session wakes on
-  `memory.room`, and okay-loop's wait watches the event.
+## Backlog (see BACKLOG.md "Qwen4 managed") — not scheduled: room-measure calibration, a heartbeat for non-streaming
+requests, disk-store eviction by value, batched Qwen4 decode, Metal sparse-attention kernel, Qwen4 LoRA.
 
-## Hot experts' limits (2026-11-24, the owner: "запиши всё в спринт и начинай")
-
-A mixture of experts on hot experts (mlx-scala `ExpertCache`, 64 a layer: 45 tok/s against 119 whole) has two limits,
-and the machine's memory a third. In order (the work is in mlx-scala; okay-mlx turns it on):
-
-- [ ] **guesses / MTP with hot experts** (mlx-scala BACKLOG "MTP with hot experts") — the wait for the router's picks
-  is per layer per pass, so a pass checking k tokens pays it once for k: the ~70 tok/s bound of a CPU-steered cache
-  over k. The union of k + 1 tokens' picks wants more slots. Check: Qwen3.6-35B, 64 and 128 a layer, guesses 0 / 2 /
-  4 / 6 — tok/s, hits, the same greedy tokens; okay-mlx stops turning guesses off on hot experts if it pays.
-- [ ] **a prompt streamed by layer on hot experts** — now a prefill runs on the mapped file and Metal brings whole
-  expert tensors in, out of order (500 new tokens on 2.7k cached: 8.5 s hot, 0.4 s whole). Instead, each layer: the
-  router for all the prompt's tokens, the experts they pick passed through the slots in batches, the next batch read
-  on a thread while the GPU computes — each expert read once, in order. Check: that case's seconds, the same tokens
-  as the model whole.
-- [ ] **one big job at a time** — the swap of 2026-11-17 was the teacher (35B) beside another session's MLX job, not
-  the model: a memory lock (okay-mlx's events: `memory room ≥ min_gb`) that big jobs take and wait on. Check: two
-  jobs started together, one waits, no swap growth.
-- [ ] **a missing expert skipped** (an approximation, LAST and only measured) — no wait at all: a pick not in the
-  slots left out and the rest's weights renormalized. Only after its quality is measured against the whole model on
-  the teacher's tasks; never where exactness is the point.
-
-## The room for a request (2026-12-04, the owner: "чтобы qwen4 оптимально работал и динамически подстраивался")
-
-Qwen4-35B-oQ4e is 32.8 GB on a 36 GB machine: 64 hot experts a layer hold ~21 GB, and a prompt's prefill brings the
-mapped experts' pages in whole (mlx-scala's `ExpertCache` doc), so a generation's peak is the whole model (35.3 GB
-measured). One stream of 30–100k tokens: 31–34 tok/s, prefill 10–20 s (51 675 completions in the log). Two of them
-(two opencode sessions, 117k each): room 1.6 GB, both at 0.2–0.6 tok/s, a prefill of 115k tokens 798 s.
-`fitMemory` runs only when a request arrives and nothing runs, so the collapse held for hours; the model was back on
-64 hot experts the first quiet second.
-
-- [~] **a heavy request waits for the room** — `Switching.hold`: before a generation joins one running, wait while
-  `room < reserve × (running + 1)` (`OKAY_MLX_RESERVE_GB` 3: a 35B's KV ~20 KB a token and a prefill's buffers), a
-  request estimated under `OKAY_MLX_GATE_TOKENS` (8k, text/4) never waiting — a title must not queue behind an agent;
-  `OKAY_MLX_GATE_SECONDS` (300) then it starts anyway, logged. Done when: two 117k-token requests to Qwen4 give one at
-  31 tok/s and one waiting (the log says who, the room, the need), no request under the gate waits, an idle gateway
-  starts at once; `MemorySuite` on the pure decision.
-  OUTCOME 2026-12-04 (the branch `adaptive-memory`, a 0.8B model on port 8095, `OKAY_MLX_RESERVE_GB=100` to force the
-  gate): three requests, a 10k-token one alone, a 30-char one, a second 10k one — the lone heavy one started at once
-  (2.7 s), the small one ran between its steps (1.3 s), the second heavy one logged "waits for room: 12.4 GB free, 2
-  generation(s) …, 300.0 GB wanted" and started when the first ended (3.6 s). Two heavy ones together: 1.8 s and 1.2 s
-  serialized, the second hitting the prefix cache. MemorySuite 7 tests, the machine's own weather ones included.
-  NOT YET LIVE on Qwen4 — the other session holds the model; the numbers above are the 0.8B's.
-- [~] **32 hot experts, not 64, when the room is under half the model** (carried from the other session's uncommitted
-  change) — and measured: 8 completions on Qwen4 at 32 hot experts give 32.7 tok/s decode on 30–100k prompts (105 at
-  64: 31.7) and 6.2 s prefill (20.4) — no loss, and the collapse to 0.3 tok/s when two big prompts met is what the
-  gate above prevents. The idle thread now fits memory too, so the drop happens without waiting for a request.
+## Done (older)
 

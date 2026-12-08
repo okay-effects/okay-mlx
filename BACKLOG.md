@@ -45,3 +45,22 @@
      chunks (~20% for two 128-token ones), at the cost of ragged attention over the hybrid models' states.
   5. **Forced runs under a client's JSON schema**: where one continuation is allowed, fed as one step (with the
      grammar item above).
+
+## Qwen4 managed (2026-12-08; the next ones are in SPRINT.md "Now")
+
+- **Room measure calibration**: `Memory.room` (free + speculative + file-backed pages) swung 4–46 GB within minutes on the
+  36 GB machine (it counts the mapped model's own pages). Replace by a measure the ladder and the gate can trust: free +
+  purgeable + inactive minus the model's resident pages (`task_info`/footprint), smoothed over a minute; compare with
+  what the decode did (tok/s fell when?) over the soak's logs.
+- **A heartbeat for non-streaming requests**: no head can go before the answer; options: chunked transfer with an empty
+  first chunk for clients that accept it (ask each client first), or a `202` job id (not OpenAI's API). opencode streams,
+  so not now.
+- **Disk store by value**: files evicted by oldest mtime; a conversation's superseded snapshots (a prefix of a longer
+  stored one) could go first, and the system-prompt marks never. Also write-behind for checkpoints of very long prompts.
+- **Batched Qwen4 decode**: `stepMany` goes row by row on Qwen4 (projections, experts, the indexer per row); the experts
+  and projections once for B rows as Qwen3.5/3.6 do.
+- **Metal kernel for the sparse attention**: dense masked / gather is used; past 2048 tokens the indexer picks the top-512
+  blocks — a kernel reading those blocks only.
+- **Qwen4 LoRA** (adapters on the hyper-connection model; `Adaptable`).
+- **A prefix reused whole**: a prefix must be SHORTER than the prompt, so the same request twice recomputes its last
+  turn; a snapshot one token before the end (or the last mark minus the generation prompt) would serve repeats.
