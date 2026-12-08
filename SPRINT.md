@@ -21,10 +21,13 @@ In order; each: its own test or measurement, then commit + push, the service rei
   pressure 2, cache hit 16384 of 17414 after; balloon gone → 64 after one quiet minute (`OKAY_MLX_QUIET_SECONDS`, 600 by
   default) → whole in 0.1 s; found and fixed: a middling decode (7 tok/s, squeezed) was never "judged" and blocked growth; the
   64 → whole test now asks for the rest of the model (3/4) plus a reservation, not the whole model beside the hot set.
-- [ ] **q4-readahead** — read ahead for Qwen4's hot experts as Qwen3.5's (the next layer's router on this layer's input
+- [x] **q4-readahead** — read ahead for Qwen4's hot experts as Qwen3.5's (the next layer's router on this layer's input
   guesses the picks, misses read on a daemon thread while the GPU computes; `ExpertCache.prefetch`). Hot decode is
   24 tok/s at 32 slots against 38 whole: the misses and the CPU round trip per layer are the gap. Done when: greedy
   answer unchanged (Qwen4HotSuite), tok/s at 32 and 64 slots before/after in bench/history.tsv.
+  OUTCOME 2026-12-08: built (the next layer's router on this layer's moe input, `MLX_SCALA_READ_AHEAD=0` off), answer unchanged
+  (Qwen4HotSuite), but only +3–5% (32 hot 21.2 → 22.3 tok/s; 96 hot 21.5 → 22.0): the bound is the CPU round trip for the
+  picks (40 a token), not the misses. The real gain is a sync-free path — BACKLOG "sync-free hot experts".
 - [ ] **q4-mtp-hot** — MTP drafts with hot experts. Today drafts and guesses are off whenever slots > 0 ("a pass of seven
   tokens wants up to 56 experts a layer"). But Qwen4's moe already falls back to the mapped full tensors when a pass picks
   more distinct experts than slots, so drafting may work at the price of those fallbacks: measure acceptance and tok/s

@@ -64,3 +64,8 @@
 - **Qwen4 LoRA** (adapters on the hyper-connection model; `Adaptable`).
 - **A prefix reused whole**: a prefix must be SHORTER than the prompt, so the same request twice recomputes its last
   turn; a snapshot one token before the end (or the last mark minus the generation prompt) would serve repeats.
+- **Sync-free hot experts** (found by q4-readahead, 2026-12-08): hot decode is bound by the CPU round trip per layer (the
+  router's picks read to the host to map them to slots: 40 a token), read ahead gives only +3–5%. A path with no sync on a
+  hit: the expert → slot table lives on the device (an int array), the picks mapped there by a `take`, and the misses found
+  afterwards (a miss flag read once per token, or every few layers) — a token with a miss redone on the slow path, the
+  slots filled for the next. Target: 32 hot from 22 toward the whole model's 38 tok/s at 4.5 GB.
