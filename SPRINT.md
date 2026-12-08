@@ -57,7 +57,7 @@ In order; each: its own test or measurement, then commit + push, the service rei
   slots, running, waiting, MLX active, room, pressure, prefix bytes memory/disk) and `recent` (20 of them) in /admin/status.
   NOT done: Events kinds on /mcp (slots.changed, prefix.persisted, generation.cancelled) and the memory/swap sampling every
   30 s — left in BACKLOG.
-- [~] **panel-qwen4** — the desktop panel (desktop/): prefill progress bar per generation, ladder state (slots, why),
+- [~] **panel-qwen4** (INSTALLED 2026-12-09 in ~/Applications/okay-mlx.app, old one kept as okay-mlx.app.old; running; not looked at by a person or a screenshot yet) — the desktop panel (desktop/): prefill progress bar per generation, ladder state (slots, why),
   prefix cache sizes, buttons Cancel all / Slots (0, 16, 32, 64) / Persist cache / Clear memory cache, over the new
   routes; the menu-bar item shows "prefill 43%". Done when: seen live on the Mac (screenshot).
   Built and committed (4a36384, ru/uk/en strings); NOT yet installed or seen live.
@@ -208,3 +208,10 @@ measured). One stream of 30–100k tokens: 31–34 tok/s, prefill 10–20 s (51 
   reused (cached 13 of 16k). Now the first non-system message is marked: cached 16120 of 16125, prefill 25 s -> 2.3 s.
 - The ladder cut a whole model to 32 hot experts at the first tick after loading (the room beside it was counted as the
   model's room): fixed (975adbf's parent).
+
+## Also landed 2026-12-09
+- **Text repeats checked beside the draft layer** (mlx-scala Session, `lookupMin` 6): an answer that copies the context
+  (an edit) runs 138 tok/s on Qwen4 through the gateway instead of 45 (MTP alone 75); prose unchanged.
+- **Repeats checked on hot experts** (okay-mlx, `OKAY_MLX_HOT_GUESSES=0` turns it off; drafts stay off there): copying
+  on 32 hot experts 21 -> 32-37 tok/s live (JVM: 13-18 -> 47-94).
+- Ideas for what next, with reasons: BACKLOG "Speed and memory ideas, thought through".
