@@ -28,12 +28,12 @@ In order; each: its own test or measurement, then commit + push, the service rei
   OUTCOME 2026-12-08: built (the next layer's router on this layer's moe input, `MLX_SCALA_READ_AHEAD=0` off), answer unchanged
   (Qwen4HotSuite), but only +3–5% (32 hot 21.2 → 22.3 tok/s; 96 hot 21.5 → 22.0): the bound is the CPU round trip for the
   picks (40 a token), not the misses. The real gain is a sync-free path — BACKLOG "sync-free hot experts".
-- [~] **q4-mtp-hot** — MTP drafts with hot experts. Today drafts and guesses are off whenever slots > 0 ("a pass of seven
+- [~] **q4-mtp-hot** (the MTP head itself DONE 2026-12-08, mlx-scala 40d99a7: Qwen4 whole 45 -> 54 tok/s at 1 draft; 2: 47, 3: 38 — `drafts` 1 in models.json; what is left is the same on hot experts, OKAY_MLX_HOT_DRAFTS=1, not measured) — MTP drafts with hot experts. Today drafts and guesses are off whenever slots > 0 ("a pass of seven
   tokens wants up to 56 experts a layer"). But Qwen4's moe already falls back to the mapped full tensors when a pass picks
   more distinct experts than slots, so drafting may work at the price of those fallbacks: measure acceptance and tok/s
   with 3 drafts at 64 and 128 slots (and with the union of the draft pass's picks read into the slots first). Done when:
   a table whole / hot-no-drafts / hot+drafts in bench/history.tsv, and the setting per model that wins (Settings.drafts).
-  FINDING 2026-12-08: there is NO Qwen4 MTP head in mlx-scala (the mtp.* tensors are in the checkpoint, nothing reads them):
+  (superseded: the head is now read; was) FINDING 2026-12-08: there was NO Qwen4 MTP head in mlx-scala (the mtp.* tensors are in the checkpoint, nothing reads them):
   `drafts: 3` in models.json does nothing for Qwen4, only the prompt-lookup guesses exist, and those were off on hot experts.
   `OKAY_MLX_HOT_DRAFTS=1` (default off) now lets guesses/drafts run on hot experts. A 5-configuration run (whole, hot 32, hot 96,
   with and without) gave the same 19–25 tok/s everywhere at temperature 0 on a busy machine (swap 2 GB): inconclusive — the
