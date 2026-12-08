@@ -52,3 +52,17 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
 - The idle thread fits memory every 30 s with nothing running: `slotsWanted` drops 64 → 32 hot experts the moment the
   room is under half the model, and grows back only after ten easy minutes (64 → 32 → 64 each quiet second was what
   kept Qwen4 paging).
+
+## The cache survives the model (2026-12-08)
+
+- Why Qwen4 "did not answer" in OpenChamber: `Model.reslot` exists for Qwen3.5/3.6 only, so each memory fit of Qwen4 was a
+  RELOAD (`close()` cleared the prefix cache in memory) — the next 100k-token request computed everything again, minutes
+  with no token; its client timed out and retried, the retries queued behind their own ghosts (`awaitRoom` waits 300 s,
+  a ghost's prefill runs on for minutes).
+- `MlxBackend.persist()` (mlx-scala `PrefixCache.persist`): every snapshot in memory not on disk is written to the
+  model's prefix store BEFORE `close()` (reload, unload, switch) and in each pause (`Switching` idle thread, 60 s quiet).
+  Disk budget per model `OKAY_MLX_PREFIX_DISK_GB` (12). A lookup already read the store: unload + load → 17k tokens
+  cached again, 1.3 s instead of 72 s (Qwen4, 2026-12-08). A prefix must be SHORTER than the prompt (an agent's next turn
+  is; the very same request is not).
+- `Switching.sessionKey` (client + the first two messages): a heavy request asking again for its session drops the
+  waiting one and stops (`MlxBackend.Cancellable`) the generation still prefilling — no ghosts.

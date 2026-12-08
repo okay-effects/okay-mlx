@@ -76,15 +76,28 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     kept
   }
 
+  /** THE CACHE TO DISK: every prefix in memory not on disk yet written to the store (budget
+   * `OKAY_MLX_PREFIX_DISK_GB`) — before a close (a reload for the memory, an unload, a switch) and in a pause: a
+   * conversation of 100k tokens on Qwen4 is 2.4 GB and ten minutes to compute, a second or two to read back. How many
+   * were written */
+  def persist(): Int = mlx {
+    val t = System.nanoTime()
+    val n = caches.values.map(_.persist()).sum
+    if n > 0 then
+      System.err.println(f"[Info] $name: $n prefix(es) written to disk (${(System.nanoTime() - t) / 1e9}%.1f s)")
+    n
+  }
+
   /** the model and its prefixes freed, MLX's buffers given back: the memory free for another model */
   def close(): Unit = mlx {
+    try persist() catch case e: Exception => System.err.println(s"[Warn] $name: prefixes not written: $e")
     caches.values.foreach(_.clear())
     if adapterScope != null then adapterScope.nn.close()
     model.close()
     _root_.mlx.Mlx.clearCache()
   }
 
-  def start(ask: Ask): Llm.Generation = mlx(new Llm.Generation:
+  def start(ask: Ask): Llm.Generation = mlx(new MlxBackend.Cancellable:
     private val tokens = prompt(ask)
     private val prefixes = caches.getOrElseUpdate(adapterNow, PrefixCache(cache.budget))
     // a prompt's prefixes kept across requests: an agent's system prompt, tools and the conversation so far
@@ -108,11 +121,14 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     private val sb = new StringBuilder
     // THE PROMPT IN CHUNKS, each its own task on the MLX thread: other requests' tokens run between them (a long
     // prompt no longer stops every other request until it is all read) — smaller chunks while others are going
+    @volatile private var cancelled = false
+    def cancel(): Unit = cancelled = true
     private var prefilled = false
     def next(): Option[String] =
       if !prefilled then
-        while mlx(session.prefillStep(if live > 1 then MlxBackend.sharedChunk else Session.chunk)) do ()
+        while !cancelled && mlx(session.prefillStep(if live > 1 then MlxBackend.sharedChunk else Session.chunk)) do ()
         prefilled = true
+      if cancelled then return None
       mlx(session.next().map { t =>
         val piece = stream.push(t)
         sb.append(piece)
@@ -136,6 +152,10 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     })
 
 object MlxBackend:
+  /** a generation that can be stopped from another thread: its prefill and decode end at the next step */
+  trait Cancellable extends Llm.Generation:
+    def cancel(): Unit
+
   /** a prompt's chunk while other requests are going: about a third of a second of prefill on Qwen3.6-35B */
   val sharedChunk: Int = sys.env.get("OKAY_MLX_SHARED_CHUNK").flatMap(_.toIntOption).getOrElse(512)
 
@@ -173,7 +193,8 @@ object MlxBackend:
         case Some("off") => None
         case Some(p) => Some(Path.of(p))
         case None => Some(Path.of(sys.props("user.home"), ".cache", "okay-mlx", "prefixes"))
-      val store = root.map(r => PrefixStore.forModel(r, dir, model)).orNull
+      val disk = Memory.gigabytes("OKAY_MLX_PREFIX_DISK_GB", 12.0)
+      val store = root.map(r => PrefixStore.forModel(r, dir, model, disk)).orNull
       // what MLX keeps beyond the weights, bounded: its freed buffers (a long prompt's, gigabytes, else kept whole) and
       // the prefixes in memory (on disk too: one evicted comes back from there) — unbounded, a 16k prompt on
       // Qwen3.6-35B left 23 GB active + 5 GB kept on a 38 GB machine: it paged, 0.2 tok/s until restarted

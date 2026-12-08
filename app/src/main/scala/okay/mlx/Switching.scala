@@ -24,7 +24,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   @volatile private var last: (String, Option[String]) = (first, None)
   private val running = scala.collection.mutable.LinkedHashSet.empty[Running]
   // heavy requests waiting for their turn (a hot model serves one at a time): first come first served
-  private val heavyWaiters = scala.collection.mutable.Queue.empty[Object]
+  private val heavyWaiters = scala.collection.mutable.Queue.empty[Waiter]
   @volatile private var switching = false
   @volatile private var loading: Option[String] = None
 
@@ -179,13 +179,14 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         (g, r)
       case None =>
         val heavy = Memory.heavy(ask)
+        val key = Switching.sessionKey(client, ask)
         ensure(w, a)
         // a heavy request on a model that does not fit whole: it waits for the ones running to end, rather than page
         // with them (two 117k-token streams on Qwen4: 0.3 tok/s each; one: 31)
-        awaitRoom(ask, client, current.nn, heavy)
+        awaitRoom(client, key, current.nn, heavy)
         if running.isEmpty then fitMemory()
         used = System.nanoTime(); trimmed = false
-        val r = Running(name, client, heavy = heavy)
+        val r = Running(name, client, heavy = heavy, key = key)
         running += r
         (current.nn, r)
   }
@@ -197,16 +198,30 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
    * ran batched at 0.3 tok/s (2026-12-04). A light request never waits (a title between an agent's steps), nor does a
    * heavy one alone; `OKAY_MLX_GATE_SECONDS` (300) and it starts anyway, logged. Called holding the lock: `wait`
    * gives it up, a released generation wakes this one. */
-  private def awaitRoom(ask: Ask, client: String, model: MlxBackend, heavy: Boolean): Unit =
+  private def awaitRoom(client: String, key: String, model: MlxBackend, heavy: Boolean): Unit =
     if heavy then
-      val ticket = new Object
+      // the same agent session asking again (its client timed out and retried) means the older request is abandoned:
+      // one still waiting is dropped, one still prefilling stopped — else the retries queue behind their own ghosts
+      // (a request waits 300 s for a ghost, its own client gone by then, and a ghost's prefill runs for minutes)
+      heavyWaiters.filter(_.key == key).foreach { w =>
+        System.err.println(s"[Info] $client: a request of the same session waiting is dropped (asked again)")
+        w.superseded = true
+      }
+      running.filter(r => r.key == key && !r.onGuest).foreach { r =>
+        System.err.println(s"[Info] $client: a generation of the same session is stopped (asked again)")
+        r.cancel()
+      }
+      notifyAll()
+      val ticket = Waiter(key)
       heavyWaiters.enqueue(ticket)
       val deadline = System.nanoTime() + Switching.gateSeconds * 1000000000L
       var said = 0L
       def blocked =
         running.exists(_.heavy) || (running.nonEmpty && !Memory.roomFor(Memory.room, running.size, Memory.reserve))
       try
-        while !heavyWaiters.headOption.contains(ticket) || blocked do
+        while ticket.superseded || !heavyWaiters.headOption.contains(ticket) || blocked do
+          if ticket.superseded then
+            throw new java.util.concurrent.CancellationException("asked again by the same session")
           if System.nanoTime() >= deadline then
             System.err.println(f"[Warn] $client starts with ${Memory.room / 1e9}%.1f GB free, " +
               f"${running.size} generation(s) on ${model.name}, ${heavyWaiters.size} waiting: " +
@@ -265,6 +280,10 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           val freed = current.nn.trim()
           if freed > (64L << 20) then
             System.err.println(f"[Info] a pause: ${freed / 1e9}%.2f GB of MLX's buffers given back")
+          // the conversation's prefixes to disk now, not when the memory forces a reload: a reload, an unload, a crash
+          // or a restart then finds them there
+          try current.nn.persist()
+          catch case e: Exception => System.err.println(s"[Warn] prefixes not written: ${e.getMessage}")
       }
       // the room shrank while requests ran (fitMemory runs only when a request arrives and nothing runs): fitted at
       // the first quiet second, no request needed — 64 hot experts of a 35 GB model on a 36 GB machine leave the room
@@ -359,8 +378,11 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           snapshot = snapshot.nn.copy(adapter = a)
 
   /** a generation going on: its model and client, its prompt (and how much a cache gave), its tokens so far */
+  private final class Waiter(val key: String):
+    @volatile var superseded = false
+
   private final class Running(val model: String, val client: String, val onGuest: Boolean = false,
-      val heavy: Boolean = false):
+      val heavy: Boolean = false, val key: String = ""):
     val started: Long = System.nanoTime()
     @volatile var tokens = 0
     @volatile var prompt = -1
@@ -374,6 +396,10 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       if onGuest then guestUsed = System.nanoTime()
       else { used = System.nanoTime(); trimmed = false }
       Switching.this.notifyAll() }
+    /** stop its prefill and decode at the next step (its next piece is the end) */
+    def cancel(): Unit = generation match
+      case c: MlxBackend.Cancellable => c.cancel()
+      case _ => ()
     def abandon(): Unit =
       val g = generation
       if g != null then g.close()
@@ -410,6 +436,11 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         r.release()
 
 object Switching:
+  /** a request's session, as far as a gateway can tell: its client and the head of its conversation (the system prompt
+   * and the first message: an agent resends them, and no other session of the agent has the same) */
+  def sessionKey(client: String, ask: Ask): String =
+    s"$client:${ask.messages.take(2).map(_.toString.take(4000)).hashCode}"
+
   /** OKAY_MLX_GUESTS=0: a request for another model always takes the place of the one loaded (no guest beside it) */
   def guestsOff: Boolean = sys.env.get("OKAY_MLX_GUESTS").contains("0")
   /** the room a guest leaves free beside its own size (OKAY_MLX_GUEST_MARGIN_GB, 4 GB) */
