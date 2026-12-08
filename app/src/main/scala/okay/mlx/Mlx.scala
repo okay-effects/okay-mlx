@@ -15,11 +15,12 @@ import mlx.llm.{Adaptable, Batch, Chat, Lora, Model, PrefixCache, PrefixStore, Q
 final class MlxBackend private (val name: String, model: Model, chat: Chat, defaults: Sampling, cache: PrefixCache,
     mlx: MlxBackend.OnThread, guessesSet: Int, draftsSet: Int, slotsAtLoad: Int, val mixture: Boolean,
     val bytes: Long) extends Llm.Backend:
-  // THE HOT EXPERTS NOW (0: all of them): changed in place by `reslot`, no reload — guesses and drafts off on them (a
-  // pass of seven tokens wants up to 56 experts a layer, mostly not there)
+  // THE HOT EXPERTS NOW (0: all of them): changed in place by `reslot`, no reload — drafts off on them (a pass of
+  // several tokens wants up to 8 experts a token, mostly not there: a draft pass doubles the CPU round trip a step
+  // costs there, measured 1.0-1.09x); the text's repeats still checked (copying a file: 13-18 tok/s -> 47-94 on Qwen4)
   @volatile private var slotsNow = slotsAtLoad
   def slots: Int = slotsNow
-  private def guesses = if slotsNow > 0 && !MlxBackend.hotDrafts then 0 else guessesSet
+  private def guesses = if slotsNow > 0 && MlxBackend.hotGuessesOff then 0 else guessesSet
   private def drafts = if slotsNow > 0 && !MlxBackend.hotDrafts then 0 else draftsSet
   // whether the model drafts its own (it has a draft layer, and drafts are wanted)
   private val canDraft = draftsSet > 0 && { val d = model.newDraft(); if d != null then d.close(); d != null }
@@ -171,6 +172,8 @@ object MlxBackend:
   /** OKAY_MLX_HOT_DRAFTS=1: the model's own drafts also on hot experts (a pass of several tokens picking more experts than
    * the slots runs on the mapped full tensors) — for measuring; off by default */
   def hotDrafts: Boolean = sys.env.get("OKAY_MLX_HOT_DRAFTS").contains("1")
+  /** OKAY_MLX_HOT_GUESSES=0: no repeats checked on hot experts either */
+  def hotGuessesOff: Boolean = sys.env.get("OKAY_MLX_HOT_GUESSES").contains("0")
 
   final case class CacheStats(memoryEntries: Int, memoryBytes: Long, diskEntries: Int, diskBytes: Long)
 
