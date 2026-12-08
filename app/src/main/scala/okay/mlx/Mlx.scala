@@ -19,11 +19,11 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   // pass of seven tokens wants up to 56 experts a layer, mostly not there)
   @volatile private var slotsNow = slotsAtLoad
   def slots: Int = slotsNow
-  private def guesses = if slotsNow > 0 then 0 else guessesSet
-  private def drafts = if slotsNow > 0 then 0 else draftsSet
+  private def guesses = if slotsNow > 0 && !MlxBackend.hotDrafts then 0 else guessesSet
+  private def drafts = if slotsNow > 0 && !MlxBackend.hotDrafts then 0 else draftsSet
   // whether the model drafts its own (it has a draft layer, and drafts are wanted)
   private val canDraft = draftsSet > 0 && { val d = model.newDraft(); if d != null then d.close(); d != null }
-  private def drafting = canDraft && slotsNow == 0
+  private def drafting = canDraft && (slotsNow == 0 || MlxBackend.hotDrafts)
 
   /** its hot experts changed in place (mlx-scala's `Model.reslot`): `n` a layer, 0 all of them — the weights, the
    * prefix cache, the adapter kept; no generation may be running (the caller waits for them). False: the model
@@ -167,6 +167,10 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     })
 
 object MlxBackend:
+  /** OKAY_MLX_HOT_DRAFTS=1: the model's own drafts also on hot experts (a pass of several tokens picking more experts than
+   * the slots runs on the mapped full tensors) — for measuring; off by default */
+  def hotDrafts: Boolean = sys.env.get("OKAY_MLX_HOT_DRAFTS").contains("1")
+
   final case class CacheStats(memoryEntries: Int, memoryBytes: Long, diskEntries: Int, diskBytes: Long)
 
   /** a generation that can be stopped from another thread: its prefill and decode end at the next step */
