@@ -62,6 +62,8 @@ import mlx.llm.Models
             System.err.println(s"[Warn] ${req.path}: $e")
             try early.write(s"data: {\"error\":{\"message\":${Json.quote(e.toString)}}}\n\n".getBytes("UTF-8"))
             catch case _: java.io.IOException => ()
-          finally early.close()
+          finally
+            early.close()
+            token.end()
       }
     case _ => System.err.println("usage: ask <question> | bench [runs] [source file] | serve [port]")

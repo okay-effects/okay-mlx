@@ -59,6 +59,15 @@ class GatewaySuite extends munit.FunSuite:
     token.attach(() => ran = true)
     assert(ran)
 
+  test("a token ends what the request left open, once, and survives a failing closer"):
+    val token = Switching.Token()
+    var closed = 0
+    token.onEnd(() => closed += 1)
+    token.onEnd(() => sys.error("boom"))
+    token.end()
+    token.end()
+    assertEquals(closed, 1)
+
   test("the session key: the same head of conversation, the same client — one session"):
     val a = Switching.sessionKey("opencode", ask("You are an agent.", "first"))
     assertEquals(Switching.sessionKey("opencode", ask("You are an agent.", "first")), a)

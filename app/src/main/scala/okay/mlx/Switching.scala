@@ -489,7 +489,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     val g = try b.start(ask) catch case e: Throwable => { r.release(); throw e }
     r.generation = g
     if Option(Switching.token.get).exists(_.cancelled) then r.cancel()
-    new Llm.Generation:
+    val wrapped: Llm.Generation = new Llm.Generation:
       private var done = false
       def next(): Option[String] =
         r.last = System.nanoTime()
@@ -516,6 +516,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         catch case _: Exception => ()
         g.close()
         r.release()
+    Option(Switching.token.get).foreach(t => t.onEnd(() => { r.cancel(); wrapped.close() }))
+    wrapped
 
 object Switching:
   /** a request's session, as far as a gateway can tell: its client and the head of its conversation (the system prompt
@@ -536,6 +538,13 @@ object Switching:
     @volatile private var onCancel: () => Unit = () => ()
     def cancel(): Unit = { cancelled = true; onCancel() }
     def attach(f: () => Unit): Unit = { onCancel = f; if cancelled then f() }
+    @volatile private var ends: List[() => Unit] = Nil
+    /** to run when the request's thread is done (its generations closed if it left them open: a write to a client
+     * gone threw out of the stream, nothing will ask for the next piece) */
+    def onEnd(f: () => Unit): Unit = synchronized { ends ::= f }
+    def end(): Unit =
+      val fs = synchronized { val l = ends; ends = Nil; l }
+      fs.foreach(f => try f() catch case _: Throwable => ())
   val token: ThreadLocal[Token] = ThreadLocal()
 
   def lightStays: Boolean = !sys.env.get("OKAY_MLX_LIGHT_STAYS").contains("0")
