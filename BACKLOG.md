@@ -71,3 +71,31 @@
   slots filled for the next. Target: 32 hot from 22 toward the whole model's 38 tok/s at 4.5 GB.
 - **Events and sampling for the new metrics**: `/mcp` events `slots.changed`, `prefix.persisted`, `generation.cancelled`; the memory
   room, pressure and swap sampled every 30 s into a ring (a graph in the panel, the soak's evidence).
+
+## Speed and memory ideas, thought through (2026-12-09)
+What is measured today (Qwen4-35B-A3B oQ4e on a 36 GB Mac): whole 45 tok/s plain, 54 with one MTP draft, 138-175 when
+the answer copies the context (edits); hot experts 20-25 (a draft pass does not help there: the CPU round trip per step
+dominates); prefill 700-1000 tok/s; KV 24 KB a token live, 12.5 KB in a snapshot.
+1. **Hot-expert decode without the CPU round trip** (the 2x gap between whole and 32 hot). The picks are read to the CPU to
+   map them to slots. Options: (a) keep a GPU-side slot table and a tiny kernel that gathers by slot with a miss flag,
+   handling misses once a layer batch later (stale-by-one routing is wrong, so only as a prefetch guide); (b) route the
+   misses to the mapped full tensors on the GPU (the OS pages them) and only update the slots by what missed, off the
+   critical path. Both need an okm kernel. Biggest decode win when memory is tight.
+2. **Seed the hot set from a profile** (cheap): the per-layer expert counts of past generations saved per model; a load or
+   reslot starts from the most used instead of empty (first minutes of a session are the slow ones now).
+3. **Prune the experts the work never uses** (22 GB -> ~17 GB whole, which lets the whole model fit beside a browser
+   and a 9B guest): count the routing over agent traces (Scala code, tool calls), drop the rarest 20-25% per layer (router
+   rows masked), measure with okay-eval on the real tasks; derivative as `local/…` (okay-inlay has the cut tooling). Risk:
+   quality on rare topics — gate on the eval.
+4. **Live 8-bit KV** (the snapshot is 8-bit already): at 100k tokens the live cache is 2.4 GB, 1.2 GB saved; needs
+   attention over quantized K/V (MLX quantized matmul path: slower than the fused kernel) — only if memory, not speed,
+   is the limit at long contexts.
+5. **Batched Qwen4 decode** (concurrent agents): the weights read once for all; exists for Qwen3.5/3.6 (`Batch`), not
+   for Qwen4's hyper-connections/PLE/indexer state. Throughput, not latency.
+6. **Prefill**: 700-1000 tok/s; the sparse indexer mask is chunk x context. Longer chunks above 8k context, and the
+   mask built once a chunk for all indexer layers (they share the block structure per layer, not the scores), may give
+   +20%. Measure first (qwen4Peak shows prefill 16k = 23 s, 32k = 44 s).
+7. **Draft the text repeat for hot experts too**: a 6+ token repeat is checked in one pass (n x 8 picks, over 64: the
+   mapped path), probably a win even there (copy tasks are 3x), unlike MTP drafts; today guesses are off on hot experts.
+8. **Tree / second-candidate drafts**: the MTP head's top-2 at the first place, both checked in one pass (a tree mask):
+   acceptance 84% -> ~92% at 1 draft; small, a full pass cost. Low priority.
