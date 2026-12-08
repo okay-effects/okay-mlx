@@ -1,5 +1,31 @@
 # SPRINT — okay-mlx
 
+## Now: speed and memory (opened 2026-12-09, the owner: "write it all into the sprint and the backlog, and start")
+
+Where it stands (Qwen4-35B-A3B oQ4e, 36 GB Mac): whole 45 tok/s plain, 54 with one MTP draft, 138 when the answer copies
+the context; hot experts 20-25 (37 copying); prefill 700-1000 tok/s; KV 24 KB a token live, ~12 KB in a snapshot. The
+reasons for each item are in BACKLOG "Speed and memory ideas, thought through". In order; each: a measurement before and
+after (bench/history.tsv), its test, commit + push, the service reinstalled with `scripts/update.sh`.
+
+- [ ] **seed-hot** — the hot set starts from a profile: per-layer expert pick counts of past generations saved per model
+  (`~/.cache/okay-mlx/experts/<model>.json`, written on persist/unload, merged by decay), a load or `reslot` fills the
+  slots with the most used before the first token. Done when: the first request after a load on 32 hot is not slower than
+  the tenth (today: cold misses), a hit-rate table before/after, a suite on the profile's merge and the seeding.
+- [ ] **hot-no-roundtrip** — hot-expert decode without the CPU read of the picks (the 2x gap to whole): a GPU-side slot
+  table and a gather kernel in okm with a miss path (misses on the mapped full tensors, slots filled off the critical
+  path). Done when: 32 hot decodes within 20% of whole at the same memory, logits equal to the CPU-mapped path.
+- [ ] **prune-experts** — experts the work never uses cut: routing counts over agent traces (Scala code, tool calls),
+  the rarest 20-25% a layer masked in the router, 22 GB -> ~17 GB; a `local/` derivative. Done when: okay-eval on the real
+  tasks shows no loss beyond noise, the whole model fits beside a browser and a 9B guest; else recorded as not worth it.
+- [ ] **prefill-curve** — prefill 700-1000 tok/s, 16k = 23 s, 32k = 44 s: the chunk above 8k context, the indexer mask built
+  once a chunk. Done when: a curve (2k..64k) before/after in history.tsv, +20% or the reason it cannot.
+- [ ] **batch-qwen4** — concurrent agents decode as one batch on Qwen4 (hyper-connections, PLE, indexer state per
+  sequence). Done when: two simultaneous 300-token generations take less than 1.5x one, outputs equal to separate runs.
+- [ ] **live-kv8** — the live KV cache 8-bit (the snapshot is already): only if memory at long contexts is the limit;
+  needs attention over quantized K/V. Done when: 100k tokens hold 1.2 GB less with decode not slower at 32k, else dropped.
+- [ ] **tree-drafts** — the MTP head's top-2 at the first place, both checked in one pass (tree mask): acceptance 84% -> ~92%
+  at one draft. Low priority; done when it beats one draft at equal pass cost, else dropped.
+
 ## Now: Qwen4 reliable and managed (opened 2026-12-08, the owner: "write it into the sprint and do it")
 
 Context: Qwen4-35B-A3B on a 36 GB Mac stopped answering in OpenChamber (a reload per memory fit dropped the prefix cache,
