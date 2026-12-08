@@ -97,6 +97,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   def persist(): Int = mlx {
     val t = System.nanoTime()
     val n = caches.values.map(_.persist()).sum
+    if n > 0 then { Metrics.persists.incrementAndGet(); Metrics.persistedPrefixes.addAndGet(n) }
     if n > 0 then
       System.err.println(f"[Info] $name: $n prefix(es) written to disk (${(System.nanoTime() - t) / 1e9}%.1f s)")
     n

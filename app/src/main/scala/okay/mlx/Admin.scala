@@ -43,6 +43,7 @@ object Admin:
         sw.unload(body.field("force").contains(Json.Bool(true))) match
           case Right(()) => Http.json(200, Json.obj("unloaded" -> Json.Bool(true)))
           case Left(why) => error(409, why)
+      case ("GET", "/admin/metrics") => Http.respond(200, "text/plain; version=0.0.4", metrics(sw))
       case ("POST", "/admin/cancel") => Http.json(200, Json.obj("stopped" -> n(sw.cancelAll())))
       case ("POST", "/admin/slots") =>
         body.field("slots").collect { case Json.Num(v) => v.toInt } match
@@ -55,6 +56,21 @@ object Admin:
           case Right(what) => Http.json(200, Json.obj("result" -> s(what)))
           case Left(why) => error(409, why)
       case (_, path) => error(404, path)
+
+  /** Prometheus' text: the counters and what the machine and the model are now */
+  def metrics(sw: Switching): String =
+    val st = sw.state
+    Metrics.text(Seq(
+      ("okay_mlx_model_loaded", "1 when a model is in memory", if st.loaded.isDefined then 1.0 else 0.0),
+      ("okay_mlx_expert_slots", "hot experts a layer (0: all)", st.loaded.fold(0.0)(_.slots.toDouble)),
+      ("okay_mlx_generations_running", "generations running", st.going.size.toDouble),
+      ("okay_mlx_requests_waiting", "heavy requests waiting for room", st.waiting.toDouble),
+      ("okay_mlx_mlx_active_bytes", "MLX active memory", st.held.toDouble),
+      ("okay_mlx_memory_room_bytes", "the room the machine has", Memory.room.toDouble),
+      ("okay_mlx_memory_pressure", "macOS pressure 1 normal, 2 warning, 4 critical", Memory.pressure.toDouble),
+      ("okay_mlx_prefix_memory_bytes", "prefix snapshots in memory", st.cache.fold(0.0)(_.memoryBytes.toDouble)),
+      ("okay_mlx_prefix_disk_bytes", "prefix snapshots on disk", st.cache.fold(0.0)(_.diskBytes.toDouble)),
+      ("okay_mlx_prefix_disk_entries", "prefix files on disk", st.cache.fold(0.0)(_.diskEntries.toDouble))))
 
   def status(sw: Switching): Json =
     val st = sw.state
@@ -73,6 +89,9 @@ object Admin:
         "per_second" -> Json.num(math.round(g.perSecond * 10) / 10.0),
         "prefill_done" -> n(g.prefillDone), "prefill_total" -> n(g.prefillTotal)))),
       "waiting" -> n(st.waiting),
+      "recent" -> Json.Arr(Metrics.recent.reverse.take(20).map(d => Json.obj("at" -> n(d.at), "model" -> s(d.model),
+        "client" -> s(d.client), "prompt_tokens" -> n(d.prompt), "cached_tokens" -> n(d.cached), "tokens" -> n(d.tokens),
+        "prefill_ms" -> n(d.prefillMs), "decode_per_second" -> Json.num(math.round(d.perSecond * 10) / 10.0)))),
       "prefix_cache" -> st.cache.fold(Json.Null: Json)(c => Json.obj("memory_entries" -> n(c.memoryEntries),
         "memory_bytes" -> n(c.memoryBytes), "disk_entries" -> n(c.diskEntries), "disk_bytes" -> n(c.diskBytes))),
       "mlx_active_bytes" -> n(st.held), "idle_seconds" -> n(st.idleSeconds),

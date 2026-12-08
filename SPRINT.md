@@ -46,18 +46,24 @@ In order; each: its own test or measurement, then commit + push, the service rei
   of the dense run on the Qwen4 reference prompts, decode and prefill speed not worse at 32k, snapshot bytes halved.
   (okay-mlx BACKLOG's earlier sizing — "not now" for the 35B — was for Qwen3.6 whose KV is 20 KB in one layer of four;
   Qwen4's disk store and persist-before-close make the bytes matter now.)
-- [ ] **metrics** — `/admin/metrics` (Prometheus text) and `/admin/status` history: decode and prefill speed per
+- [x] **metrics** — `/admin/metrics` (Prometheus text) and `/admin/status` history: decode and prefill speed per
   generation (a ring of the last 50), prefix cache hits/misses/bytes (memory, disk), checkpoints written/resumed, persists
   (count, seconds), ladder moves and reloads (with the reason), requests waited/dropped/cancelled/keep-alives sent,
   memory room and pressure sampled every 30 s (the idle thread has it), swap used. Events: `slots.changed`,
   `prefix.persisted`, `generation.cancelled` on `/mcp`. Done when: a curl shows them moving over a scripted run and
   Events carry the new kinds.
+  OUTCOME 2026-12-08: `Metrics` (counters + a ring of 50 generations): GET /admin/metrics (Prometheus text: requests, prompt/cached/output
+  tokens, slot moves, reloads, persists, waits, gate timeouts, drops, cancels, keep-alives, light stays; gauges: model loaded,
+  slots, running, waiting, MLX active, room, pressure, prefix bytes memory/disk) and `recent` (20 of them) in /admin/status.
+  NOT done: Events kinds on /mcp (slots.changed, prefix.persisted, generation.cancelled) and the memory/swap sampling every
+  30 s — left in BACKLOG.
 - [ ] **panel-qwen4** — the desktop panel (desktop/): prefill progress bar per generation, ladder state (slots, why),
   prefix cache sizes, buttons Cancel all / Slots (0, 16, 32, 64) / Persist cache / Clear memory cache, over the new
   routes; the menu-bar item shows "prefill 43%". Done when: seen live on the Mac (screenshot).
-- [ ] **tests-gateway** — unit tests with no model for what landed without them: `Early` (head once, comment after idle,
+- [x] **tests-gateway** — unit tests with no model for what landed without them: `Early` (head once, comment after idle,
   gateway head dropped, write failure cancels the token), `Switching.sessionKey` (same session same key, other system
   prompt other key), `Switching.Token` attach/cancel order, `Memory` rules for the resident-size change.
+  OUTCOME 2026-12-08: GatewaySuite (5) and ResidentSuite (3), no model.
 - [ ] **soak** — a scripted reliability run (bench/soak.scala, scala-cli, no Python): an opencode-like conversation grown to
   100k tokens over 30 turns on Qwen4, a memory balloon taking and giving back 8–16 GB, a client killed mid-prefill, an
   unload and a service restart in the middle; asserts: every answered turn ≤ 60 s after the first, cached_tokens

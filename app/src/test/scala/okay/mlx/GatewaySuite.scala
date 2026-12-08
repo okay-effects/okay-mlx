@@ -1,0 +1,67 @@
+package okay.mlx
+
+import java.io.{ByteArrayOutputStream, IOException, OutputStream}
+import okay.effects.json.Json
+import okay.llm.Ask
+
+/** the gateway's own pieces, no model: the stream that stays alive, the session key, the request's token */
+class GatewaySuite extends munit.FunSuite:
+  private def text(o: ByteArrayOutputStream) = String(o.toByteArray, "UTF-8")
+  private def ask(system: String, user: String) = Ask(Vector(
+    Json.obj("role" -> Json.Str("system"), "content" -> Json.Str(system)),
+    Json.obj("role" -> Json.Str("user"), "content" -> Json.Str(user))))
+
+  test("a quiet streaming request gets its head once and heartbeats; the gateway's head is dropped"):
+    val out = ByteArrayOutputStream()
+    val early = Early(out, Switching.Token(), streaming = true, idle = 300)
+    Thread.sleep(1500)
+    assert(early.started)
+    val quiet = text(out)
+    assert(quiet.startsWith("HTTP/1.1 200 OK"), quiet)
+    assert(quiet.split(": keep-alive").length >= 3, quiet)
+    // the gateway begins: its head is dropped, its events pass whole
+    early.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n".getBytes("UTF-8"))
+    early.write("data: {\"a\":1}\n\n".getBytes("UTF-8"))
+    early.close()
+    val all = text(out)
+    assertEquals("HTTP/1.1".r.findAllIn(all).size, 1)
+    assert(all.contains("data: {\"a\":1}\n\n"))
+
+  test("a request that answers before the idle time is untouched; one that does not stream has no heartbeat"):
+    val out = ByteArrayOutputStream()
+    val early = Early(out, Switching.Token(), streaming = true, idle = 5000)
+    early.write("HTTP/1.1 200 OK\r\n\r\nbody".getBytes("UTF-8"))
+    early.close()
+    assertEquals(text(out), "HTTP/1.1 200 OK\r\n\r\nbody")
+    val plain = ByteArrayOutputStream()
+    val e2 = Early(plain, Switching.Token(), streaming = false, idle = 100)
+    Thread.sleep(500)
+    e2.close()
+    assertEquals(text(plain), "")
+
+  test("a heartbeat that cannot be written means the client is gone: the token is cancelled"):
+    val gone = new OutputStream:
+      def write(b: Int): Unit = throw IOException("Broken pipe")
+      override def write(b: Array[Byte], off: Int, len: Int): Unit = throw IOException("Broken pipe")
+    val token = Switching.Token()
+    var stopped = false
+    token.attach(() => stopped = true)
+    val early = Early(gone, token, streaming = true, idle = 200)
+    Thread.sleep(1500)
+    early.close()
+    assert(token.cancelled)
+    assert(stopped)
+
+  test("a token cancelled before it is attached runs the action at once"):
+    val token = Switching.Token()
+    token.cancel()
+    var ran = false
+    token.attach(() => ran = true)
+    assert(ran)
+
+  test("the session key: the same head of conversation, the same client — one session"):
+    val a = Switching.sessionKey("opencode", ask("You are an agent.", "first"))
+    assertEquals(Switching.sessionKey("opencode", ask("You are an agent.", "first")), a)
+    assertNotEquals(Switching.sessionKey("opencode", ask("You write titles.", "first")), a)
+    assertNotEquals(Switching.sessionKey("claude-cli", ask("You are an agent.", "first")), a)
+    assertNotEquals(Switching.sessionKey("opencode", ask("You are an agent.", "another task")), a)

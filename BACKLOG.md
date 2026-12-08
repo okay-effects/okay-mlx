@@ -69,3 +69,5 @@
   hit: the expert → slot table lives on the device (an int array), the picks mapped there by a `take`, and the misses found
   afterwards (a miss flag read once per token, or every few layers) — a token with a miss redone on the slow path, the
   slots filled for the next. Target: 32 hot from 22 toward the whole model's 38 tok/s at 4.5 GB.
+- **Events and sampling for the new metrics**: `/mcp` events `slots.changed`, `prefix.persisted`, `generation.cancelled`; the memory
+  room, pressure and swap sampled every 30 s into a ring (a graph in the panel, the soak's evidence).

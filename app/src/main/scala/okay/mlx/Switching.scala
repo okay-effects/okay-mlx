@@ -186,6 +186,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         // out of memory (236 loads of a 4B beside Qwen4 in a week, 0 guests); a heavy one is a real choice of model
         val stays = c0 != null && (w != c0.name || a != c0.adapter) && !heavy && Switching.lightStays &&
           System.nanoTime() - used < Switching.recent
+        if stays then Metrics.lightStays.incrementAndGet()
         if stays then
           System.err.println(s"[Info] a light request for $w${a.fold("")("+" + _)} (client: $client) is served by " +
             s"${c0.name}: it was used lately, a switch would unload it")
@@ -216,9 +217,11 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       heavyWaiters.filter(_.key == key).foreach { w =>
         System.err.println(s"[Info] $client: a request of the same session waiting is dropped (asked again)")
         w.superseded = true
+        Metrics.dropped.incrementAndGet()
       }
       running.filter(r => r.key == key && !r.onGuest).foreach { r =>
         System.err.println(s"[Info] $client: a generation of the same session is stopped (asked again)")
+        Metrics.cancelled.incrementAndGet()
         r.cancel()
       }
       notifyAll()
@@ -233,12 +236,15 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           if ticket.superseded then
             throw new java.util.concurrent.CancellationException("asked again by the same session")
           if Option(Switching.token.get).exists(_.cancelled) then
+            Metrics.dropped.incrementAndGet()
             throw new java.util.concurrent.CancellationException("the client is gone")
           if System.nanoTime() >= deadline then
+            Metrics.gateTimeouts.incrementAndGet()
             System.err.println(f"[Warn] $client starts with ${Memory.room / 1e9}%.1f GB free, " +
               f"${running.size} generation(s) on ${model.name}, ${heavyWaiters.size} waiting: " +
               f"${Switching.gateSeconds} s passed")
             return
+          if said == 0L then Metrics.waits.incrementAndGet()
           used = System.nanoTime() // waiting is being asked for: the idle unload must not take the model from under it
           if System.nanoTime() - said > 15L * 1000000000L then
             said = System.nanoTime()
@@ -262,6 +268,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   def cancelAll(): Int = synchronized {
     heavyWaiters.foreach(_.superseded = true)
     val n = running.size
+    Metrics.cancelled.addAndGet(n)
     running.toVector.foreach(_.cancel())
     notifyAll()
     n
@@ -421,6 +428,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         // hold — seconds, not a reload of 20 GB and the cache lost); else reloaded
         val t = System.nanoTime()
         if c.reslot(want) then
+          Metrics.slotMoves.incrementAndGet()
           changed = System.nanoTime()
           snapshot = snapshot.nn.copy(slots = c.slots)
           System.err.println(f"[Warn] memory: room ${room / 1e9}%.1f GB for ${c.bytes / 1e9}%.1f, pressure $p" +
@@ -431,6 +439,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         else
           System.err.println(f"[Warn] memory: room ${room / 1e9}%.1f GB for ${c.bytes / 1e9}%.1f, pressure $p: " +
             s"${c.name} " + (if want > 0 then s"reloaded with $want hot experts a layer" else "reloaded whole"))
+          Metrics.reloads.incrementAndGet()
           val (name, a) = (c.name, c.adapter)
           free()
           current = load(name, Some(want))
@@ -496,6 +505,12 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       def close(): Unit = if !done then
         done = true
         try lastTiming = Some((g.timing, System.currentTimeMillis())) catch case _: Exception => ()
+        try
+          val t = g.timing
+          if t.promptTokens > 0 then
+            Metrics.finished(Metrics.Done(System.currentTimeMillis(), r.model, r.client, t.promptTokens, t.cachedTokens,
+              t.tokens, t.prefillNanos / 1000000, t.decodePerSecond))
+        catch case _: Exception => ()
         g.close()
         r.release()
 

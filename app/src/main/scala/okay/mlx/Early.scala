@@ -33,6 +33,7 @@ final class Early(out: OutputStream, token: Switching.Token, streaming: Boolean,
                   "Connection: close\r\n\r\n").getBytes("UTF-8"))
                 headSent = true
               out.write(": keep-alive\n\n".getBytes("UTF-8"))
+              Metrics.keepAlives.incrementAndGet()
               out.flush()
               last = System.currentTimeMillis()
           }
