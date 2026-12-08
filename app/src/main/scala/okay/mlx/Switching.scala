@@ -413,8 +413,10 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       val judged = lastTiming.filter((t, at) => at > judgedAt && t.tokens >= 8)
       val speed = judged.map(_._1.decodePerSecond).getOrElse(0.0)
       val want = Memory.slotsWanted(c.slots, c.bytes, realRoom, p, System.nanoTime() - changed, speed)
+      // used once, moved or not: a middling decode (squeezed by a neighbour) must not hold the model from growing back
+      // when the room returns — it only said "not slow, not fast"
+      judged.foreach((_, at) => judgedAt = at)
       if want != c.slots then
-        judged.foreach((_, at) => judgedAt = at)
         // in place when the model can (mlx-scala's reslot: the weights stay mapped, the prefixes and the adapter
         // hold — seconds, not a reload of 20 GB and the cache lost); else reloaded
         val t = System.nanoTime()

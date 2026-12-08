@@ -45,7 +45,7 @@ object Memory:
     else 0
 
   /** ten easy minutes before a hot model grows again (a change each quiet second kept Qwen4 paging) */
-  val quiet: Long = 10L * 60 * 1000 * 1000 * 1000
+  def quiet: Long = sys.env.get("OKAY_MLX_QUIET_SECONDS").flatMap(_.toLongOption).getOrElse(600L) * 1000 * 1000 * 1000
 
   /** a decode slower than this (tok/s, on a real generation) is a hot set paging its own experts: Qwen4's 64 hot gave
    * 0.4, its 32 gave 28–35 */
@@ -66,10 +66,11 @@ object Memory:
     else if now == 0 then slotsFor(bytes, room, pressure)
     else now
 
-  /** whether the room is there to grow a step: to all of them the whole model must fit with a fifth to spare, else
-   * two generations' reservations */
+  /** whether the room is there to grow a step: to all of them the room FREE beside the hot set must hold the rest of
+   * the model (three quarters of it: the hot set's own share is in already) and a generation's reservation, else two
+   * reservations */
   private def grown(now: Int, bytes: Long, room: Long): Boolean =
-    if now == 64 then room > bytes + bytes / 5 else room > reserve * 2
+    if now == 64 then room > bytes * 3 / 4 + reserve else room > reserve * 2
 
   /** A GENERATION'S RESERVATION: the room it needs besides the weights — its context's KV (the hybrid models keep it
    * in one layer of four: ~20 KB a token on a 35B, ~24 KB Qwen4's snapshots), a prefill's buffers —
@@ -98,10 +99,24 @@ object Memory:
   def gigabytes(variable: String, default: Double): Long =
     (sys.env.get(variable).flatMap(_.toDoubleOption).getOrElse(default) * 1e9).toLong
 
-  /** a model's weights, bytes: its .safetensors */
-  def bytes(dir: Path): Long =
+  /** a model's weights in its files, bytes: its .safetensors */
+  def files(dir: Path): Long =
     Files.list(dir).toArray.map(_.asInstanceOf[Path]).filter(_.toString.endsWith(".safetensors"))
       .map(p => Files.size(p.toRealPath())).sum
+
+  /** what the model needs IN MEMORY, bytes: its files less what stays on disk — Qwen4's n-gram tables (12.8 GB of 35.2),
+   * whose rows are read by range. The load rule and the ladder size a model by this (by the files, Qwen4 never fitted
+   * and sat on hot experts whatever the room) */
+  def bytes(dir: Path): Long = resident(files(dir), if modelType(dir).contains("qwen4_moe") then tables(dir) else 0L)
+
+  /** the files less the tables on disk (at least a tenth of the files: a wrong table size must not make a model free) */
+  def resident(files: Long, tables: Long): Long = math.max(files - tables, files / 10)
+
+  private def tables(dir: Path): Long = try _root_.mlx.llm.Qwen4Load.tableBytes(dir) catch case _: Exception => 0L
+
+  private def modelType(dir: Path): Option[String] =
+    val f = dir.resolve("config.json")
+    if !Files.exists(f) then None else Json.fromText(Files.readString(f)).field("model_type").collect { case Json.Str(s) => s }
 
   /** whether a model is a mixture of experts (config.json: experts) */
   def mixture(dir: Path): Boolean =

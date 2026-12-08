@@ -101,3 +101,10 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
   whole 38 tok/s, RSS 17 GB; 128 hot 22 tok/s 10.6 GB; 64 hot 25.6 tok/s 7 GB; 32 hot 24 tok/s 4.5 GB; 16 hot 21 tok/s 3.5 GB.
   `reslot` is in place (no reload). `Switching.load`'s `tooHot` still takes a mapped model's active bytes (the mapped
   file counts) for a resident set, so a Qwen4 load lands on 32 — fine, the speed is the same as 64.
+
+## Resident size (2026-12-08)
+
+- `Memory.bytes(dir)` is what the model needs IN MEMORY (files less Qwen4's n-gram tables: 35.2 → 22.4 GB; `Memory.files` the
+  files); /admin/status `loaded.bytes` is that. The ladder starts whole when the room is there, steps down in place at once
+  (room under a reservation, pressure up, a crawling decode) and up one step per `OKAY_MLX_QUIET_SECONDS` (600): 64 → whole
+  when the room beside the hot set holds 3/4 of the model and a reservation. A decode measurement is used once, moved or not.

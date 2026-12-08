@@ -112,7 +112,7 @@ class MemorySuite extends munit.FunSuite:
     // ten easy minutes with the room: 16 grows to 32, and 64 to whole only when the model fits with a fifth
     assertEquals(Memory.slotsWanted(16, qwen4, 30 * gb, 1, 11 * minute, speed = 30.0), 32)
     assertEquals(Memory.slotsWanted(64, 20 * gb, 30 * gb, 1, 11 * minute), 0)
-    assertEquals(Memory.slotsWanted(64, 20 * gb, 23 * gb, 1, 11 * minute), 64)   // not a fifth to spare
+    assertEquals(Memory.slotsWanted(64, 20 * gb, 17 * gb, 1, 11 * minute), 64)   // not the rest of it and a reservation
     assertEquals(Memory.slotsWanted(64, 20 * gb, 30 * gb, 1, 5 * minute), 64)    // not ten minutes yet
     // whole and no longer fitting: as the load rule says
     assertEquals(Memory.slotsWanted(0, 20 * gb, 17 * gb, 1, 0), 64)
@@ -179,3 +179,26 @@ class AdaptersSuite extends munit.FunSuite:
     assertEquals(Adapters.split("org/other+okay", root), ("org/other+okay", None))
     assertEquals(Adapters.of("org/model", root), Vector("okay"))
     assertEquals(Adapters.of("org/other", root), Vector.empty)
+
+/** what a model needs in memory: the files less what stays on disk */
+class ResidentSuite extends munit.FunSuite:
+  private val gb = 1000L * 1000 * 1000
+  test("the files less the tables; never under a tenth of the files"):
+    assertEquals(Memory.resident(352L * gb / 10, 128L * gb / 10), 224L * gb / 10)
+    assertEquals(Memory.resident(20 * gb, 0), 20 * gb)
+    assertEquals(Memory.resident(20 * gb, 25 * gb), 2 * gb)
+  test("Qwen4 by its resident bytes goes whole with room, hot without"):
+    val q4 = Memory.resident(352L * gb / 10, 128L * gb / 10)
+    assertEquals(Memory.slotsFor(q4, 26 * gb, 1), 0)
+    assertEquals(Memory.slotsFor(q4, 20 * gb, 1), 64)
+    assertEquals(Memory.slotsFor(q4, 10 * gb, 1), 32)
+    assertEquals(Memory.slotsFor(q4, 4 * gb, 1), 16)
+    // hot and with ten easy minutes: 64 grows to whole only with the room beside it for the rest of the model and a reservation
+    assertEquals(Memory.slotsWanted(64, q4, 27 * gb, 1, 11L * 60 * 1000 * 1000 * 1000), 0)
+    assertEquals(Memory.slotsWanted(64, q4, 16 * gb, 1, 11L * 60 * 1000 * 1000 * 1000), 64)
+    assertEquals(Memory.slotsWanted(64, q4, 21 * gb, 1, 11L * 60 * 1000 * 1000 * 1000), 0)
+  test("Qwen4's tables are read from the headers (the real model, when it is cached)"):
+    for dir <- mlx.llm.Models.snapshot("mlx-community/Qwen4-35B-A3B-oQ4e-mtp") do
+      val files = Memory.files(dir)
+      val resident = Memory.bytes(dir)
+      assert(resident < files * 7 / 10 && resident > files / 2, s"$resident of $files")

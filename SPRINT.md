@@ -10,12 +10,17 @@ for streams + client-gone cancel (4ff6869), hot experts and in-place reslot for 
 64 hot 25.6 tok/s 7 GB, 32 hot 24 tok/s 4.5 GB). Details: AGENTS.md "Qwen4 managed", "Keep-alive and Qwen4's hot experts".
 In order; each: its own test or measurement, then commit + push, the service reinstalled with `scripts/update.sh`.
 
-- [ ] **q4-resident** — the load and ladder rules size Qwen4 by its files (35.2 GB) but its resident set is ~17 GB (the 12.8 GB
+- [x] **q4-resident** — the load and ladder rules size Qwen4 by its files (35.2 GB) but its resident set is ~17 GB (the 12.8 GB
   n-gram table stays on disk, rows read by range). `Memory.bytes(dir)` for the ladder should be the resident bytes
   (files minus `Qwen4Names.tables`), so a machine with room goes back to WHOLE (38 tok/s) by itself after ten easy
   minutes, and `tooHot` stops counting mapped-file bytes as held. Done when: unit tests on the numbers, and a live run
   that goes 32 → 0 with room and 0 → 32 when a balloon process takes the room, with no request failing and the prefix
   cache hit after each change.
+  OUTCOME 2026-12-08: `Memory.bytes` = files − Qwen4's n-gram tables (`Qwen4Load.tableBytes`, from the headers: 35.2 → 22.4 GB);
+  the service loads Qwen4 WHOLE when the room is there. Live, with a 15 GB balloon (urandom, perl): whole → 32 hot in 0.2 s at
+  pressure 2, cache hit 16384 of 17414 after; balloon gone → 64 after one quiet minute (`OKAY_MLX_QUIET_SECONDS`, 600 by
+  default) → whole in 0.1 s; found and fixed: a middling decode (7 tok/s, squeezed) was never "judged" and blocked growth; the
+  64 → whole test now asks for the rest of the model (3/4) plus a reservation, not the whole model beside the hot set.
 - [ ] **q4-readahead** — read ahead for Qwen4's hot experts as Qwen3.5's (the next layer's router on this layer's input
   guesses the picks, misses read on a daemon thread while the GPU computes; `ExpertCache.prefetch`). Hot decode is
   24 tok/s at 32 slots against 38 whole: the misses and the CPU round trip per layer are the gap. Done when: greedy
