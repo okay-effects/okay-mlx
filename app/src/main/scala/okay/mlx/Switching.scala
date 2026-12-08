@@ -101,7 +101,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     else
       val bytes = Models.snapshot(w).map(Memory.bytes).getOrElse(Long.MaxValue)
       val room = Memory.room
-      val ok = !switching && bytes <= c.bytes / 2 && bytes <= (8L << 30) && room >= bytes + Switching.guestMargin && Memory.pressure < 2
+      val ok = !switching && bytes <= c.bytes / 2 && bytes <= (8L << 30) && room >= Switching.guestMargin &&
+        Memory.pressure < 2
       if !ok then
         System.err.println(f"[Info] $w (${bytes / 1e9}%.1f GB) is not a guest beside ${c.name} " +
           f"(${c.bytes / 1e9}%.1f GB; room ${room / 1e9}%.1f GB, pressure ${Memory.pressure}): it takes its place")
@@ -180,7 +181,15 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       case None =>
         val heavy = Memory.heavy(ask)
         val key = Switching.sessionKey(client, ask)
-        ensure(w, a)
+        // A LIGHT REQUEST FOR ANOTHER MODEL that cannot be a guest (a title, a summary an agent asks of a small model)
+        // is served by the model there, when it was used lately: a switch is a reload and the conversation's prefixes
+        // out of memory (236 loads of a 4B beside Qwen4 in a week, 0 guests); a heavy one is a real choice of model
+        val stays = c0 != null && (w != c0.name || a != c0.adapter) && !heavy && Switching.lightStays &&
+          System.nanoTime() - used < Switching.recent
+        if stays then
+          System.err.println(s"[Info] a light request for $w${a.fold("")("+" + _)} (client: $client) is served by " +
+            s"${c0.name}: it was used lately, a switch would unload it")
+        if stays then ensure(c0.name, c0.adapter) else ensure(w, a)
         // a heavy request on a model that does not fit whole: it waits for the ones running to end, rather than page
         // with them (two 117k-token streams on Qwen4: 0.3 tok/s each; one: 31)
         awaitRoom(client, key, current.nn, heavy)
@@ -244,6 +253,48 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       try { ensure(m, a, reload); used = System.nanoTime(); trimmed = false; Right(name) }
       catch case e: Exception => Left(s"$m did not load: ${e.getMessage}")
     }
+
+  /** every generation stopped and every request waiting dropped (a client gone that the gateway cannot see): how many
+   * generations were running */
+  def cancelAll(): Int = synchronized {
+    heavyWaiters.foreach(_.superseded = true)
+    val n = running.size
+    running.toVector.foreach(_.cancel())
+    notifyAll()
+    n
+  }
+
+  /** the hot experts a layer set by hand (0: all of them) — in place when the model can, else reloaded (its prefixes
+   * written to disk first, read back after); refused while a generation runs. Until the memory changes: the idle
+   * fitting moves it again by the ladder */
+  def setSlots(n: Int): Either[String, Int] = synchronized {
+    while switching do wait(1000)
+    val c = current
+    if c == null then Left("no model loaded")
+    else if !c.mixture then Left(s"${c.name} is not a mixture of experts")
+    else if running.nonEmpty then Left(s"${running.size} generation(s) running")
+    else if c.slots == n then Right(n)
+    else
+      if c.reslot(n) then snapshot = snapshot.nn.copy(slots = c.slots)
+      else
+        val (name, a) = (c.name, c.adapter)
+        free()
+        current = load(name, Some(n))
+        current.nn.use(a)
+        snapshot = snapshot.nn.copy(adapter = a)
+      changed = System.nanoTime()
+      Right(current.nn.slots)
+  }
+
+  /** the prefix cache: written to disk now, or the memory's copies dropped */
+  def prefixes(action: String): Either[String, String] = synchronized {
+    val c = current
+    if c == null then Left("no model loaded")
+    else action match
+      case "persist" => Right(s"${c.persist()} written")
+      case "clear" => c.clearCache(); Right("memory cleared")
+      case other => Left(s"persist or clear, not $other")
+  }
 
   /** the model out of memory, its memory given back — unless a generation runs (`force`: they are closed) */
   def unload(force: Boolean): Either[String, Unit] = synchronized {
@@ -324,13 +375,17 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     val t = lastTiming
     // read without the lock (a load holds it): a copy taken as it changes is good enough for a view
     val now = try running.toVector catch case _: RuntimeException => Vector.empty
-    val going = now.map(r => Switching.Going(r.model, r.client, r.prompt, r.cached, r.tokens,
-      (System.nanoTime() - r.started) / 1000000L))
+    val going = now.map { r =>
+      val (done, total) = r.progress
+      Switching.Going(r.model, r.client, r.prompt, r.cached, r.tokens, (System.nanoTime() - r.started) / 1000000L,
+        done, total)
+    }
     Switching.State(Option(snapshot), last._1, loading, switching, going,
       // MLX's counter read where we are, not through the MLX thread: a long prefill step (seconds, minutes at depth)
       // held the status — and the panel and the events with it — until it ended
       if loading.nonEmpty || switching then -1L else _root_.mlx.Mlx.activeMemory,
-      (System.nanoTime() - used) / 1000000000L, t)
+      (System.nanoTime() - used) / 1000000000L, t, heavyWaiters.size,
+      Option(current).filter(_ => !switching).map(_.cacheStats))
 
   /** MEMORY AS IT IS NOW, before a request: a mixture of experts whole under pressure put on its hot experts alone;
    * hot, and memory easy again for ten minutes, whole again — IN PLACE (mlx-scala's reslot: no reload, the prefixes
@@ -400,6 +455,9 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     def cancel(): Unit = generation match
       case c: MlxBackend.Cancellable => c.cancel()
       case _ => ()
+    def progress: (Int, Int) = generation match
+      case c: MlxBackend.Cancellable => c.progress
+      case _ => (0, 0)
     def abandon(): Unit =
       val g = generation
       if g != null then g.close()
@@ -443,8 +501,13 @@ object Switching:
 
   /** OKAY_MLX_GUESTS=0: a request for another model always takes the place of the one loaded (no guest beside it) */
   def guestsOff: Boolean = sys.env.get("OKAY_MLX_GUESTS").contains("0")
-  /** the room a guest leaves free beside its own size (OKAY_MLX_GUEST_MARGIN_GB, 4 GB) */
-  def guestMargin: Long = Memory.gigabytes("OKAY_MLX_GUEST_MARGIN_GB", 4.0)
+  /** the room a guest leaves free (OKAY_MLX_GUEST_MARGIN_GB, 2 GB): its weights are mapped, a page cache's worth */
+  def guestMargin: Long = Memory.gigabytes("OKAY_MLX_GUEST_MARGIN_GB", 2.0)
+
+  /** OKAY_MLX_LIGHT_STAYS=0: a light request for another model always switches (or is a guest), as before */
+  def lightStays: Boolean = !sys.env.get("OKAY_MLX_LIGHT_STAYS").contains("0")
+  /** a model was used lately: within this (10 minutes) */
+  val recent: Long = 10L * 60 * 1000 * 1000 * 1000
 
   /** a generation with no token asked for this long: its client gone */
   val abandoned: Long = 60L * 1000 * 1000 * 1000
@@ -490,8 +553,10 @@ object Switching:
   val client: ThreadLocal[String] = ThreadLocal()
 
   /** a generation going on, as the panel shows it: prompt -1 while its prefill runs */
-  final case class Going(model: String, client: String, prompt: Int, cached: Int, tokens: Int, millis: Long):
+  final case class Going(model: String, client: String, prompt: Int, cached: Int, tokens: Int, millis: Long,
+      prefillDone: Int = 0, prefillTotal: Int = 0):
     def perSecond: Double = if millis <= 0 then 0 else tokens * 1000.0 / millis
 
   final case class State(loaded: Option[Loaded], last: String, loading: Option[String], switching: Boolean,
-      going: Vector[Going], held: Long, idleSeconds: Long, lastTiming: Option[(Timing, Long)])
+      going: Vector[Going], held: Long, idleSeconds: Long, lastTiming: Option[(Timing, Long)], waiting: Int = 0,
+      cache: Option[MlxBackend.CacheStats] = None)

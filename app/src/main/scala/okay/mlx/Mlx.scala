@@ -76,6 +76,20 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     kept
   }
 
+  /** the prefix cache as it stands: snapshots and bytes in memory, files and bytes on disk */
+  def cacheStats: MlxBackend.CacheStats =
+    // read where we are, not through the MLX thread (a long prefill must not hold the status): a copy taken as it
+    // changes is good enough for a view
+    try
+      val ps = caches.values.toVector
+      val st = cache.store
+      MlxBackend.CacheStats(ps.map(_.size).sum, ps.map(_.bytes).sum, if st == null then 0 else st.nn.size,
+        if st == null then 0L else st.nn.bytes)
+    catch case _: RuntimeException => MlxBackend.CacheStats(0, 0, 0, 0)
+
+  /** the prefixes in memory dropped (not the disk's): the next prompts compute from the beginning or the disk */
+  def clearCache(): Unit = mlx(caches.values.foreach(_.clear()))
+
   /** THE CACHE TO DISK: every prefix in memory not on disk yet written to the store (budget
    * `OKAY_MLX_PREFIX_DISK_GB`) — before a close (a reload for the memory, an unload, a switch) and in a pause: a
    * conversation of 100k tokens on Qwen4 is 2.4 GB and ten minutes to compute, a second or two to read back. How many
@@ -123,6 +137,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     // prompt no longer stops every other request until it is all read) — smaller chunks while others are going
     @volatile private var cancelled = false
     def cancel(): Unit = cancelled = true
+    def progress: (Int, Int) = (math.max(0, session.prefillAt), session.promptLength)
     private var prefilled = false
     def next(): Option[String] =
       if !prefilled then
@@ -152,9 +167,13 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     })
 
 object MlxBackend:
+  final case class CacheStats(memoryEntries: Int, memoryBytes: Long, diskEntries: Int, diskBytes: Long)
+
   /** a generation that can be stopped from another thread: its prefill and decode end at the next step */
   trait Cancellable extends Llm.Generation:
     def cancel(): Unit
+    /** the prompt fed so far and its length: a long prefill's progress */
+    def progress: (Int, Int)
 
   /** a prompt's chunk while other requests are going: about a third of a second of prefill on Qwen3.6-35B */
   val sharedChunk: Int = sys.env.get("OKAY_MLX_SHARED_CHUNK").flatMap(_.toIntOption).getOrElse(512)

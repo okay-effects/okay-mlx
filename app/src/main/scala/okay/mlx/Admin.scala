@@ -12,6 +12,9 @@ import okay.llm.{Http, Request}
  *    machine has and its pressure, the last generation's speeds, the self-unload's minutes;
  *  - `POST /admin/load {"model": "<repo>[+<adapter>]", "reload": false}`: that model in memory now (a switch waits for
  *    the generations running) — `reload` loads it again, its settings read anew;
+ *  - `POST /admin/cancel`: every generation stopped, every request waiting dropped;
+ *  - `POST /admin/slots {"slots": 32}`: the hot experts a layer by hand (0: all), refused while a generation runs;
+ *  - `POST /admin/prefixes {"action": "persist"|"clear"}`: the prefix cache to disk now, or the memory's copies dropped;
  *  - `POST /admin/unload {"force": false}`: no model in memory (refused while a generation runs, unless `force`) */
 object Admin:
   private def s(x: String): Json = Json.Str(x)
@@ -40,6 +43,17 @@ object Admin:
         sw.unload(body.field("force").contains(Json.Bool(true))) match
           case Right(()) => Http.json(200, Json.obj("unloaded" -> Json.Bool(true)))
           case Left(why) => error(409, why)
+      case ("POST", "/admin/cancel") => Http.json(200, Json.obj("stopped" -> n(sw.cancelAll())))
+      case ("POST", "/admin/slots") =>
+        body.field("slots").collect { case Json.Num(v) => v.toInt } match
+          case None => error(400, "{\"slots\": 0|16|32|64} is wanted (0: all the experts)")
+          case Some(k) => sw.setSlots(k) match
+            case Right(now) => Http.json(200, Json.obj("expert_slots" -> n(now)))
+            case Left(why) => error(409, why)
+      case ("POST", "/admin/prefixes") =>
+        sw.prefixes(body.field("action").collect { case Json.Str(a) => a }.getOrElse("")) match
+          case Right(what) => Http.json(200, Json.obj("result" -> s(what)))
+          case Left(why) => error(409, why)
       case (_, path) => error(404, path)
 
   def status(sw: Switching): Json =
@@ -56,7 +70,11 @@ object Admin:
       "running" -> n(st.going.size), "generations" -> Json.Arr(st.going.map(g => Json.obj("model" -> s(g.model),
         "client" -> s(g.client), "prompt_tokens" -> n(g.prompt), "cached_tokens" -> n(g.cached),
         "tokens" -> n(g.tokens), "millis" -> n(g.millis),
-        "per_second" -> Json.num(math.round(g.perSecond * 10) / 10.0)))),
+        "per_second" -> Json.num(math.round(g.perSecond * 10) / 10.0),
+        "prefill_done" -> n(g.prefillDone), "prefill_total" -> n(g.prefillTotal)))),
+      "waiting" -> n(st.waiting),
+      "prefix_cache" -> st.cache.fold(Json.Null: Json)(c => Json.obj("memory_entries" -> n(c.memoryEntries),
+        "memory_bytes" -> n(c.memoryBytes), "disk_entries" -> n(c.diskEntries), "disk_bytes" -> n(c.diskBytes))),
       "mlx_active_bytes" -> n(st.held), "idle_seconds" -> n(st.idleSeconds),
       "wired_limit_bytes" -> n(_root_.mlx.Mlx.wiredLimit),
       "memory_room_bytes" -> n(Memory.room), "memory_pressure" -> n(Memory.pressure),

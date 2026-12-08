@@ -77,3 +77,15 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
 - `OKAY_MLX_WIRED_LIMIT` (mlx-scala `Mlx.setWiredLimit`, okm_set_wired_limit): Metal's residency budget; "0" disables;
   unset leaves MLX's. Shown in /admin/status as `wired_limit_bytes`.
 - `scripts/update.sh` builds, installs (backup `okay-mlx.backup`), restarts and checks; `scripts/rollback.sh` undoes.
+
+## Qwen4 managed (2026-12-08)
+
+- Checkpoints: mlx-scala `Session` keeps the state of a long prompt every `MLX_SCALA_CHECKPOINT` (16384) tokens, the
+  latest alone (`PrefixCache.remove`): a prefill cut off by a cancel, a client gone or a reload continues from there
+  (4096 of 17414 cached after a cancel, tested). `/admin/status` shows `prefill_done/prefill_total` per generation,
+  `waiting` (heavy requests queued), `prefix_cache` (memory and disk entries and bytes).
+- Controls: `POST /admin/cancel` (all generations stopped, waiters dropped), `POST /admin/slots {"slots": 32}` (by hand,
+  until the ladder moves it), `POST /admin/prefixes {"action": "persist"|"clear"}`.
+- A light request (under the gate) naming another model that cannot be a guest is served by the model loaded when it was
+  used in the last 10 minutes (`OKAY_MLX_LIGHT_STAYS=0`: switch as before): 236 loads of a 4B beside Qwen4 in a week,
+  each unloading the 35B. A guest needs `OKAY_MLX_GUEST_MARGIN_GB` (2) of room, not its own size on top (mapped weights).
