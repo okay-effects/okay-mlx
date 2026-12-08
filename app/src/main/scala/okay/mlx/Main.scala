@@ -4,6 +4,7 @@ import java.nio.file.Path
 import okay.scala3.*
 import okay.scala3.std.*
 import okay.llm.*
+import okay.effects.json.Json
 import mlx.llm.Models
 
 /** okay-llm on MLX: `ask <question>` — one answer; `bench [runs] [source file]` — prefill and decode speed at three
@@ -48,7 +49,19 @@ import mlx.llm.Models
         else
           // the client this thread serves, for /admin/status's generations
           Switching.client.set(Admin.clientOf(req))
-          run(Log.to(stderr, Level.Info)(Fresh.from(0)(Clock.system(Http.socket(out)(
-            Llm.on(backend)(Gateway.route[Gw](req)))))))
+          val token = Switching.Token()
+          Switching.token.set(token)
+          val streaming =
+            try Json.fromText(req.body).field("stream").contains(Json.Bool(true)) catch case _: Exception => false
+          val early = Early(out, token, streaming)
+          try
+            run(Log.to(stderr, Level.Info)(Fresh.from(0)(Clock.system(Http.socket(early)(
+              Llm.on(backend)(Gateway.route[Gw](req)))))))
+          catch case e: Throwable if early.started =>
+            // the head is out already: the failure is an event of the stream, not a status
+            System.err.println(s"[Warn] ${req.path}: $e")
+            try early.write(s"data: {\"error\":{\"message\":${Json.quote(e.toString)}}}\n\n".getBytes("UTF-8"))
+            catch case _: java.io.IOException => ()
+          finally early.close()
       }
     case _ => System.err.println("usage: ask <question> | bench [runs] [source file] | serve [port]")

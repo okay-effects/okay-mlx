@@ -89,3 +89,15 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
 - A light request (under the gate) naming another model that cannot be a guest is served by the model loaded when it was
   used in the last 10 minutes (`OKAY_MLX_LIGHT_STAYS=0`: switch as before): 236 loads of a 4B beside Qwen4 in a week,
   each unloading the 35B. A guest needs `OKAY_MLX_GUEST_MARGIN_GB` (2) of room, not its own size on top (mapped weights).
+
+## Keep-alive and Qwen4's hot experts (2026-12-08)
+
+- `Early` (Main's streaming path): a streaming request quiet for `OKAY_MLX_KEEPALIVE_SECONDS` (10) gets its response head and
+  an SSE comment `: keep-alive` at once and each interval after; the gateway's own head is dropped (one head). A heartbeat
+  that cannot write = client gone → `Switching.Token` cancelled → a waiting request stops waiting, a prefill stops (13 s after
+  a killed curl, tested). Non-streaming requests have no heartbeat (no head to send before the answer).
+- Qwen4 has HOT EXPERTS now (mlx-scala `Qwen4` + `ExpertCache`, as Qwen3.5/3.6): before, `Qwen4Load` ignored the slots, a
+  "hot" Qwen4 was the whole model reloaded (cache lost) and the ladder was a no-op. Measured (M4 Max 36 GB, one story prompt):
+  whole 38 tok/s, RSS 17 GB; 128 hot 22 tok/s 10.6 GB; 64 hot 25.6 tok/s 7 GB; 32 hot 24 tok/s 4.5 GB; 16 hot 21 tok/s 3.5 GB.
+  `reslot` is in place (no reload). `Switching.load`'s `tooHot` still takes a mapped model's active bytes (the mapped
+  file counts) for a resident set, so a Qwen4 load lands on 32 — fine, the speed is the same as 64.

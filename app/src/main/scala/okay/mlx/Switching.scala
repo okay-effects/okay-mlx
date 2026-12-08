@@ -196,6 +196,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         if running.isEmpty then fitMemory()
         used = System.nanoTime(); trimmed = false
         val r = Running(name, client, heavy = heavy, key = key)
+        Option(Switching.token.get).foreach(t => t.attach(() => r.cancel()))
         running += r
         (current.nn, r)
   }
@@ -231,6 +232,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         while ticket.superseded || !heavyWaiters.headOption.contains(ticket) || blocked do
           if ticket.superseded then
             throw new java.util.concurrent.CancellationException("asked again by the same session")
+          if Option(Switching.token.get).exists(_.cancelled) then
+            throw new java.util.concurrent.CancellationException("the client is gone")
           if System.nanoTime() >= deadline then
             System.err.println(f"[Warn] $client starts with ${Memory.room / 1e9}%.1f GB free, " +
               f"${running.size} generation(s) on ${model.name}, ${heavyWaiters.size} waiting: " +
@@ -471,6 +474,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     val (b, r) = hold(ask)
     val g = try b.start(ask) catch case e: Throwable => { r.release(); throw e }
     r.generation = g
+    if Option(Switching.token.get).exists(_.cancelled) then r.cancel()
     new Llm.Generation:
       private var done = false
       def next(): Option[String] =
@@ -505,6 +509,15 @@ object Switching:
   def guestMargin: Long = Memory.gigabytes("OKAY_MLX_GUEST_MARGIN_GB", 2.0)
 
   /** OKAY_MLX_LIGHT_STAYS=0: a light request for another model always switches (or is a guest), as before */
+  /** A REQUEST'S TOKEN: set on the thread that serves it (`Main`), cancelled when its client is found gone (a heartbeat
+   * that cannot write): a request still waiting for the room stops waiting, one still prefilling stops */
+  final class Token:
+    @volatile var cancelled = false
+    @volatile private var onCancel: () => Unit = () => ()
+    def cancel(): Unit = { cancelled = true; onCancel() }
+    def attach(f: () => Unit): Unit = { onCancel = f; if cancelled then f() }
+  val token: ThreadLocal[Token] = ThreadLocal()
+
   def lightStays: Boolean = !sys.env.get("OKAY_MLX_LIGHT_STAYS").contains("0")
   /** a model was used lately: within this (10 minutes) */
   val recent: Long = 10L * 60 * 1000 * 1000 * 1000
