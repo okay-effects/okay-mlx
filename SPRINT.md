@@ -7,10 +7,11 @@ the context; hot experts 20-25 (37 copying); prefill 700-1000 tok/s; KV 24 KB a 
 reasons for each item are in BACKLOG "Speed and memory ideas, thought through". In order; each: a measurement before and
 after (bench/history.tsv), its test, commit + push, the service reinstalled with `scripts/update.sh`.
 
-- [ ] **seed-hot** — the hot set starts from a profile: per-layer expert pick counts of past generations saved per model
+- [x] **seed-hot** (MEASURED 2026-12-09, NOT SHIPPED: the first 60 tokens of another text on 32 hot, hit rate empty 82.1% vs seeded from another text's profile 82.4% — LRU fills in a few tokens and the popular experts do not carry over between texts; steady state is only 78% at 32 slots: ~1.8 of 8 picks a layer miss, ~70 expert reads a token — that, not the first minutes, is the cost; see next item) — was: — the hot set starts from a profile: per-layer expert pick counts of past generations saved per model
   (`~/.cache/okay-mlx/experts/<model>.json`, written on persist/unload, merged by decay), a load or `reslot` fills the
   slots with the most used before the first token. Done when: the first request after a load on 32 hot is not slower than
   the tenth (today: cold misses), a hit-rate table before/after, a suite on the profile's merge and the seeding.
+- [ ] **hot-policy** — the hot set's hit rate (78% at 32 slots, LRU; every miss is a ~5 MB read, ~70 a token): simulate on a recorded pick trace (LRU, LFU, LRU with the globally popular pinned, slots by layer by miss rate, Belady as the ceiling), then build the winner in ExpertCache. Done when: a table of policies on real traces in history.tsv and the best one live with a higher hit rate and tok/s at the same memory, else the ceiling says LRU is enough.
 - [ ] **hot-no-roundtrip** — hot-expert decode without the CPU read of the picks (the 2x gap to whole): a GPU-side slot
   table and a gather kernel in okm with a miss path (misses on the mapped full tensors, slots filled off the critical
   path). Done when: 32 hot decodes within 20% of whole at the same memory, logits equal to the CPU-mapped path.
