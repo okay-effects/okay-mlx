@@ -415,11 +415,14 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     else if Settings.expertSlotsSet(c.name).isEmpty then
       // use real room (not roomWith) to decide slots — the model's own memory shouldn't count as available
       val realRoom = Memory.room
+      // a model whole in memory: its own pages are its room (the free room beside it is small by construction), else a
+      // fitting model would be cut to hot experts at the first tick after it loaded
       // what the last generation measured, once: a hot set that pages its own experts decodes at 0.4 tok/s, and the
       // same measurement must not walk the ladder down again at the next tick
       val judged = lastTiming.filter((t, at) => at > judgedAt && t.tokens >= 8)
       val speed = judged.map(_._1.decodePerSecond).getOrElse(0.0)
-      val want = Memory.slotsWanted(c.slots, c.bytes, realRoom, p, System.nanoTime() - changed, speed)
+      val seen = if c.slots == 0 then room else realRoom
+      val want = Memory.slotsWanted(c.slots, c.bytes, seen, p, System.nanoTime() - changed, speed)
       // used once, moved or not: a middling decode (squeezed by a neighbour) must not hold the model from growing back
       // when the room returns — it only said "not slow, not fast"
       judged.foreach((_, at) => judgedAt = at)
