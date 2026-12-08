@@ -65,7 +65,7 @@ In order; each: its own test or measurement, then commit + push, the service rei
   gateway head dropped, write failure cancels the token), `Switching.sessionKey` (same session same key, other system
   prompt other key), `Switching.Token` attach/cancel order, `Memory` rules for the resident-size change.
   OUTCOME 2026-12-08: GatewaySuite (5) and ResidentSuite (3), no model.
-- [ ] **soak** — a scripted reliability run (bench/soak.scala, scala-cli, no Python): an opencode-like conversation grown to
+- [~] **soak** (bench/soak.scala written 2026-12-08: random mix of short/long/pair/hang-up/guest/cancel-all rounds, invariants after each; 8-minute run, 40 rounds: ok. It FOUND a real bug first — a hung-up stream held the model until the 60 s watchdog; fixed by Token.end. Left: a 3-hour night run, an opencode-like growing conversation, model switches, the memory squeeze) — — a scripted reliability run (bench/soak.scala, scala-cli, no Python): an opencode-like conversation grown to
   100k tokens over 30 turns on Qwen4, a memory balloon taking and giving back 8–16 GB, a client killed mid-prefill, an
   unload and a service restart in the middle; asserts: every answered turn ≤ 60 s after the first, cached_tokens
   ≥ 90% of the conversation after each interruption, no generation left running, no request failed that had a client.

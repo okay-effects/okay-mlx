@@ -108,3 +108,9 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
   files); /admin/status `loaded.bytes` is that. The ladder starts whole when the room is there, steps down in place at once
   (room under a reservation, pressure up, a crawling decode) and up one step per `OKAY_MLX_QUIET_SECONDS` (600): 64 → whole
   when the room beside the hot set holds 3/4 of the model and a reservation. A decode measurement is used once, moved or not.
+
+## The soak (2026-12-08)
+`scala-cli bench/soak.scala -- <minutes>` (SOAK_PORT) — random requests against the running gateway (short, long,
+two at once, a client hanging up mid-stream, a guest on the small model, cancel-all) with the invariants checked after
+each round: nothing running or waiting within 60 s, the gateway answering. A hung-up stream used to hold the model until
+the watchdog (60 s): `Token.onEnd/end` now closes what a request's thread left open (Main's `finally`).
