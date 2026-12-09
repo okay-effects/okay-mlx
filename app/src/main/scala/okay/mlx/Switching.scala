@@ -25,6 +25,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   private val running = scala.collection.mutable.LinkedHashSet.empty[Running]
   // heavy requests waiting for their turn (a hot model serves one at a time): first come first served
   private val heavyWaiters = scala.collection.mutable.Queue.empty[Waiter]
+  // their count for `state`, which reads it without the lock (a queue's size read there races with enqueue/dequeue)
+  private val waitingCount = java.util.concurrent.atomic.AtomicInteger(0)
   @volatile private var switching = false
   @volatile private var loading: Option[String] = None
 
@@ -80,10 +82,13 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     val c = current
     if c != null then
       last = (c.name, c.adapter)
-      c.close()
+      // the state first: a close that throws must not leave a closed model as the one in memory
       current = null
       snapshot = null
-      System.err.println(f"[Info] ${c.name} closed: MLX holds ${mlx(_root_.mlx.Mlx.activeMemory) / 1e9}%.1f GB")
+      try c.close()
+      finally
+        try System.err.println(f"[Info] ${c.name} closed: MLX holds ${mlx(_root_.mlx.Mlx.activeMemory) / 1e9}%.1f GB")
+        catch case _: Exception => ()
 
   private def freeGuest(): Unit =
     val g = guest
@@ -152,9 +157,10 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           freeGuest()
           free()
           current = load(w)
+        // what the model has, not what was asked: one that takes no adapters keeps none
         current.nn.use(a)
-        snapshot = snapshot.nn.copy(adapter = a)
-        last = (w, a)
+        snapshot = snapshot.nn.copy(adapter = current.nn.adapter)
+        last = (w, current.nn.adapter)
       finally
         switching = false
         notifyAll()
@@ -229,6 +235,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       notifyAll()
       val ticket = Waiter(key)
       heavyWaiters.enqueue(ticket)
+      waitingCount.incrementAndGet()
       val deadline = System.nanoTime() + Switching.gateSeconds * 1000000000L
       var said = 0L
       def blocked =
@@ -253,7 +260,9 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
             System.err.println(f"[Info] $client waits for room: ${Memory.room / 1e9}%.1f GB free, " +
               f"${running.size} generation(s) on ${model.name}, ${heavyWaiters.size} waiting")
           wait(1000)
-      finally heavyWaiters.dequeueFirst(_ eq ticket)
+      finally
+        heavyWaiters.dequeueFirst(_ eq ticket)
+        waitingCount.decrementAndGet()
 
   /** a model (`<repo>` or `<repo>+<adapter>`) in memory now — or loaded again (`reload`: its settings read anew) */
   def switchTo(model: String, reload: Boolean): Either[String, String] =
@@ -391,13 +400,13 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     val going = now.map { r =>
       val (done, total) = r.progress
       Switching.Going(r.model, r.client, r.prompt, r.cached, r.tokens, (System.nanoTime() - r.started) / 1000000L,
-        done, total)
+        done, total, (System.nanoTime() - r.last) / 1000000L)
     }
     Switching.State(Option(snapshot), last._1, loading, switching, going,
       // MLX's counter read where we are, not through the MLX thread: a long prefill step (seconds, minutes at depth)
       // held the status — and the panel and the events with it — until it ended
       if loading.nonEmpty || switching then -1L else _root_.mlx.Mlx.activeMemory,
-      (System.nanoTime() - used) / 1000000000L, t, heavyWaiters.size,
+      (System.nanoTime() - used) / 1000000000L, t, waitingCount.get(),
       Option(current).filter(_ => !switching).map(_.cacheStats))
 
   /** MEMORY AS IT IS NOW, before a request: a mixture of experts whole under pressure put on its hot experts alone;
@@ -528,7 +537,8 @@ object Switching:
   /** a request's session, as far as a gateway can tell: its client and the head of its conversation (the system prompt
    * and the first message: an agent resends them, and no other session of the agent has the same) */
   def sessionKey(client: String, ask: Ask): String =
-    s"$client:${ask.messages.take(2).map(_.toString.take(4000)).hashCode}"
+    // the whole head, not its 32-bit hash: a collision would cancel a live generation of another session
+    s"$client:${ask.messages.take(2).map(_.toString.take(4000)).mkString("\u0000")}"
 
   /** OKAY_MLX_GUESTS=0: a request for another model always takes the place of the one loaded (no guest beside it) */
   def guestsOff: Boolean = sys.env.get("OKAY_MLX_GUESTS").contains("0")
@@ -605,9 +615,10 @@ object Switching:
    * request on the thread that accepted it */
   val client: ThreadLocal[String] = ThreadLocal()
 
-  /** a generation going on, as the panel shows it: prompt -1 while its prefill runs */
+  /** a generation going on, as the panel shows it: prompt -1 while its prefill runs; `sinceTokenMs`: how long since it
+   * last produced a token (a prefill or a stall) */
   final case class Going(model: String, client: String, prompt: Int, cached: Int, tokens: Int, millis: Long,
-      prefillDone: Int = 0, prefillTotal: Int = 0):
+      prefillDone: Int = 0, prefillTotal: Int = 0, sinceTokenMs: Long = 0):
     def perSecond: Double = if millis <= 0 then 0 else tokens * 1000.0 / millis
 
   final case class State(loaded: Option[Loaded], last: String, loading: Option[String], switching: Boolean,

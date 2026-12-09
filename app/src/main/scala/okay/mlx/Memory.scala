@@ -101,8 +101,10 @@ object Memory:
 
   /** a model's weights in its files, bytes: its .safetensors */
   def files(dir: Path): Long =
-    Files.list(dir).toArray.map(_.asInstanceOf[Path]).filter(_.toString.endsWith(".safetensors"))
+    val entries = Files.list(dir)
+    try entries.toArray.map(_.asInstanceOf[Path]).filter(_.toString.endsWith(".safetensors"))
       .map(p => Files.size(p.toRealPath())).sum
+    finally entries.close()
 
   /** what the model needs IN MEMORY, bytes: its files less what stays on disk — Qwen4's n-gram tables (12.8 GB of 35.2),
    * whose rows are read by range. The load rule and the ladder size a model by this (by the files, Qwen4 never fitted

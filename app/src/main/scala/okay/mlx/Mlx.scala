@@ -52,22 +52,28 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
 
   // THE ADAPTER ON the model now (`Adapters`), if any; a prefix cache for each (with one on, the model's states are
   // another model's: the base's prefixes do not hold) — the base's on disk too, an adapter's in memory alone
-  private var adapterNow: Option[String] = None
+  @volatile private var adapterNow: Option[String] = None
   private var adapterScope: _root_.mlx.Scope | Null = null
   private val caches = scala.collection.mutable.Map[Option[String], PrefixCache](None -> cache)
   def adapter: Option[String] = adapterNow
 
-  /** the adapter put on (or, None, taken off): no generation may be running (the caller waits for them) */
-  def use(a: Option[String]): Unit = if a != adapterNow then mlx {
-    model match
-      case m: Adaptable =>
-        m.lora = Map.empty
-        if adapterScope != null then adapterScope.nn.close()
-        adapterScope = a.map(n => Lora.attach(m, Adapters.path(n, name).toString)).orNull
-        adapterNow = a
-        System.err.println(s"[Info] $name: " + a.fold("no adapter")(n => s"adapter $n on"))
-      case _ => System.err.println(s"[Warn] $name takes no adapters: ${a.mkString} not put on")
-  }
+  /** the adapter put on (or, None, taken off): no generation may be running (the caller waits for them). Whether it
+   * is on the model now: a model that takes none says no (and the caller must not record it as on) */
+  def use(a: Option[String]): Boolean =
+    if a == adapterNow then true
+    else mlx {
+      model match
+        case m: Adaptable =>
+          m.lora = Map.empty
+          if adapterScope != null then adapterScope.nn.close()
+          adapterScope = a.map(n => Lora.attach(m, Adapters.path(n, name).toString)).orNull
+          adapterNow = a
+          System.err.println(s"[Info] $name: " + a.fold("no adapter")(n => s"adapter $n on"))
+          true
+        case _ =>
+          System.err.println(s"[Warn] $name takes no adapters: ${a.mkString} not put on")
+          false
+    }
 
   /** MLX's freed buffers kept for reuse (up to OKAY_MLX_CACHE_GB) given back — the model and its prefixes kept: for
    * a pause with nothing generating. The bytes given back */

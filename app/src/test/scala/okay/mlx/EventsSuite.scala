@@ -48,6 +48,17 @@ class EventsSuite extends munit.FunSuite:
     assertEquals(methods(g), Vector("active", "event"))
     assertEquals(g(1)("params")("data")("tokens"), Json.num(12))
 
+  test("gpu.starved: a generation that decoded and then went quiet is starved too"):
+    val st = Switching.State(None, "Q", None, false,
+      Vector(Switching.Going("Q", "opencode", 100, 0, 5, 10_000L, sinceTokenMs = 200_000L)), 0, 0, None)
+    assertEquals(Snap.of(st, 0).starved, Some(("Q", 200_000L)))
+
+  test("generation.done: the whole payload is the identity, not the millisecond"):
+    val before = idle.copy(done = Some((99L, "Q", 12L, 33.3)))
+    val after = idle.copy(done = Some((99L, "Q", 13L, 33.3)))
+    assertEquals(diff(before, after, Sub("generation.done", 0)).length, 1)
+    assertEquals(diff(before, before, Sub("generation.done", 0)).length, 0)
+
   test("iso: epoch milliseconds as the same instant java.time gives"):
     for ms <- Vector(0L, 951782400000L, 1795429647060L, 4102444799000L, 1709164800000L) do
       assertEquals(iso(ms), java.time.Instant.ofEpochSecond(ms / 1000).toString)

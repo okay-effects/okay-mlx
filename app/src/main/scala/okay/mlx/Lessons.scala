@@ -73,7 +73,12 @@ object Lessons:
     val f = file
     Files.createDirectories(f.getParent)
     val json = Json.obj("lessons" -> Json.Arr(lessons.map(Lesson.json(_))))
-    Files.writeString(f, json.render)
+    // written beside, then moved over: a crash mid-write must not leave half a file (it is all the lessons)
+    val tmp = Files.createTempFile(f.getParent, f.getFileName.toString, ".tmp")
+    try
+      Files.writeString(tmp, json.render)
+      Files.move(tmp, f, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    finally Files.deleteIfExists(tmp)
 
   /** the store's lock: a read, a change and a write are one step (two calls at once lost one of them) */
   private val lock = new Object()

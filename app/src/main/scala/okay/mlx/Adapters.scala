@@ -23,5 +23,8 @@ object Adapters:
   /** the adapters there for a repository */
   def of(repo: String, root: Path = dir): Vector[String] =
     if !Files.isDirectory(root) then Vector.empty
-    else Files.list(root).toArray.map(_.asInstanceOf[Path])
-      .filter(d => Files.exists(path(d.getFileName.toString, repo, root))).map(_.getFileName.toString).sorted.toVector
+    else
+      val entries = Files.list(root)
+      try entries.toArray.map(_.asInstanceOf[Path])
+        .filter(d => Files.exists(path(d.getFileName.toString, repo, root))).map(_.getFileName.toString).sorted.toVector
+      finally entries.close()

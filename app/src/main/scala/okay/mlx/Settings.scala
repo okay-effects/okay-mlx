@@ -78,7 +78,12 @@ object Settings:
       ("hidden" -> Json.Bool(false))))
     val f = file
     Files.createDirectories(f.getParent)
-    Files.writeString(f, Json.Obj(updated).render)
+    // beside, then moved over: a crash mid-write must not leave half the settings
+    val tmp = Files.createTempFile(f.getParent, f.getFileName.toString, ".tmp")
+    try
+      Files.writeString(tmp, Json.Obj(updated).render)
+      Files.move(tmp, f, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    finally Files.deleteIfExists(tmp)
 
   def read(): Option[Json] =
     val f = file

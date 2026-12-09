@@ -31,7 +31,7 @@ object Events:
 
   object Snap:
     def of(st: Switching.State, room: Long): Snap = Snap(st.loaded.map(_.model), room,
-      st.going.find(g => g.tokens == 0 && g.millis > StarvedMs).map(g => (g.model, g.millis)),
+      st.going.find(_.sinceTokenMs > StarvedMs).map(g => (g.model, g.sinceTokenMs)),
       st.lastTiming.map((t, at) => (at, st.last, t.tokens.toLong, math.round(t.decodePerSecond * 10) / 10.0)))
 
   /** THE MACHINE, read: a snapshot, or none when the stream is to end (the gateway closing; a script's end) */
@@ -108,9 +108,10 @@ object Events:
         case (Some(_), None) => Vector("gpu.freed" -> Json.obj())
         case _ => Vector.empty) ++
       (after.done match
-        case Some((at, m, tokens, speed)) if !before.done.exists(_._1 == at) =>
-          Vector("generation.done" -> Json.obj("model" -> s(m), "tokens" -> Json.num(tokens),
-            "decode_per_second" -> Json.num(speed)))
+        // the whole payload, not the millisecond: two generations ending at once are not one event
+        case Some(d) if !before.done.contains(d) =>
+          Vector("generation.done" -> Json.obj("model" -> s(d._2), "tokens" -> Json.num(d._3),
+            "decode_per_second" -> Json.num(d._4)))
         case _ => Vector.empty)
     all.collect { case (n, d) if n == sub.name => d }
 
@@ -173,6 +174,25 @@ object Mcp:
   val lessonsTool: Json = Json.obj("name" -> s("lessons"),
     "description" -> s("Lessons the gateway learned from the agent's work: mistakes and what worked, with counts"),
     "inputSchema" -> Json.obj("type" -> s("object"), "properties" -> Json.obj()))
+
+  val lessonsAddTool: Json = Json.obj("name" -> s("lessons_add"),
+    "description" -> s("Add a lesson to the store"),
+    "inputSchema" -> Json.obj("type" -> s("object"), "properties" -> Json.obj(
+      "rule" -> Json.obj("type" -> s("string"), "description" -> s("The lesson rule")),
+      "scope" -> Json.obj("type" -> s("string"), "description" -> s("project or global")),
+      "signals" -> Json.obj("type" -> s("array"), "items" -> Json.obj("type" -> s("string"))),
+      "source" -> Json.obj("type" -> s("object")))))
+
+  val lessonsConfirmTool: Json = Json.obj("name" -> s("lessons_confirm"),
+    "description" -> s("Confirm or deny a lesson (updates hits, helpful, confidence)"),
+    "inputSchema" -> Json.obj("type" -> s("object"), "properties" -> Json.obj(
+      "id" -> Json.obj("type" -> s("string")),
+      "helpful" -> Json.obj("type" -> s("boolean")))))
+
+  val lessonsRemoveTool: Json = Json.obj("name" -> s("lessons_remove"),
+    "description" -> s("Remove a lesson from the store"),
+    "inputSchema" -> Json.obj("type" -> s("object"), "properties" -> Json.obj(
+      "id" -> Json.obj("type" -> s("string")))))
 
   val workshopCreateTool: Json = Json.obj("name" -> s("workshop_create"),
     "description" -> s("Make a new model from one the gateway has, then use it by its id. kind=derive: its layers applied " +
