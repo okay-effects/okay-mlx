@@ -60,7 +60,10 @@ object Memory:
   def slotsWanted(now: Int, bytes: Long, room: Long, pressure: Int, sinceNanos: Long,
       speed: Double = 0.0): Int =
     if pressure >= 4 || room < reserve then down(now)
-    else if speed > 0 && speed < slow then down(now)
+    // a slow decode steps down only where memory can be the reason: with the room there to grow into (a context of
+    // 130k tokens decodes at 1–10 tok/s on a model whole in memory with 46 GB free: dropping its experts to 64 then
+    // made it slower still) the slowness is the context's, not the pages'
+    else if speed > 0 && speed < slow && !grown(now, bytes, room) then down(now)
     else if pressure == 1 && (speed == 0 || speed >= fast) && sinceNanos > quiet && grown(now, bytes, room) then
       up(now)
     else if now == 0 then slotsFor(bytes, room, pressure)
@@ -70,7 +73,8 @@ object Memory:
    * the model (three quarters of it: the hot set's own share is in already) and a generation's reservation, else two
    * reservations */
   private def grown(now: Int, bytes: Long, room: Long): Boolean =
-    if now == 64 then room > bytes * 3 / 4 + reserve else room > reserve * 2
+    if now == 0 then room > bytes + bytes / 10 + reserve
+    else if now == 64 then room > bytes * 3 / 4 + reserve else room > reserve * 2
 
   /** A GENERATION'S RESERVATION: the room it needs besides the weights — its context's KV (the hybrid models keep it
    * in one layer of four: ~20 KB a token on a 35B, ~24 KB Qwen4's snapshots), a prefill's buffers —

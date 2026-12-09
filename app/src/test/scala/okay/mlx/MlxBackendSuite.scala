@@ -142,6 +142,10 @@ class MemorySuite extends munit.FunSuite:
     assertEquals(Memory.slotsWanted(64, qwen4, 30 * gb, 4, 30 * minute), 32)
     // the measured collapse: 64 hot at 0.4 tok/s — one step down, and once (the measurement is used once)
     assertEquals(Memory.slotsWanted(64, qwen4, 6 * gb, 1, 30 * minute, speed = 0.4), 32)
+    // a slow decode with the room to spare is the context's (130k tokens), not paging: the set stays where it is
+    assertEquals(Memory.slotsWanted(0, qwen4, 46 * gb, 1, 30 * minute, speed = 0.8), 0)
+    assertEquals(Memory.slotsWanted(64, qwen4, 30 * gb, 1, 5 * minute, speed = 0.8), 64)
+    assertEquals(Memory.slotsWanted(0, qwen4, 24 * gb, 1, 30 * minute, speed = 0.8), 64)   // whole, but no room beside it
     assertEquals(Memory.slotsWanted(32, qwen4, 6 * gb, 1, 30 * minute, speed = 30.0), 32) // no room to grow into
     // ten easy minutes with the room: 16 grows to 32, and 64 to whole only when the model fits with a fifth
     assertEquals(Memory.slotsWanted(16, qwen4, 30 * gb, 1, 11 * minute, speed = 30.0), 32)
