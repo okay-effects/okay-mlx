@@ -80,6 +80,8 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
   versioned binaries `~/.okay-mlx/versions/<id>` via symlinks `channels/{stable,next,previous}`. `build` (sbt -> new version -> next),
   `promote` (next -> stable, auto-undone if it does not answer), `rollback` (swap with previous), `status`, `prune`, `setup` (once).
   `update.sh` = build + promote, `rollback.sh` = rollback. The service plists run `channels/<name>/bin/okay-mlx`.
+  In opencode each gateway is a provider with the same model ids: `okay-mlx` (:8090) and `okay-mlx-next` (:8091, titles "(okay-mlx next)");
+  the desktop app's sync writes both (`OpenCode.put`, when the next service plist exists). Weights are mmapped, so the page cache is shared.
 
 ## Qwen4 managed (2026-12-08)
 

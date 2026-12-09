@@ -147,7 +147,8 @@ struct OpenCode: Sendable {
     }
 
     /// The provider's entry for these models (each with its context, if known).
-    func block(_ models: [(id: String, title: String, context: Int?)], endpoint: String, indent: String) -> String {
+    func block(_ models: [(id: String, title: String, context: Int?)], endpoint: String, indent: String,
+               label: String = "okay-mlx") -> String {
         func quoted(_ s: String) -> String {
             let encoder = JSONEncoder()
             encoder.outputFormatting = .withoutEscapingSlashes
@@ -155,7 +156,7 @@ struct OpenCode: Sendable {
         }
         let inner = indent + "  "
         let entries = models.map { model -> String in
-            var fields = ["\"name\": \(quoted(model.title + " (okay-mlx)"))", "\"tool_call\": true"]
+            var fields = ["\"name\": \(quoted(model.title + " (\(label))"))", "\"tool_call\": true"]
             // a model's own window can be far past what a machine holds (Qwen4: 1M): opencode is told at most 256k,
             // so it compacts a session before it grows past what the KV caches and the memory allow
             if let context = model.context.map({ min($0, 262_144) }) {
@@ -166,7 +167,7 @@ struct OpenCode: Sendable {
         return """
         {
         \(inner)"npm": "@ai-sdk/openai-compatible",
-        \(inner)"name": "okay-mlx (local MLX)",
+        \(inner)"name": "\(label) (local MLX)",
         \(inner)"options": { "baseURL": \(quoted(endpoint + "/v1")), "apiKey": "local" },
         \(inner)"models": {
         \(entries.joined(separator: ",\n"))
@@ -175,28 +176,50 @@ struct OpenCode: Sendable {
         """
     }
 
+    static let nextProvider = "okay-mlx-next"
+
+    /// The next gateway's endpoint when the channels are set up (its service plist: the port is the third argument).
+    static func nextEndpoint(home: URL) -> String? {
+        let plist = home.appending(path: "Library/LaunchAgents/io.github.okay-effects.okay-mlx-next.plist")
+        guard let data = try? Data(contentsOf: plist),
+              let config = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let args = config["ProgramArguments"] as? [String], args.count > 2, Int(args[2]) != nil
+        else { return nil }
+        return "http://127.0.0.1:\(args[2])"
+    }
+
+    /// `text` with the provider's entry set to these models (added when there is none).
+    private func put(_ text: String, provider: String, label: String,
+                     _ models: [(id: String, title: String, context: Int?)], endpoint: String) throws -> String {
+        let root = try JSONC.parse(text)
+        guard root.isObject else { throw JSONC.Malformed() }
+        let body = block(models, endpoint: endpoint, indent: "    ", label: label)
+        let updated: String
+        if let existing = JSONC.find(root, ["provider", provider]) {
+            updated = JSONC.replacing(text, existing.start, existing.end, with: body)
+        } else if let providers = root.member("provider"), providers.isObject {
+            let comma = providers.members.isEmpty ? "" : ","
+            updated = JSONC.replacing(text, providers.start + 1, providers.start + 1,
+                                      with: "\n    \"\(provider)\": " + body + comma)
+        } else {
+            let comma = root.members.isEmpty ? "\n" : ",\n"
+            updated = JSONC.replacing(text, root.start + 1, root.start + 1,
+                                      with: "\n  \"provider\": {\n    \"\(provider)\": " + body + "\n  }" + comma)
+        }
+        _ = try JSONC.parse(updated)
+        return updated
+    }
+
     /// The config written with the provider's entry for `models`; a backup of the person's file is kept once.
     func sync(_ models: [(id: String, title: String, context: Int?)], endpoint: String) throws {
         let files = FileManager.default
         let url = config
-        let text = (try? String(contentsOf: url, encoding: .utf8)) ?? "{\n}\n"
-        let root = try JSONC.parse(text)
-        guard root.isObject else { throw JSONC.Malformed() }
-        let updated: String
-        if let existing = JSONC.find(root, ["provider", Self.provider]) {
-            updated = JSONC.replacing(text, existing.start, existing.end,
-                                      with: block(models, endpoint: endpoint, indent: "    "))
-        } else if let providers = root.member("provider"), providers.isObject {
-            let comma = providers.members.isEmpty ? "" : ","
-            let entry = "\n    \"\(Self.provider)\": " + block(models, endpoint: endpoint, indent: "    ") + comma
-            updated = JSONC.replacing(text, providers.start + 1, providers.start + 1, with: entry)
-        } else {
-            let comma = root.members.isEmpty ? "\n" : ",\n"
-            let entry = "\n  \"provider\": {\n    \"\(Self.provider)\": " +
-                block(models, endpoint: endpoint, indent: "    ") + "\n  }" + comma
-            updated = JSONC.replacing(text, root.start + 1, root.start + 1, with: entry)
+        var updated = (try? String(contentsOf: url, encoding: .utf8)) ?? "{\n}\n"
+        updated = try put(updated, provider: Self.provider, label: "okay-mlx", models, endpoint: endpoint)
+        // the NEXT gateway (scripts/channels.sh): the same models through another gateway, a provider of its own
+        if let next = Self.nextEndpoint(home: home) {
+            updated = try put(updated, provider: Self.nextProvider, label: "okay-mlx next", models, endpoint: next)
         }
-        _ = try JSONC.parse(updated)
         let backup = url.appendingPathExtension("okay-mlx.bak")
         if files.fileExists(atPath: url.path) && !files.fileExists(atPath: backup.path) {
             try files.copyItem(at: url, to: backup)
