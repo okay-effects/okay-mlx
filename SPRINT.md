@@ -1,5 +1,25 @@
 # SPRINT — okay-mlx
 
+## Now: self-learning (opened 2026-12-09, the owner: "lets plan it, start with the smallest")
+
+Neurosymbolic self-learning: the agent extracts lessons from its own work, okay-mlx stores and serves them. Stages:
+
+- [x] **lessons store** — `~/.config/okay-mlx/lessons.json` (the shape of `models.json`): `{lessons: [{id, scope, rule,
+  signals, source, added, hits, helpful, confidence}]}`. `Lessons.scala`: read/write, add (dedupe by rule text), remove.
+  Admin routes: `GET /admin/lessons`, `POST /admin/lessons {"add"|"remove", ...}` — by the style of the existing ones.
+  MCP tool `lessons.list` on `/mcp` (Events.scala) so an agent gets them without asking. A suite (no model). Done when:
+  a lesson added through the API shows up in a new session's context, hits/helpful count up when the agent confirms.
+  OUTCOME 2026-12-09: Lessons.scala (read/write/add/remove/confirm), Admin routes (GET/POST /admin/lessons), MCP tool
+  `lessons` in Events.scala. LessonsSuite 7/7, EventsSuite 7/7 (14 tests green). File: ~/.config/okay-mlx/lessons.json.
+- [ ] **`/learn` skill** (in `~/.claude/skills/learn/`, not here): reads the session history, finds signals WITHOUT a
+  model (user corrections after an answer, tool_result errors, the same file edited N times, git undos, success after a
+  failure chain), cuts those spots, ONE LLM call names the lessons, shows them, after approval sends `POST
+  /admin/lessons`. Ranking by signal strength and repeats, not by a model (a model ranks later, stage 3).
+- [ ] **automatic extraction** (stage 3): periodic analysis of session logs — embeddings or an LLM pass over shortlists;
+  dedupe, confidence up on confirmations, down when the user corrects again; stale lessons to review.
+- [ ] **closed loop** (stage 4): lessons affect work — formatting lessons to the decode port (BACKLOG's grammar masks),
+  often-corrected code as few-shot examples in the prompt.
+
 ## Now: speed and memory (opened 2026-12-09, the owner: "write it all into the sprint and the backlog, and start")
 
 Where it stands (Qwen4-35B-A3B oQ4e, 36 GB Mac): whole 45 tok/s plain, 54 with one MTP draft, 138 when the answer copies

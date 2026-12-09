@@ -59,11 +59,26 @@ class EventsSuite extends munit.FunSuite:
   test("the endpoint: initialize declares the extension; events/list the six types; an unknown stream refused"):
     def call(body: String): Json =
       val ((_, _, out), _) = run(Http.collect(Clock.virtual(0)(Gauge.script(Vector.empty)(
-        Mcp.route[Ev](Request("POST", "/mcp", Map.empty, body), () => Json.obj())))))
+        Mcp.route[Ev](Request("POST", "/mcp", Map.empty, body), () => Json.obj(), () => Json.obj())))))
       Json.fromText(out)
     val init = call("""{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}""")
     assert(init("result")("capabilities")("extensions").field(Extension).nonEmpty, init.render)
     val list = call("""{"jsonrpc":"2.0","id":1,"method":"events/list"}""")
     assertEquals(list("result")("events").list.map(_("name").string), names)
     val bad = call("""{"jsonrpc":"2.0","id":2,"method":"events/stream","params":{"name":"nope"}}""")
+    assertEquals(bad("error")("code"), Json.num(-32602))
+
+  test("the tools: status and lessons are listed; each answers its own JSON; an unknown tool is refused"):
+    def call(body: String): Json =
+      val ((_, _, out), _) = run(Http.collect(Clock.virtual(0)(Gauge.script(Vector.empty)(
+        Mcp.route[Ev](Request("POST", "/mcp", Map.empty, body),
+          () => Json.obj("model" -> Json.Str("Qwen4")), () => Json.obj("lessons" -> Json.Arr(Vector())))))))
+      Json.fromText(out)
+    val tools = call("""{"jsonrpc":"2.0","id":0,"method":"tools/list"}""")
+    assertEquals(tools("result")("tools").list.map(_("name").string), Vector("status", "lessons"))
+    val status = call("""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status"}}""")
+    assertEquals(status("result")("content").list.head("text").string, """{"model":"Qwen4"}""")
+    val lessons = call("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"lessons"}}""")
+    assertEquals(lessons("result")("content").list.head("text").string, """{"lessons":[]}""")
+    val bad = call("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nope"}}""")
     assertEquals(bad("error")("code"), Json.num(-32602))

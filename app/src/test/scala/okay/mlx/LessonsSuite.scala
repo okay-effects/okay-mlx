@@ -1,0 +1,77 @@
+package okay.mlx
+
+import okay.effects.json.Json
+
+/** THE LESSONS STORE: add, remove, confirm; read and written through the admin routes or the MCP tool; the file is
+ * the source of truth, no model involved */
+class LessonsSuite extends munit.FunSuite:
+  import Lessons.*
+
+  val testFile = java.nio.file.Files.createTempFile("lessons-test", ".json")
+  val testFileStr = testFile.toString
+
+  override def beforeEach(context: BeforeEach): Unit =
+    sys.props("OKAY_MLX_LESSONS") = testFileStr
+    java.nio.file.Files.deleteIfExists(testFile)
+
+  override def afterAll(): Unit =
+    java.nio.file.Files.deleteIfExists(testFile)
+    sys.props.remove("OKAY_MLX_LESSONS")
+
+  test("add: a lesson with its signals, source, counts at zero"):
+    val source = Json.obj("session" -> Json.Str("abc123"), "turns" -> Json.Arr(Vector(Json.num(3), Json.num(7))))
+    val lesson = add("Use hooks, not class components", "project", Vector("user_correction"), source)
+    assertEquals(lesson.id, "L1")
+    assertEquals(lesson.scope, "project")
+    assertEquals(lesson.rule, "Use hooks, not class components")
+    assertEquals(lesson.signals, Vector("user_correction"))
+    assertEquals(lesson.hits, 0)
+    assertEquals(lesson.helpful, 0)
+    assertEquals(lesson.confidence, 0.5)
+
+  test("read: the lessons written come back"):
+    val source = Json.obj("session" -> Json.Str("def456"))
+    add("Rule 1", "project", Vector("sig1"), source)
+    add("Rule 2", "global", Vector("sig2"), source)
+    val lessons = read()
+    assertEquals(lessons.length, 2)
+    assertEquals(lessons.head.rule, "Rule 1")
+    assertEquals(lessons(1).rule, "Rule 2")
+
+  test("remove: a lesson gone"):
+    val source = Json.obj("session" -> Json.Str("ghi789"))
+    add("To be removed", "project", Vector("sig"), source)
+    val removed = remove("L1")
+    assert(removed)
+    assertEquals(read().length, 0)
+
+  test("remove: a lesson not found"):
+    val removed = remove("L999")
+    assert(!removed)
+
+  test("confirm: hits and helpful count up, confidence follows"):
+    val source = Json.obj("session" -> Json.Str("jkl012"))
+    add("Test rule", "project", Vector("tool_error"), source)
+    val confirmed = confirm("L1", helpful = true)
+    assert(confirmed.nonEmpty)
+    assertEquals(confirmed.get.hits, 1)
+    assertEquals(confirmed.get.helpful, 1)
+    assertEquals(confirmed.get.confidence, 1.0)
+
+  test("confirm: not helpful — confidence drops"):
+    val source = Json.obj("session" -> Json.Str("mno345"))
+    add("Another rule", "project", Vector("repeated_edit"), source)
+    val confirmed = confirm("L1", helpful = false)
+    assert(confirmed.nonEmpty)
+    assertEquals(confirmed.get.hits, 1)
+    assertEquals(confirmed.get.helpful, 0)
+    assert(confirmed.get.confidence < 0.5)
+
+  test("json: the lessons render as the file's shape"):
+    val lessons = Vector(
+      Lesson("L1", "project", "Rule 1", Vector("sig1"), Json.obj("session" -> Json.Str("abc")), "2026-12-08", 5, 3, 0.6),
+      Lesson("L2", "global", "Rule 2", Vector("sig2"), Json.obj("session" -> Json.Str("def")), "2026-12-09", 2, 2, 1.0)
+    )
+    val rendered = json(lessons)
+    val parsed = Json.fromText(rendered.render)
+    assertEquals(parsed.field("lessons").map(_.list.length), Some(2))

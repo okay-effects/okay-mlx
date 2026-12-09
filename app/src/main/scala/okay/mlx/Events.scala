@@ -157,7 +157,7 @@ object Events:
     yield ()
 
 /** THE GATEWAY'S MCP ENDPOINT (Streamable HTTP, `POST /mcp`): `initialize` (the events extension declared), the tool
- * `status` (/admin/status's JSON), `events/list`, `events/stream` */
+ * `status` (/admin/status's JSON), `lessons` (/admin/lessons' JSON), `events/list`, `events/stream` */
 object Mcp:
   def handles(req: Request): Boolean = req.path.takeWhile(_ != '?') == "/mcp"
 
@@ -170,8 +170,12 @@ object Mcp:
     "description" -> s("The gateway's state: the model loaded, generations running, MLX's memory, the machine's room"),
     "inputSchema" -> Json.obj("type" -> s("object"), "properties" -> Json.obj()))
 
-  def route[R[_]](req: Request, status: () => Json)(using In[Events.Gauge, R], In[Clock, R], In[Http, R])
-      : Unit ! R =
+  val lessonsTool: Json = Json.obj("name" -> s("lessons"),
+    "description" -> s("Lessons the gateway learned from the agent's work: mistakes and what worked, with counts"),
+    "inputSchema" -> Json.obj("type" -> s("object"), "properties" -> Json.obj()))
+
+  def route[R[_]](req: Request, status: () => Json, lessons: () => Json)(using In[Events.Gauge, R], In[Clock, R],
+    In[Http, R]): Unit ! R =
     if req.method != "POST" then Http.respond[R](405, "text/plain", "POST JSON-RPC to /mcp")
     else
       val m = try Json.fromText(req.body) catch case _: Exception => Json.Null
@@ -184,9 +188,15 @@ object Mcp:
           "serverInfo" -> Json.obj("name" -> s("okay-mlx"), "version" -> s("0.1")))))
         case Some(x) if x.startsWith("notifications/") => Http.respond[R](202, "text/plain", "")
         case Some("ping") => Http.json[R](200, reply(id, Json.obj()))
-        case Some("tools/list") => Http.json[R](200, reply(id, Json.obj("tools" -> Json.arr(statusTool))))
-        case Some("tools/call") => Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
-          "type" -> s("text"), "text" -> s(status().render))))))
+        case Some("tools/list") => Http.json[R](200, reply(id, Json.obj("tools" -> Json.arr(statusTool, lessonsTool))))
+        case Some("tools/call") =>
+          val name = params.field("name").collect { case Json.Str(x) => x }.getOrElse("")
+          name match
+            case "status" => Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
+              "type" -> s("text"), "text" -> s(status().render))))))
+            case "lessons" => Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
+              "type" -> s("text"), "text" -> s(lessons().render))))))
+            case other => Http.json[R](200, failure(id, -32602, s"unknown tool: $other"))
         case Some("events/list") =>
           Http.json[R](200, reply(id, Json.obj("resultType" -> s("complete"), "events" -> Events.descriptors)))
         case Some("events/stream") =>

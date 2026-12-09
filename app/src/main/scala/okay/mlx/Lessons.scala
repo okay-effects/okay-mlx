@@ -1,0 +1,107 @@
+package okay.mlx
+
+import java.nio.file.{Files, Path}
+import okay.effects.json.Json
+
+/** LESSONS THE GATEWAY LEARNED (the agent's own mistakes and what worked): `~/.config/okay-mlx/lessons.json` (or
+ * OKAY_MLX_LESSONS), the shape of `models.json` — a list of lessons, each with its signals, source, counts of how often
+ * it was used and confirmed:
+ * {{{
+ * {"lessons": [
+ *   {"id": "L1", "scope": "project", "rule": "Use hooks, not class components",
+ *    "signals": ["user_correction", "repeated_edit:src/ui/Button.tsx"],
+ *    "source": {"session": "abc123", "turns": [3, 7, 11]},
+ *    "added": "2026-12-08", "hits": 12, "helpful": 9, "confidence": 0.85}
+ * ]}
+ * }}}
+ * Read and written by the agent through `/admin/lessons` (Admin.scala) or the MCP tool `lessons.list` (Events.scala).
+ * The gateway only stores and serves; the logic of learning is the agent's (a `/learn` skill). */
+object Lessons:
+  final case class Lesson(
+    id: String,
+    scope: String,
+    rule: String,
+    signals: Vector[String],
+    source: Json,
+    added: String,
+    hits: Int,
+    helpful: Int,
+    confidence: Double
+  )
+
+  object Lesson:
+    def of(j: Json): Option[Lesson] =
+      for
+        id <- j.field("id").map(_.string)
+        scope <- j.field("scope").map(_.string)
+        rule <- j.field("rule").map(_.string)
+        signals <- j.field("signals").map(_.list.map(_.string))
+        source <- j.field("source")
+        added <- j.field("added").map(_.string)
+        hits <- j.field("hits").map(_.int)
+        helpful <- j.field("helpful").map(_.int)
+        confidence <- j.field("confidence").map(_.double)
+      yield Lesson(id, scope, rule, signals, source, added, hits, helpful, confidence)
+
+    def json(l: Lesson): Json = Json.obj(
+      "id" -> Json.Str(l.id),
+      "scope" -> Json.Str(l.scope),
+      "rule" -> Json.Str(l.rule),
+      "signals" -> Json.Arr(l.signals.map(Json.Str(_))),
+      "source" -> l.source,
+      "added" -> Json.Str(l.added),
+      "hits" -> Json.num(l.hits),
+      "helpful" -> Json.num(l.helpful),
+      "confidence" -> Json.num(l.confidence)
+    )
+
+  def file: Path = sys.env.get("OKAY_MLX_LESSONS").map(Path.of(_))
+    .orElse(sys.props.get("OKAY_MLX_LESSONS").map(Path.of(_)))
+    .getOrElse(Path.of(sys.props("user.home"), ".config", "okay-mlx", "lessons.json"))
+
+  def read(): Vector[Lesson] =
+    val f = file
+    if !Files.exists(f) then Vector.empty
+    else
+      try
+        Json.fromText(Files.readString(f)).field("lessons").map(_.list.flatMap(Lesson.of)).getOrElse(Vector.empty)
+      catch case e: Exception =>
+        System.err.println(s"[Warn] $f: ${e.getMessage} — not used")
+        Vector.empty
+
+  def write(lessons: Vector[Lesson]): Unit =
+    val f = file
+    Files.createDirectories(f.getParent)
+    val json = Json.obj("lessons" -> Json.Arr(lessons.map(Lesson.json(_))))
+    Files.writeString(f, json.render)
+
+  def add(rule: String, scope: String, signals: Vector[String], source: Json): Lesson =
+    val lessons = read()
+    val id = s"L${lessons.size + 1}"
+    val now = System.currentTimeMillis()
+    val lesson = Lesson(id, scope, rule, signals, source, Events.iso(now), 0, 0, 0.5)
+    write(lessons :+ lesson)
+    lesson
+
+  def remove(id: String): Boolean =
+    val lessons = read()
+    val filtered = lessons.filterNot(_.id == id)
+    if filtered.length == lessons.length then false
+    else
+      write(filtered)
+      true
+
+  def confirm(id: String, helpful: Boolean): Option[Lesson] =
+    val lessons = read()
+    val updated = lessons.map { l =>
+      if l.id == id then
+        val newHits = l.hits + 1
+        val newHelpful = if helpful then l.helpful + 1 else l.helpful
+        val newConfidence = (newHelpful.toDouble / newHits).max(0.1).min(1.0)
+        l.copy(hits = newHits, helpful = newHelpful, confidence = newConfidence)
+      else l
+    }
+    write(updated)
+    updated.find(_.id == id)
+
+  def json(lessons: Vector[Lesson]): Json = Json.obj("lessons" -> Json.Arr(lessons.map(Lesson.json(_))))
