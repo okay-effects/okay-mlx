@@ -116,7 +116,9 @@ Found while looking at several agents' requests at once on Qwen4 (one model, one
   other); re-measure now that two rows share a round, and let the room test alone decide if it holds.
 - **The prefix store shared by two gateways**: :8090 and :8091 both write `~/.cache/okay-mlx/prefixes/<model>` with their
   own `OKAY_MLX_PREFIX_DISK_GB`, and each evicts by oldest mtime: they can evict each other's snapshots. A per-channel
-  directory (or one shared budget) is worth checking against mlx-scala's `PrefixStore`.
+  directory (or one shared budget) is worth checking against mlx-scala's `PrefixStore`. OBSERVED 2026-12-09: a test
+  run crashed with `NoSuchFileException` on a prefix file between its lookup and its read — the eviction is not only
+  theoretical.
 - **In-flight prefix dedupe** (to confirm in mlx-scala): two concurrent requests with the same system prompt may both
   miss the cache and compute the same prefix twice. One computes, the other waits.
 - **Heterogeneous passes in a batch**: the first request keeps its drafts when a second joins; what a multi-token pass

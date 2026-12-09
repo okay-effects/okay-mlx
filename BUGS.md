@@ -6,14 +6,14 @@ not in the prose: `open` (reproduced or accepted) · `needs-info` · `fixed` (la
 
 Found 2026-12-09 by a code review of the gateway (no user report behind them).
 
-FIX 2026-12-09: twelve entries are fixed in af5b99b and fa44c9a (local, not pushed yet); one is left
-open: switching-suite-red.
+FIX 2026-12-09: all thirteen entries are fixed in af5b99b, fa44c9a and 278fd60 (local, not pushed yet).
 
 ## switching-suite-red — two SwitchingSuite tests fail on master: they expect a switch that `lightStays` does not make
-<!-- status: open
+<!-- status: fixed
      lane: gateway
      area: tests
-     gate: app/src/test/scala/okay/mlx/MlxBackendSuite.scala -->
+     gate: app/src/test/scala/okay/mlx/MlxBackendSuite.scala
+     fixed-in: 278fd60 -->
 
 On b35dc94, pristine tree, with Qwen3-4B cached: "a request naming another model switches to it" expects
 `backend.name == b` after a request naming `mlx-community/Qwen3.5-4B-MLX-4bit`, but the request is light and
