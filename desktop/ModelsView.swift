@@ -129,8 +129,9 @@ final class LibraryModel: ObservableObject {
     }
 
     func save(_ id: String, _ values: [String: SettingValue], reloadNow: Bool) {
-        act(nil) { [settings, endpoint] in
+        act(nil) { [settings, endpoint, weak self] in
             try settings.update(id, values)
+            await MainActor.run { self?.syncOpenCode(quietly: true) }
             if reloadNow { try await Admin(endpoint: endpoint).load(id, reload: true) }
         }
     }
@@ -146,11 +147,21 @@ final class LibraryModel: ObservableObject {
     // MARK: clients
 
     /// The models opencode should list: those not hidden, with their adapters.
+    /// What opencode may fill of a model's context: the owner's `context_cap`, else 100K for Qwen4 (decode slows with length).
+    func contextLimit(_ model: ModelInfo) -> Int? {
+        let file = settings
+        let set = (file.entry(model.id)["context_cap"] ?? file.entry("*")["context_cap"]) as? NSNumber
+        let cap = set?.intValue ?? (model.id.contains("Qwen4") ? 102_400 : nil)
+        guard let cap, cap > 0 else { return model.context }
+        return min(model.context ?? cap, cap)
+    }
+
     var offered: [(id: String, title: String, context: Int?)] {
         models.filter { !hidden.contains($0.id) }.flatMap { model in
-            [(model.id, model.title, model.context)] +
-                model.adapters.map { ("\(model.id)+\($0)", "\(model.title) + \($0)", model.context) } +
-                (weft.contains("weft/" + model.id) ? [("weft/" + model.id, model.title + " on Weft", model.context)] : [])
+            let context = contextLimit(model)
+            return [(model.id, model.title, context)] +
+                model.adapters.map { ("\(model.id)+\($0)", "\(model.title) + \($0)", context) } +
+                (weft.contains("weft/" + model.id) ? [("weft/" + model.id, model.title + " on Weft", context)] : [])
         }
     }
 
@@ -394,7 +405,8 @@ struct ModelSettingsSheet: View {
         ("frequency_penalty", "Frequency penalty", "Discourages frequent tokens, 0–2."),
         ("expert_slots", "Hot experts per layer", "Mixture of experts only: experts kept in memory; 0 holds all. Empty: chosen by free memory."),
         ("guesses", "Guesses per pass", "Tokens guessed from the text and checked at once; 0 turns it off."),
-        ("drafts", "Own drafts per pass", "Tokens the model drafts itself when it has a draft layer; 0 turns it off.")
+        ("drafts", "Own drafts per pass", "Tokens the model drafts itself when it has a draft layer; 0 turns it off."),
+        ("context_cap", "Context ceiling", "Tokens opencode may fill before it compacts the session; lower is faster on long chats. Empty: 100000 for Qwen4, else the model's own.")
     ]
 
     var body: some View {
@@ -444,7 +456,7 @@ struct ModelSettingsSheet: View {
 
     private func number(_ key: String, _ text: String) -> SettingValue? {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
-        if ["top_k", "expert_slots", "guesses", "drafts"].contains(key) {
+        if ["top_k", "expert_slots", "guesses", "drafts", "context_cap"].contains(key) {
             return Int(trimmed).flatMap { $0 >= 0 ? .int($0) : nil }
         }
         return Double(trimmed).flatMap { $0 >= 0 ? .double($0) : nil }

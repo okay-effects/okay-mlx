@@ -174,3 +174,8 @@ from scheduling. Prefill itself is 820 tok/s at any chunk size 256..2048 and una
   `MLX_SCALA_BIG_WAIT_SECONDS=n` makes a batch job wait instead of fail. Run benchmarks that load Qwen4 as batch jobs.
 - Measure with `bench/fairness.sh PORT MODEL DEPTH` (`A_TOKENS=1500`: A's length) on a QUIET machine (no other
   `okm.lib` JVM: `pgrep -f '[o]km.lib'`).
+
+### Context ceiling (2026-12-09)
+Desktop settings sheet field "Context ceiling" (`context_cap` in models.json, per model or `"*"`): opencode's
+`limit.context` becomes `min(model context, cap)`, so it compacts earlier. Default 100000 for Qwen4 (decode slows
+with length); saving resyncs opencode.

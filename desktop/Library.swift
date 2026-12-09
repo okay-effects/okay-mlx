@@ -109,7 +109,7 @@ enum Library {
 /// The server reads a model's settings when it loads it.
 struct SettingsFile: Sendable {
     static let fields = ["temperature", "top_p", "top_k", "presence_penalty", "frequency_penalty",
-                         "expert_slots", "guesses", "drafts"]
+                         "expert_slots", "guesses", "drafts", "context_cap"]
     let url: URL
 
     init(home: URL, environment: [String: String] = ProcessInfo.processInfo.environment) {
