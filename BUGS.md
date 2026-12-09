@@ -6,8 +6,8 @@ not in the prose: `open` (reproduced or accepted) · `needs-info` · `fixed` (la
 
 Found 2026-12-09 by a code review of the gateway (no user report behind them).
 
-FIX 2026-12-09: four entries (generation-double-close, lessons-race, idle-restart-shared,
-weft-launch-holds-monitor) are fixed in af5b99b (local, not pushed yet).
+FIX 2026-12-09: twelve entries are fixed in af5b99b and fa44c9a (local, not pushed yet); one is left
+open: switching-suite-red.
 
 ## switching-suite-red — two SwitchingSuite tests fail on master: they expect a switch that `lightStays` does not make
 <!-- status: open
@@ -85,10 +85,11 @@ FIX (2026-12-09, working tree): launches are serialized by a separate `starting`
 held only to choose the port and register the process.
 
 ## adapter-recorded-not-applied — an adapter is reported as on when the model takes none
-<!-- status: open
+<!-- status: fixed
      lane: gateway
      area: switching
-     gate: none -->
+     gate: none
+     fixed-in: fa44c9a -->
 
 `MlxBackend.use` warns for a model that is not `Adaptable` and leaves `adapterNow` as it was, but
 `Switching.ensure` records the adapter in `snapshot` and `last` anyway. `/admin/status`'s `loaded.adapter`
@@ -96,67 +97,74 @@ and `name` then say `+a` while the generation runs without it. Repro: `POST /adm
 "<a dense model>+<adapter>"}`.
 
 ## free-not-exception-safe — `Switching.free` leaves a closed backend as `current` if `close` throws
-<!-- status: open
+<!-- status: fixed
      lane: gateway
      area: switching
-     gate: none -->
+     gate: none
+     fixed-in: fa44c9a -->
 
 `c.close()` runs before `current = null` (Switching.scala, `free`): a throw from MLX's close leaves the
 gateway pointing at a dead model, and the exception escapes the request or the idle thread. Fix:
 `try/finally`.
 
 ## files-list-streams-leaked — directory streams are never closed
-<!-- status: open
+<!-- status: fixed
      lane: gateway
      area: memory
-     gate: none -->
+     gate: none
+     fixed-in: fa44c9a -->
 
 `Files.list(...)` in `Memory.files` and `Adapters.of` is consumed without `close()`: a file descriptor per
 call stays open until GC. `Adapters.of` runs per cached model on every `/v1/models` request.
 
 ## event-starved-misses-after-first-token — `gpu.starved` only sees a generation that never produced a token
-<!-- status: open
+<!-- status: fixed
      lane: gateway
      area: events
-     gate: none -->
+     gate: app/src/test/scala/okay/mlx/EventsSuite.scala
+     fixed-in: fa44c9a -->
 
 `Events.Snap.of` looks for `tokens == 0 && millis > 3 min`. A generation that decoded some tokens and then
 stalls is not reported, though the docs say "no token for 3 minutes": `Going` carries no time of the last
 token. Fix: `Running.last` into `Going`.
 
 ## session-key-32-bit-hash — `sessionKey` can collide: a live generation cancelled for another session
-<!-- status: unknown
+<!-- status: fixed
      lane: gateway
      area: switching
-     gate: none -->
+     gate: none
+     fixed-in: fa44c9a -->
 
 `Switching.sessionKey` hashes a client's first two messages with a 32-bit `hashCode`. A collision makes
 `awaitRoom` drop a waiting request and cancel a running generation of a different session. No repro
 (probabilistic); fix: a wider digest (128-bit) or the full key.
 
 ## event-done-same-millisecond — `generation.done` is deduped by millisecond: two endings at once lose one
-<!-- status: open
+<!-- status: fixed
      lane: gateway
      area: events
-     gate: none -->
+     gate: app/src/test/scala/okay/mlx/EventsSuite.scala
+     fixed-in: fa44c9a -->
 
 `Events.diff` compares the completion time in ms; two generations ending in the same millisecond produce a
 single event. Minor; a counter in the snapshot would fix it.
 
 ## lessons-models-writes-not-atomic — `lessons.json` and `models.json` are overwritten in place
-<!-- status: open
+<!-- status: fixed
      lane: gateway
      area: lessons
-     gate: none -->
+     gate: none
+     fixed-in: fa44c9a -->
 
 `Lessons.write` and `Settings.unhide` write the file directly: a crash or a full disk mid-write loses every
 lesson. Fix: a temp file and `Files.move(..., ATOMIC_MOVE)`.
 
 ## state-heavywaiters-race — `/admin/status` reads the waiter queue outside the lock
-<!-- status: open
+<!-- status: fixed
      lane: gateway
      area: switching
-     gate: none -->
+     gate: none
+     fixed-in: fa44c9a -->
 
 `Switching.state` reads `heavyWaiters.size` from an HTTP thread while requests enqueue and dequeue; the
 neighbouring `running` read is wrapped in try/catch for the same reason. Use an `AtomicInteger` or read
