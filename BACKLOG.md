@@ -127,8 +127,10 @@ the code, Qwen4-35B-A3B oQ4e, 40 layers (30 linear + 10 attention), 8 experts of
 - **Per-row attention and linear projections** (`Qwen4.layerMany`): each row does its own q/k/v/o and linear qkv/z/a/b/out
   matmuls, ~200 weight-matrix reads a row a step; `Qwen35.stepMany` batches q/k/v across rows before slicing. The largest
   per-step cost at B >= 2.
-- **The KV cache update per row** (`Qwen3.KvCache.update`): a functional `sliceUpdate` copies the whole cache per
-  layer-row-token — ~2 GB a row at 100k context.
+- **The KV cache update per row** (`Qwen3.KvCache.update`): `sliceUpdate` copies the whole cache per layer-row-token
+  (~2 GB a row at 100k) — confirmed in MLX's source: `SliceUpdate::eval_gpu` copies `in` into `out` and never donates
+  `in`, even when `in.is_donatable`. Two ways out: an MLX patch (share the buffer when donatable; a native-lib rebuild
+  with the service stopped) or a paged cache with its own attention kernel (a project).
 - **The hot-expert picks read per layer** (Qwen4's MoE): 40 GPU waits a round; the CPU cannot build ahead of the GPU.
 - **The hot set shared by all rows**: B rows ask up to 8*B experts a layer against 16-64 slots; misses are synchronous
   reads. At 16 slots a layer the picks can exceed the slots and fall back to all experts.
