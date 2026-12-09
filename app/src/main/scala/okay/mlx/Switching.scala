@@ -23,7 +23,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   // the model to load when none is: the one there last (and its adapter)
   @volatile private var last: (String, Option[String]) = (first, None)
   private val running = scala.collection.mutable.LinkedHashSet.empty[Running]
-  // heavy requests waiting for their turn (a hot model serves one at a time): first come first served
+  // heavy requests waiting for room: first come first served
   private val heavyWaiters = scala.collection.mutable.Queue.empty[Waiter]
   // their count for `state`, which reads it without the lock (a queue's size read there races with enqueue/dequeue)
   private val waitingCount = java.util.concurrent.atomic.AtomicInteger(0)
@@ -38,6 +38,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   @volatile private var lastTiming: Option[(Timing, Long)] = None
   // when a generation's measurement was already acted on (epoch ms): one slow one walks the ladder down once
   @volatile private var judgedAt = 0L
+  // whether the last judged generation ran beside another (per-session speed then need not mean paging)
+  @volatile private var lastConcurrent = false
   @volatile private var snapshot: Switching.Loaded | Null = null
 
   // the first model: a model not there (deleted since) leaves the gateway up with none loaded; none after an idle
@@ -127,14 +129,30 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   def name: String =
     val (m, a) = Option(snapshot).fold(last)(s => (s.model, s.adapter))
     m + a.fold("")("+" + _)
+
+  // THE MODEL LIST, kept a few seconds: `Models.cached` walks the HuggingFace cache and reads each model's
+  // config.json, and it is asked on every request (`wanted`) and on every `/v1/models` poll (a client polls it);
+  // a model downloaded a moment ago is under the TTL too late for `wanted`, which serves it from the loaded one
+  @volatile private var modelsAt: Long = 0L
+  @volatile private var modelsNow: Vector[String] = Vector.empty
+  private def modelsCached: Vector[String] =
+    if System.nanoTime() - modelsAt < Switching.modelsKept then modelsNow
+    else
+      val v = Models.cached()
+      modelsNow = v
+      modelsAt = System.nanoTime()
+      v
+
   override def models: Vector[String] =
-    val all = Models.cached().filterNot(Settings.hidden(_)).flatMap(m => m +: Adapters.of(m).map(a => s"$m+$a"))
+    val settings = Settings.read()   // once for the list, not once a model
+    val all = modelsCached.filterNot(Settings.hidden(_, settings))
+      .flatMap(m => m +: Adapters.of(m).map(a => s"$m+$a"))
     name +: (all.filterNot(_ == name) ++ Weft.models)
 
   /** the model for a request and its adapter: the one it names if that one loads (`<repo>+<adapter>`: with an
    * adapter that is there), else the one there now (or last) as it is */
   private def wanted(ask: Ask): (String, Option[String]) =
-    ask.model.map(Adapters.split(_)).filter((m, _) => m.contains("/") && Models.cached().contains(m))
+    ask.model.map(Adapters.split(_)).filter((m, _) => m.contains("/") && modelsCached.contains(m))
       .getOrElse(Option(current).fold(last)(c => (c.name, c.adapter)))
 
   /** the generations running let end (one silent for a minute: its client gone, closed) */
@@ -169,7 +187,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   /** the backend for `ask`, the model switched first if it names another — or its adapter put on or off (the model
    * not loaded again, the generations on it let end first: an adapter is the model's for all of them); held (a
    * generation) until released */
-  private def hold(ask: Ask): (MlxBackend, Running) = synchronized {
+  private def hold(ask: Ask, reserve: Boolean = true): (MlxBackend, Running) = synchronized {
     val (w, a) = wanted(ask)
     val client = Option(Switching.client.get).getOrElse("?")
     // who asks for another model than the one there: the name asked, the client, what runs (a switch loses the
@@ -180,9 +198,10 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         s"while ${c0.name} is loaded and ${running.size} generation(s) run")
     guestFor(w, a) match
       case Some(g) =>
-        guestUsed = System.nanoTime()
         val r = Running(g.name, client, onGuest = true)
-        running += r
+        if reserve then
+          guestUsed = System.nanoTime()
+          running += r
         (g, r)
       case None =>
         val heavy = Memory.heavy(ask)
@@ -199,24 +218,24 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           System.err.println(s"[Info] a light request for $w${a.fold("")("+" + _)} (client: $client) is served by " +
             s"${c0.name}: it was used lately, a switch would unload it")
         if stays then ensure(c0.name, c0.adapter) else ensure(w, a)
-        // a heavy request on a model that does not fit whole: it waits for the ones running to end, rather than page
-        // with them (two 117k-token streams on Qwen4: 0.3 tok/s each; one: 31)
-        awaitRoom(client, key, current.nn, heavy)
-        if running.isEmpty then fitMemory()
-        used = System.nanoTime(); trimmed = false
         val r = Running(name, client, heavy = heavy, key = key)
-        Option(Switching.token.get).foreach(t => t.attach(() => r.cancel()))
-        running += r
+        if reserve then
+          // a heavy request waits only while the room for another generation is short, rather than page
+          // with those running (two 117k-token streams on Qwen4 without the room: 0.3 tok/s each; one: 31)
+          awaitRoom(client, key, current.nn, heavy)
+          if running.isEmpty then fitMemory()
+          used = System.nanoTime(); trimmed = false
+          Option(Switching.token.get).foreach(t => t.attach(() => r.cancel()))
+          running += r
         (current.nn, r)
   }
 
-  /** THE ROOM WAIT: a heavy request (`Memory.heavy`) waits while another heavy generation runs (a hot model's decode
-   * pages for both: two 27k-token streams on Qwen4 batched at 0.3 tok/s each, one alone at 30) or the room is short
-   * for another generation (`Memory.roomFor`). Only one heavy starts at a time and the head of the queue first — two
-   * heavy requests arriving together both passed the room test at the same moment when waiting was not counted, and
-   * ran batched at 0.3 tok/s (2026-12-04). A light request never waits (a title between an agent's steps), nor does a
-   * heavy one alone; `OKAY_MLX_GATE_SECONDS` (300) and it starts anyway, logged. Called holding the lock: `wait`
-   * gives it up, a released generation wakes this one. */
+  /** THE ROOM WAIT: a heavy request (`Memory.heavy`) waits while the room is short for another generation
+   * (`Memory.roomFor`); when it is not, it can share the batch with other heavy requests. The head of the queue first —
+   * two heavy requests arriving together both passed the room test at the same moment when waiting was not counted,
+   * and ran batched at 0.3 tok/s on a model without the room (2026-12-04). A light request never waits (a title
+   * between an agent's steps), nor does a heavy one alone; `OKAY_MLX_GATE_SECONDS` (300) and it starts anyway,
+   * logged. Called holding the lock: `wait` gives it up, a released generation wakes this one. */
   private def awaitRoom(client: String, key: String, model: MlxBackend, heavy: Boolean): Unit =
     if heavy then
       // the same agent session asking again (its client timed out and retried) means the older request is abandoned:
@@ -238,8 +257,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       waitingCount.incrementAndGet()
       val deadline = System.nanoTime() + Switching.gateSeconds * 1000000000L
       var said = 0L
-      def blocked =
-        running.exists(_.heavy) || (running.nonEmpty && !Memory.roomFor(Memory.room, running.size, Memory.reserve))
+      def blocked = running.nonEmpty && !Memory.roomFor(Memory.room, running.size, Memory.reserve)
       try
         while ticket.superseded || !heavyWaiters.headOption.contains(ticket) || blocked do
           if ticket.superseded then
@@ -494,8 +512,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
 
   def count(ask: Ask): Int =
     if Weft.handles(ask.model) then return Weft.count(ask)
-    val (b, r) = hold(ask)
-    try b.count(ask) finally r.release()
+    val (b, _) = hold(ask, reserve = false)
+    b.count(ask)
 
   def start(ask: Ask): Llm.Generation =
     // a model named weft/<repo> runs on Weft, in a process of its own (Weft.scala)
@@ -565,6 +583,8 @@ object Switching:
   def lightStays: Boolean = !sys.env.get("OKAY_MLX_LIGHT_STAYS").contains("0")
   /** a model was used lately: within this (10 minutes) */
   val recent: Long = 10L * 60 * 1000 * 1000 * 1000
+  /** the cache's model list is kept this long (a client polls /v1/models; Models.cached walks the whole cache) */
+  val modelsKept: Long = 5L * 1000 * 1000 * 1000
 
   /** a generation with no token asked for this long: its client gone */
   val abandoned: Long = 60L * 1000 * 1000 * 1000

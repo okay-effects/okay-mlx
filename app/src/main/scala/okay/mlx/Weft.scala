@@ -128,7 +128,8 @@ object Weft:
           val p = ProcessBuilder(binary.get.toString, "models").redirectErrorStream(false).start()
           val out = String(p.getInputStream.readAllBytes, "UTF-8")
           p.waitFor()
-          runnableNow = out.linesIterator.map(_.trim).filter(_.contains("/")).filterNot(Settings.hidden(_))
+          val settings = Settings.read()   // once for the list, not once a model
+          runnableNow = out.linesIterator.map(_.trim).filter(_.contains("/")).filterNot(Settings.hidden(_, settings))
             .map(prefix + _).toVector
         catch case e: Exception => System.err.println(s"[Warn] weft models: ${e.getMessage}")).start()
     runnableNow

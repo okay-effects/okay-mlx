@@ -90,8 +90,9 @@ dominates); prefill 700-1000 tok/s; KV 24 KB a token live, 12.5 KB in a snapshot
 4. **Live 8-bit KV** (the snapshot is 8-bit already): at 100k tokens the live cache is 2.4 GB, 1.2 GB saved; needs
    attention over quantized K/V (MLX quantized matmul path: slower than the fused kernel) — only if memory, not speed,
    is the limit at long contexts.
-5. **Batched Qwen4 decode** (concurrent agents): the weights read once for all; exists for Qwen3.5/3.6 (`Batch`), not
-   for Qwen4's hyper-connections/PLE/indexer state. Throughput, not latency.
+5. **Batched Qwen4 decode** (concurrent agents): DONE 2026-12-09 (`Qwen4.stepMany`; two 300-token requests 11 s together
+   against 10 s alone). The per-row work left (attention, the linear recurrence, PLE) is the cost now — see
+   "Parallel agents on one gateway" below. Throughput, not latency.
 6. **Prefill**: 700-1000 tok/s; the sparse indexer mask is chunk x context. Longer chunks above 8k context, and the
    mask built once a chunk for all indexer layers (they share the block structure per layer, not the scores), may give
    +20%. Measure first (qwen4Peak shows prefill 16k = 23 s, 32k = 44 s).
@@ -99,3 +100,24 @@ dominates); prefill 700-1000 tok/s; KV 24 KB a token live, 12.5 KB in a snapshot
    mapped path), probably a win even there (copy tasks are 3x), unlike MTP drafts; today guesses are off on hot experts.
 8. **Tree / second-candidate drafts**: the MTP head's top-2 at the first place, both checked in one pass (a tree mask):
    acceptance 84% -> ~92% at 1 draft; small, a full pass cost. Low priority.
+
+## Parallel agents on one gateway (2026-12-09)
+
+Found while looking at several agents' requests at once on Qwen4 (one model, one MLX thread, a batched decode):
+- **`Settings.hidden` re-reads `models.json` per model**: `Switching.models` and `Weft.models` call it in a loop, and each
+  call parses the file (`Settings.hidden(name)` defaults to `read()`). Pass one `read()` through the loop; also in
+  `/v1/models`-heavy clients.
+- **`Models.cached()` on every request**: `Switching.wanted` scans the HuggingFace cache to decide whether a named model
+  loads. Cache the list, invalidate on a load or a workshop job.
+- **A guest request skips the room gate**: `awaitRoom` is not called for a guest generation, so a heavy prompt on a guest
+  model runs beside the main one with no reservation. Give a guest a smaller reserve, not none.
+- **The one-heavy-at-a-time gate**: `awaitRoom.blocked` is `running.exists(_.heavy)` OR the room test, so a second heavy
+  request waits even when memory is plentiful. That was right before batched decode (two 117k streams paged each
+  other); re-measure now that two rows share a round, and let the room test alone decide if it holds.
+- **The prefix store shared by two gateways**: :8090 and :8091 both write `~/.cache/okay-mlx/prefixes/<model>` with their
+  own `OKAY_MLX_PREFIX_DISK_GB`, and each evicts by oldest mtime: they can evict each other's snapshots. A per-channel
+  directory (or one shared budget) is worth checking against mlx-scala's `PrefixStore`.
+- **In-flight prefix dedupe** (to confirm in mlx-scala): two concurrent requests with the same system prompt may both
+  miss the cache and compute the same prefix twice. One computes, the other waits.
+- **Heterogeneous passes in a batch**: the first request keeps its drafts when a second joins; what a multi-token pass
+  does to the second request's rows is worth checking (`Batch`, `Session`).
