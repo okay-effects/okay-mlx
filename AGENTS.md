@@ -76,7 +76,10 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
   → 32. MTP drafts and guesses are off on hot experts (a pass of seven tokens wants ~56 experts a layer).
 - `OKAY_MLX_WIRED_LIMIT` (mlx-scala `Mlx.setWiredLimit`, okm_set_wired_limit): Metal's residency budget; "0" disables;
   unset leaves MLX's. Shown in /admin/status as `wired_limit_bytes`.
-- `scripts/update.sh` builds, installs (backup `okay-mlx.backup`), restarts and checks; `scripts/rollback.sh` undoes.
+- Channels (2026-12-09): `scripts/channels.sh` — STABLE (:8090, the service) and NEXT (:8091, small model, unloads idle) run from
+  versioned binaries `~/.okay-mlx/versions/<id>` via symlinks `channels/{stable,next,previous}`. `build` (sbt -> new version -> next),
+  `promote` (next -> stable, auto-undone if it does not answer), `rollback` (swap with previous), `status`, `prune`, `setup` (once).
+  `update.sh` = build + promote, `rollback.sh` = rollback. The service plists run `channels/<name>/bin/okay-mlx`.
 
 ## Qwen4 managed (2026-12-08)
 
