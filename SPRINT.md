@@ -26,6 +26,9 @@ Neurosymbolic self-learning: the agent extracts lessons from its own work, okay-
   updates, not duplicates). Stale: GET /admin/lessons/stale (confidence < 0.3). MCP tools verified from a session
   (lessons_add/confirm/remove). Full cycle tested: learn.sc → shortlist → lesson L3 saved. Skill updated to use
   learn.sc + MCP. Committed 7c95357, 5b7f79c.
+  OUTCOME 2026-12-09: four lessons in the store from real sessions — L1 (AGENTS.md), L2 (MCP over curl), L3 (edit
+  oldString), L4 (write FileSystem errors, from ses_0a08365eeffe: 3 repeated write errors). The loop is exercised:
+  learn.sc → shortlist → lessons_add via MCP → lessons_confirm when applied.
 - [x] **closed loop** (stage 4): lessons affect work — formatting lessons to the decode port (BACKLOG's grammar masks),
   often-corrected code as few-shot examples in the prompt.
   STARTED 2026-12-09: the loop is closed at the store level — a lesson added, applied, confirmed (helpful) → its
