@@ -11,12 +11,16 @@ Neurosymbolic self-learning: the agent extracts lessons from its own work, okay-
   a lesson added through the API shows up in a new session's context, hits/helpful count up when the agent confirms.
   OUTCOME 2026-12-09: Lessons.scala (read/write/add/remove/confirm), Admin routes (GET/POST /admin/lessons), MCP tool
   `lessons` in Events.scala. LessonsSuite 7/7, EventsSuite 7/7 (14 tests green). File: ~/.config/okay-mlx/lessons.json.
-- [ ] **`/learn` skill** (in `~/.claude/skills/learn/`, not here): reads the session history, finds signals WITHOUT a
+- [x] **`/learn` skill** (in `~/.claude/skills/learn/`, not here): reads the session history, finds signals WITHOUT a
   model (user corrections after an answer, tool_result errors, the same file edited N times, git undos, success after a
   failure chain), cuts those spots, ONE LLM call names the lessons, shows them, after approval sends `POST
   /admin/lessons`. Ranking by signal strength and repeats, not by a model (a model ranks later, stage 3).
-- [ ] **automatic extraction** (stage 3): periodic analysis of session logs — embeddings or an LLM pass over shortlists;
+  OUTCOME 2026-12-09: skill created at ~/.claude/skills/learn/SKILL.md. Tested end-to-end on the running gateway.
+- [~] **automatic extraction** (stage 3): periodic analysis of session logs — embeddings or an LLM pass over shortlists;
   dedupe, confidence up on confirmations, down when the user corrects again; stale lessons to review.
+  STARTED 2026-12-09: scripts/analyze-session.sh — analyzes a session's history, extracts signals without LLM, makes ONE
+  LLM call, proposes lessons, saves to the store. Tested with scripts/test-session.json. Next: integrate with session
+  logs, add dedupe, confidence updates, stale lesson review.
 - [ ] **closed loop** (stage 4): lessons affect work — formatting lessons to the decode port (BACKLOG's grammar masks),
   often-corrected code as few-shot examples in the prompt.
 
