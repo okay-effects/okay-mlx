@@ -15,7 +15,7 @@ after (bench/history.tsv), its test, commit + push, the service reinstalled with
 - [ ] **hot-no-roundtrip** — hot-expert decode without the CPU read of the picks (the 2x gap to whole): a GPU-side slot
   table and a gather kernel in okm with a miss path (misses on the mapped full tensors, slots filled off the critical
   path). Done when: 32 hot decodes within 20% of whole at the same memory, logits equal to the CPU-mapped path.
-- [ ] **prune-experts** — experts the work never uses cut: routing counts over agent traces (Scala code, tool calls),
+- [ ] **prune-experts** (SET ASIDE 2026-12-09 by the owner, "later". Ready: mlx-scala has `Qwen4.routingCounts`, `Qwen4.prune`, the `qwen4Prune` check (counts routing over our Scala files, drops the rarest fraction a layer, judges a held-out set by teacher-forced agreement and log-prob); counting 36 files gave 20M picks, the top 25% of experts take 72%; a full run is ~40+ min, counts cached in QWEN4_COUNTS) — experts the work never uses cut: routing counts over agent traces (Scala code, tool calls),
   the rarest 20-25% a layer masked in the router, 22 GB -> ~17 GB; a `local/` derivative. Done when: okay-eval on the real
   tasks shows no loss beyond noise, the whole model fits beside a browser and a 9B guest; else recorded as not worth it.
 - [ ] **prefill-curve** — prefill 700-1000 tok/s, 16k = 23 s, 32k = 44 s: the chunk above 8k context, the indexer mask built
