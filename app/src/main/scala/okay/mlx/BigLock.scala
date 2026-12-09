@@ -1,6 +1,7 @@
 package okay.mlx
 
 import java.nio.file.{Files, Path}
+import scala.jdk.CollectionConverters.*
 
 /** A PERSON'S REQUEST FIRST. The machine holds one big model at a time (mlx-scala's `BigModel`: a lock file with the
  * holder's pid); the gateway is the one an agent waits on, everything else a benchmark, a self-play round, a trainer.
@@ -77,3 +78,45 @@ object BigLock:
         Files.createDirectories(beatFile.getParent)
         Files.writeString(beatFile, now.toString)
       catch case _: Exception => ()
+
+  // GATEWAYS BESIDE EACH OTHER (stable and next, independent processes on one machine): each says while it generates
+  // (`gateway-<pid>.active`: the time and its priority), and a LOW-priority one (OKAY_MLX_PRIORITY=low — next) holds
+  // its prompt's next chunk back while a NORMAL one is generating, so the bulk work of a test channel does not take
+  // the GPU from the service a person waits on. Decode steps are never held; a chunk waits at most `maxWaitMs`.
+  def low: Boolean = sys.env.get("OKAY_MLX_PRIORITY").contains("low")
+  private def activeFile(p: Long): Path = lockFile.resolveSibling(s"gateway-$p.active")
+  private var activeAt = 0L
+  /** this gateway is generating now (at most every second) */
+  def active(): Unit =
+    val now = System.currentTimeMillis()
+    if now - activeAt > 1000 then
+      activeAt = now
+      try
+        Files.createDirectories(lockFile.getParent)
+        Files.writeString(activeFile(pid), s"$now ${if low then "low" else "normal"}")
+      catch case _: Exception => ()
+  /** another live gateway of NORMAL priority generated within `fresh` ms */
+  def peerBusy(fresh: Long = 3000L): Boolean =
+    try
+      val dir = lockFile.getParent
+      val files = java.nio.file.Files.list(dir)
+      try
+        files.iterator.asScala.exists { f =>
+          val n = f.getFileName.toString
+          n.startsWith("gateway-") && n.endsWith(".active") && {
+            val p = n.stripPrefix("gateway-").stripSuffix(".active").toLongOption
+            val parts = try Files.readString(f).trim.split(" ") catch case _: Exception => Array.empty[String]
+            p.exists(_ != pid) && parts.length == 2 && parts(1) == "normal" &&
+              parts(0).toLongOption.exists(t => System.currentTimeMillis() - t < fresh) && p.exists(alive)
+          }
+        }
+      finally files.close()
+    catch case _: Exception => false
+  /** a low-priority gateway before a prompt's chunk: waits while a normal peer generates (at most `maxWaitMs`);
+   * the milliseconds waited */
+  def yieldToPeer(maxWaitMs: Long = 1500L): Long =
+    if !low || sys.env.get("OKAY_MLX_YIELD").contains("off") then 0L
+    else
+      val t = System.nanoTime()
+      while peerBusy() && (System.nanoTime() - t) / 1_000_000L < maxWaitMs do Thread.sleep(50)
+      (System.nanoTime() - t) / 1_000_000L

@@ -169,6 +169,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
       if !prefilled then
         var more = true
         while more && !cancelled do
+          BigLock.yieldToPeer()
           if live > 1 then
             // the chunk's own run time, measured inside its task: the wall time of the call includes the steps that ran
             // first (the bulk lane's wait), and read as the chunk's cost it shrank every chunk to the floor
@@ -350,6 +351,7 @@ object MlxBackend:
         val t0 = System.nanoTime()
         try task.nn.run() catch case _: Throwable => ()   // a task reports its own failure to its caller
         val t1 = System.nanoTime()
+        BigLock.active()   // this gateway is working: a low-priority peer holds its prompt chunks back
         if MlxBackend.trace then
           if isBulk then bulkBusy += t1 - t0 else stepBusy += t1 - t0
           if t1 - traceAt > 5_000_000_000L then

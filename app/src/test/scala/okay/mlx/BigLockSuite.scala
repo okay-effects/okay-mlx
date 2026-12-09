@@ -41,3 +41,19 @@ class BigLockSuite extends munit.FunSuite:
       assertEquals(BigLock.coHolders("/m/a"), 1)
       assertEquals(BigLock.coHolders("/m/b"), 0)
     finally other.destroy()
+
+  test("a low-priority gateway waits for a busy normal peer; a normal one, an idle peer or a stale one do not hold it"):
+    val dir = Files.createTempDirectory("biglock")
+    sys.props("mlx.scala.big.lock") = dir.resolve("big-model.lock").toString
+    val peer = new ProcessBuilder("/bin/sleep", "60").start()
+    try
+      val file = dir.resolve(s"gateway-${peer.pid}.active")
+      Files.writeString(file, s"${System.currentTimeMillis()} normal")
+      assert(BigLock.peerBusy(), "a fresh normal peer is busy")
+      Files.writeString(file, s"${System.currentTimeMillis() - 10_000} normal")
+      assert(!BigLock.peerBusy(), "a stale beat is not")
+      Files.writeString(file, s"${System.currentTimeMillis()} low")
+      assert(!BigLock.peerBusy(), "a low-priority peer is not waited for")
+      Files.writeString(file, s"${System.currentTimeMillis()} normal")
+      assertEquals(BigLock.yieldToPeer(200), 0L)   // this test process is not low: never waits
+    finally peer.destroy()
