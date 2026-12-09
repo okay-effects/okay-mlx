@@ -69,6 +69,17 @@ object Settings:
   def unloadAfter(model: String): Int =
     read().flatMap(_.field(model)).flatMap(_.field("unload_after_minutes")).map(_.int).getOrElse(unloadAfter)
 
+  /** a model shown (`"hidden": false`): the models made here (`local/…`) are hidden until the person says so — made by
+   * the person's own request through the workshop, they are not */
+  def unhide(name: String): Unit =
+    val current = read().collect { case o: Json.Obj => o.fields }.getOrElse(Vector.empty)
+    val entry = current.find(_._1 == name).collect { case (_, o: Json.Obj) => o.fields }.getOrElse(Vector.empty)
+    val updated = current.filterNot(_._1 == name) :+ (name -> Json.Obj(entry.filterNot(_._1 == "hidden") :+
+      ("hidden" -> Json.Bool(false))))
+    val f = file
+    Files.createDirectories(f.getParent)
+    Files.writeString(f, Json.Obj(updated).render)
+
   def read(): Option[Json] =
     val f = file
     if !Files.exists(f) then None

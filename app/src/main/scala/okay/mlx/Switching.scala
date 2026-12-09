@@ -184,7 +184,9 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         // A LIGHT REQUEST FOR ANOTHER MODEL that cannot be a guest (a title, a summary an agent asks of a small model)
         // is served by the model there, when it was used lately: a switch is a reload and the conversation's prefixes
         // out of memory (236 loads of a 4B beside Qwen4 in a week, 0 guests); a heavy one is a real choice of model
+        // (a model made in the workshop is asked for on purpose: never swapped for another)
         val stays = c0 != null && (w != c0.name || a != c0.adapter) && !heavy && Switching.lightStays &&
+          !Workshop.made(w, a) &&
           System.nanoTime() - used < Switching.recent
         if stays then Metrics.lightStays.incrementAndGet()
         if stays then

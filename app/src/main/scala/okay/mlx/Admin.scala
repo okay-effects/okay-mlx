@@ -57,6 +57,10 @@ object Admin:
         sw.prefixes(body.field("action").collect { case Json.Str(a) => a }.getOrElse("")) match
           case Right(what) => Http.json(200, Json.obj("result" -> s(what)))
           case Left(why) => error(409, why)
+      case ("GET", "/admin/workshop") => Http.json(200, Workshop.json)
+      case ("POST", "/admin/workshop") => Workshop.create(body) match
+        case Right(job) => Http.json(202, Workshop.started(job))
+        case Left(why) => error(400, why)
       case ("GET", "/admin/lessons") => Http.json(200, Lessons.json(Lessons.read()))
       case ("POST", "/admin/lessons") =>
         body.field("action").collect { case Json.Str(a) => a }.getOrElse("") match

@@ -174,6 +174,23 @@ object Mcp:
     "description" -> s("Lessons the gateway learned from the agent's work: mistakes and what worked, with counts"),
     "inputSchema" -> Json.obj("type" -> s("object"), "properties" -> Json.obj()))
 
+  val workshopCreateTool: Json = Json.obj("name" -> s("workshop_create"),
+    "description" -> s("Make a new model from one the gateway has, then use it by its id. kind=derive: its layers applied " +
+      "as `layers` says (pairs | repeat:A-B:N | 0,1,1,2…), a model local/<name>, also weft/local/<name>. kind=program: " +
+      "`source` is Scala text of `class <Name>(config: String) extends weft.models.LmFamily` (delegate to " +
+      "LmFamily.builtin(config)), run on okay-weft: weft/local/<name>. kind=train: LoRA from `examples` " +
+      "[{prompt, answer}] (epochs, rank): the model <from>+<name>. Runs in the background: poll workshop_jobs."),
+    "inputSchema" -> Json.obj("type" -> s("object"), "required" -> Json.arr(s("kind"), s("name"), s("from")),
+      "properties" -> Json.obj("kind" -> Json.obj("type" -> s("string"), "enum" -> Json.arr(s("derive"), s("program"), s("train"))),
+        "name" -> Json.obj("type" -> s("string")), "from" -> Json.obj("type" -> s("string")),
+        "layers" -> Json.obj("type" -> s("string")), "source" -> Json.obj("type" -> s("string")),
+        "examples" -> Json.obj("type" -> s("array"), "items" -> Json.obj("type" -> s("object"))),
+        "epochs" -> Json.obj("type" -> s("integer")), "rank" -> Json.obj("type" -> s("integer")))))
+
+  val workshopJobsTool: Json = Json.obj("name" -> s("workshop_jobs"),
+    "description" -> s("The workshop's jobs: status (running, done, failed), the model ids a done job made, the log's tail"),
+    "inputSchema" -> Json.obj("type" -> s("object"), "properties" -> Json.obj()))
+
   def route[R[_]](req: Request, status: () => Json, lessons: () => Json)(using In[Events.Gauge, R], In[Clock, R],
     In[Http, R]): Unit ! R =
     if req.method != "POST" then Http.respond[R](405, "text/plain", "POST JSON-RPC to /mcp")
@@ -188,7 +205,7 @@ object Mcp:
           "serverInfo" -> Json.obj("name" -> s("okay-mlx"), "version" -> s("0.1")))))
         case Some(x) if x.startsWith("notifications/") => Http.respond[R](202, "text/plain", "")
         case Some("ping") => Http.json[R](200, reply(id, Json.obj()))
-        case Some("tools/list") => Http.json[R](200, reply(id, Json.obj("tools" -> Json.arr(statusTool, lessonsTool))))
+        case Some("tools/list") => Http.json[R](200, reply(id, Json.obj("tools" -> Json.arr(statusTool, lessonsTool, workshopCreateTool, workshopJobsTool))))
         case Some("tools/call") =>
           val name = params.field("name").collect { case Json.Str(x) => x }.getOrElse("")
           name match
@@ -196,6 +213,15 @@ object Mcp:
               "type" -> s("text"), "text" -> s(status().render))))))
             case "lessons" => Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
               "type" -> s("text"), "text" -> s(lessons().render))))))
+            case "workshop_create" =>
+              val args = params.field("arguments").getOrElse(Json.obj())
+              val (text, bad) = Workshop.create(args) match
+                case Right(job) => (Workshop.started(job).render, false)
+                case Left(why) => (why, true)
+              Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj("type" -> s("text"), "text" -> s(text))),
+                "isError" -> Json.Bool(bad))))
+            case "workshop_jobs" => Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
+              "type" -> s("text"), "text" -> s(Workshop.json.render))))))
             case other => Http.json[R](200, failure(id, -32602, s"unknown tool: $other"))
         case Some("events/list") =>
           Http.json[R](200, reply(id, Json.obj("resultType" -> s("complete"), "events" -> Events.descriptors)))

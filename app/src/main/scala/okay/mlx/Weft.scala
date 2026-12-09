@@ -32,7 +32,7 @@ object Weft:
 
   /** the launcher wants `java` (and sbt, once, for its classpath): a service's PATH is /usr/bin:/bin — the JDK of
    * JAVA_HOME, SDKMAN's, Homebrew's and Coursier's directories are added when they are there */
-  private def toolPath: String =
+  private[mlx] def toolPath: String =
     val home = sys.props("user.home")
     val more = sys.env.get("JAVA_HOME").map(_ + "/bin").toVector ++ Vector(s"$home/.sdkman/candidates/java/current/bin",
       "/opt/homebrew/bin", s"$home/Library/Application Support/Coursier/bin", s"$home/.local/share/coursier/bin")
@@ -108,6 +108,8 @@ object Weft:
   /** the models Weft can run (`weft models`, asked once in the background: the JVM takes seconds), as `weft/<repo>` */
   @volatile private var runnableNow: Vector[String] = Vector.empty
   @volatile private var asked = false
+  /** the list asked again (a model was made) */
+  def refresh(): Unit = asked = false
   def models: Vector[String] =
     if !asked && !disabled && binary.isDefined then
       asked = true
@@ -116,7 +118,8 @@ object Weft:
           val p = ProcessBuilder(binary.get.toString, "models").redirectErrorStream(false).start()
           val out = String(p.getInputStream.readAllBytes, "UTF-8")
           p.waitFor()
-          runnableNow = out.linesIterator.map(_.trim).filter(_.contains("/")).map(prefix + _).toVector
+          runnableNow = out.linesIterator.map(_.trim).filter(_.contains("/")).filterNot(Settings.hidden(_))
+            .map(prefix + _).toVector
         catch case e: Exception => System.err.println(s"[Warn] weft models: ${e.getMessage}")).start()
     runnableNow
 

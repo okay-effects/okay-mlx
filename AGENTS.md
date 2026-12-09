@@ -130,3 +130,20 @@ the watchdog (60 s): `Token.onEnd/end` now closes what a request's thread left o
   Launcher: `OKAY_WEFT_BIN`, `../okay-weft/bin/weft`, `~/.okay-weft/bin/weft`; `OKAY_MLX_WEFT=0` off; port `OKAY_MLX_WEFT_PORT` (8190);
   logs `~/.okay-mlx/weft-<port>.log`. The child gets a PATH with the JDK (a service's is /usr/bin:/bin). Limits: Weft ignores
   penalties, `format`, `quote`; Qwen4 is not on Weft yet.
+
+## The workshop: making a model from an agent (2026-12-09)
+
+- `Workshop.scala`: `POST/GET /admin/workshop` and MCP tools `workshop_create` / `workshop_jobs` (on `/mcp`): an agent makes a
+  model, polls the job, then asks for the id it made. A job is a process with a log (`~/.okay-mlx/workshop/<id>-<name>.log`).
+  Kinds: `derive` (`weft create derive`: the source's layers as `layers` says — `pairs`, `repeat:A-B:N`, a list — into
+  `local/<name>`, run by the gateway and as `weft/local/<name>`; Weft's Decoder runs `okay_layer_map` too), `program`
+  (`weft create program`: Scala `class X(config: String) extends LmFamily`, compiled into the model, `weft/local/<name>`; the
+  source is refused if it names native access, processes, files, the network — a text check, NOT a sandbox), `train`
+  (`scripts/train.sh`, LoRA on `examples` [{prompt, answer}] with mlx-scala: the model `<from>+<name>`, an adapter the gateway
+  applies without loading the base again; not on Weft — Weft has no LoRA).
+- A model with a `recipe.json` (derive/program snapshots, train adapters) is asked for ON PURPOSE: `lightStays` never swaps it for the
+  loaded model (it did: a request for `local/x` was answered by the Qwen3.5 loaded, silently). Made `local/…` models are shown
+  (`Settings.unhide`); `Weft.models` lists the not hidden ones. Tools: `OKAY_WEFT_BIN`, `OKAY_MLX_TRAIN` or the checkouts.
+- Measured 2026-12-09 on the native gateway: train 2 examples × 30 epochs on Qwen3-0.6B → `…+facts06` answers "8090" to the
+  question (the base: a paragraph); derive `pairs` runs on both engines (untrained loops are noise: the map is for training
+  with adapters); a program that delegates to `LmFamily.builtin` equals the base on Weft.
