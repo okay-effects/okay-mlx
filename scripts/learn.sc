@@ -11,8 +11,8 @@
  *   --auto: save lessons without asking (still shows them)
  *
  * The script reads the session from ~/.local/share/opencode/opencode.db, extracts signals
- * (tool errors, user corrections, repeated edits), and prints a shortlist for the agent
- * (or an LLM) to name lessons from. The agent then calls lessons_add via MCP.
+ * (tool errors, repeated edits, undos, successes, user corrections) and prints a shortlist
+ * for the agent (or an LLM) to name lessons from. The agent then calls lessons_add via MCP.
  */
 
 import upickle.default.*
