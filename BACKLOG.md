@@ -121,3 +121,19 @@ Found while looking at several agents' requests at once on Qwen4 (one model, one
   miss the cache and compute the same prefix twice. One computes, the other waits.
 - **Heterogeneous passes in a batch**: the first request keeps its drafts when a second joins; what a multi-token pass
   does to the second request's rows is worth checking (`Batch`, `Session`).
+
+The mlx-scala side, read on 2026-12-09 (`Batch`, `Session`, `Qwen4`, `PrefixCache`) — for its own board; estimates from
+the code, Qwen4-35B-A3B oQ4e, 40 layers (30 linear + 10 attention), 8 experts of 256:
+- **Per-row attention and linear projections** (`Qwen4.layerMany`): each row does its own q/k/v/o and linear qkv/z/a/b/out
+  matmuls, ~200 weight-matrix reads a row a step; `Qwen35.stepMany` batches q/k/v across rows before slicing. The largest
+  per-step cost at B >= 2.
+- **The KV cache update per row** (`Qwen3.KvCache.update`): a functional `sliceUpdate` copies the whole cache per
+  layer-row-token — ~2 GB a row at 100k context.
+- **The hot-expert picks read per layer** (Qwen4's MoE): 40 GPU waits a round; the CPU cannot build ahead of the GPU.
+- **The hot set shared by all rows**: B rows ask up to 8*B experts a layer against 16-64 slots; misses are synchronous
+  reads. At 16 slots a layer the picks can exceed the slots and fall back to all experts.
+- **Speculative decoding is turned off for good by any overlap** (`Generate.goPlain`): a second request, even one only
+  prefilling, makes the first plain forever — the largest per-request loss.
+- **No in-flight prefix dedupe** (`PrefixCache.lookup` once at prefill start): two agents with one system prompt compute
+  it twice; a second request cannot pick up the first's snapshot mid-prefill.
+- **The indexer's `raw` eval and PLE per row** (`Qwen4.attention`, `Ple`): mid-graph waits and 48 tiny file reads a row.
