@@ -37,6 +37,7 @@ import mlx.llm.Models
       go(Programs.bench[App](s"okay-mlx-$platform", text, Seq(400, 16000, 32000), runs, 256))
     case "serve" :: rest =>
       Weft.models   // asked now (the JVM takes seconds): the list of /v1/models has the weft/ models at the first look
+      Sampler.start(() => Admin.status(switching))
       type Gw[X] = (Llm + Http + Clock + Fresh + Log)[X]
       Server.run(rest.headOption.map(_.toInt).getOrElse(8090)) { (req, out) =>
         // the gateway managed (Admin): the model loaded, unloaded, the state read
