@@ -34,6 +34,7 @@ object Admin:
     def error(status: Int, message: String) = Http.json(status, Json.obj("error" -> s(message)))
     (req.method, req.path.takeWhile(_ != '?')) match
       case ("GET", "/admin/status") => Http.json(200, status(sw))
+      case ("GET", "/admin/monitor") => Http.respond(200, "text/html; charset=utf-8", Monitor.page)
       case ("POST", "/admin/load") =>
         body.field("model").collect { case Json.Str(m) => m } match
           case None => error(400, "a model is wanted: {\"model\": \"<repo>\"}")
