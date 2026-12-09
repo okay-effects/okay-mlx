@@ -32,3 +32,11 @@ class CeilingSuite extends munit.FunSuite:
     val Left(why) = Ceiling.plan(Vector.empty, "c", "big", 40 * G, 30 * G): @unchecked
     assert(why.contains("more than the ceiling"), why)
   }
+
+  test("the share of Weft's held conversations: all until the ceiling's last tenth, then down to nothing") {
+    assertEquals(Ceiling.share(50 * G, 100 * G), None)
+    assertEquals(Ceiling.share(90 * G, 100 * G), None)
+    assertEquals(Ceiling.share(95 * G, 100 * G).map(x => math.round(x * 100)), Some(50L))
+    assertEquals(Ceiling.share(100 * G, 100 * G), Some(0.0))
+    assertEquals(Ceiling.share(120 * G, 100 * G), Some(0.0))
+  }

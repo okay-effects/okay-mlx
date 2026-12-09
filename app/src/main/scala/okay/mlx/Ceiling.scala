@@ -70,6 +70,16 @@ object Ceiling:
           System.err.println(s"[Info] ceiling: ${h.name} given back for $name")
           synchronized(givers).exists(_(h)) }
 
+  /** how much of its budget a Weft model's held conversations may keep: all while the ceiling has room, shrinking to
+   * none as what is held nears it (over 90 %: the last tenth is the line to nothing) — Weft's `Pressure.hint` */
+  def share(held: Long, ceiling: Long): Option[Double] =
+    if ceiling <= 0 then None
+    else
+      val used = held.toDouble / ceiling
+      if used <= 0.9 then None else Some(math.max(0.0, (1.0 - used) / 0.1))
+
+  def pressureHint(): Option[Double] = share(held(holders()), limit)
+
   /** for /admin/status */
   def status(): okay.effects.json.Json =
     import okay.effects.json.Json

@@ -192,6 +192,8 @@ object Weft:
       procs.get(h.name.stripPrefix(prefix)).filter(_.active == 0).exists { p =>
         procs.remove(p.repo); p.kill(); System.err.println(s"[Info] weft: ${p.repo} stopped (memory ceiling)"); true } }
   Ceiling.register(() => holders(), giveBack)
+  // the held conversations of a Weft model in this process give memory back as the ceiling nears
+  weft.app.Pressure.hint = () => Ceiling.pressureHint()
 
   private val reaper = Thread(() => while true do { Thread.sleep(30000); try stop() catch case _: Exception => () })
   reaper.setDaemon(true)
