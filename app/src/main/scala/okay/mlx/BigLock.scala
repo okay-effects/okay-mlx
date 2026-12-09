@@ -34,6 +34,17 @@ object BigLock:
     catch case _: Exception => true
   def commandOf(p: Long): String = run("/bin/ps", "-o", "command=", "-p", p.toString)
 
+  /** the OTHER live processes holding `label` (a model's directory) in the lock file, lines "pid [role] label": the
+   * model's weights are mapped files whose pages they share, so a second gateway on the same model must not copy
+   * experts into buffers of its own (each copy is memory the first one's pages then lack) */
+  def coHolders(label: String): Int =
+    try
+      Files.readString(lockFile).linesIterator.map(_.trim).filter(_.nonEmpty).count { l =>
+        val parts = l.split(" ", 3)
+        parts.last == label && parts.head.toLongOption.exists(p => p != pid && alive(p))
+      }
+    catch case _: Exception => 0
+
   /** a gateway (this binary, any channel): never asked to leave */
   def isGateway(command: String): Boolean = command.contains("okay-mlx") && command.contains("serve")
 

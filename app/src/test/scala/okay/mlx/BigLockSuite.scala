@@ -30,3 +30,14 @@ class BigLockSuite extends munit.FunSuite:
       assert(BigLock.reclaim(2))
       assert(gateway.isAlive, "a gateway is never asked to leave")
     finally gateway.destroy()
+
+  test("coHolders: other live processes holding the same model, by label; a dead one, our own, another model do not count"):
+    val dir = Files.createTempDirectory("biglock")
+    val lock = dir.resolve("big-model.lock")
+    sys.props("mlx.scala.big.lock") = lock.toString
+    val other = new ProcessBuilder("/bin/sleep", "60").start()
+    try
+      Files.writeString(lock, s"${other.pid} interactive /m/a\n${BigLock.pid} interactive /m/a\n999999 interactive /m/a\n")
+      assertEquals(BigLock.coHolders("/m/a"), 1)
+      assertEquals(BigLock.coHolders("/m/b"), 0)
+    finally other.destroy()

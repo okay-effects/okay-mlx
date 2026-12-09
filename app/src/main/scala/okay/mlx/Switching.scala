@@ -84,16 +84,21 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     // a benchmark or a trainer holding the big-model lock leaves for a gateway (BigLock)
     if Memory.bytes(dir) >= 8_000_000_000L then BigLock.reclaim()
     val found = Memory.room
+    // the same big model already held by another process (stable + next): its pages are shared, so no hot copies of
+    // our own — every expert read from the mapped weights (0 hot)
+    val shared = Memory.bytes(dir) >= 8_000_000_000L && !asGuest && BigLock.coHolders(dir.toString) > 0
+    val hotNow = if shared then Some(0) else hot
+    if shared then System.err.println(s"[Info] $repo is held by another process: its weights are shared, no hot copies of ours")
     try
       if !asGuest then changed = System.nanoTime()
       // room under the memory ceiling: idle holders (a Weft model) give back, or the load is refused saying who holds what
       if !asGuest then Ceiling.make(dir.toString, repo, Memory.bytes(dir))
-      val b = MlxBackend.open(repo, dir, mlx, hot)
+      val b = MlxBackend.open(repo, dir, mlx, hotNow)
       // A HOT SET TOO BIG TO KEEP: its experts in memory take room that the model's own pages then want — Qwen4's 64
       // hot (21.1 GB of a 35.2 GB model that found 27 GB) left nothing, and a 27k-token prompt's prefill read them
       // back from the disk for 240 s, its decode 0.4 tok/s; 32 hot (10.6 GB) gave 32 tok/s (2026-12-04). Measured
       // after the load — the config says the file's size, not what the hot copy costs (oQ4e keeps them wider)
-      if !asGuest && hot.isEmpty then
+      if !asGuest && hotNow.isEmpty then
         val held = mlx(_root_.mlx.Mlx.activeMemory)
         if b.mixture && b.slots > 32 && Memory.tooHot(held, found) then
           System.err.println(f"[Warn] ${b.name}: ${b.slots} hot experts take ${held / 1e9}%.1f GB of the " +
@@ -485,6 +490,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         System.err.println(f"[Warn] memory: room ${room / 1e9}%.1f GB for ${c.bytes / 1e9}%.1f, pressure $p: " +
           s"${c.name} may page")
       warned = tight
+    else if BigLock.coHolders(Models.snapshot(c.name).map(_.toString).getOrElse("")) > 0 && c.slots == 0 then
+      () // beside another process on the same weights: they stay shared, all experts from the mapped pages
     else if Settings.expertSlotsSet(c.name).isEmpty then
       // use real room (not roomWith) to decide slots — the model's own memory shouldn't count as available
       val realRoom = Memory.room

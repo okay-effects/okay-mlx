@@ -197,3 +197,11 @@ Weft model stopped); a busy one never; if it still does not fit, the request fai
 needs N GB and <holders> hold M GB and are busy". The same files held twice (gateway + Weft) count once.
 `/admin/status` has `ceiling` {limit_bytes, held_bytes, holders[]}. Checked live with a 4 GB ceiling: Qwen3.5-4B →
 weft/Qwen3-4B (the first given back) → Qwen3.5-4B (the Weft one stopped). CeilingSuite (no model).
+
+### Two gateways on one big model (2026-12-10)
+`BigLock.coHolders(dir)`: a gateway loading a big model another live process already holds (the lock file's lines are
+`pid role label`) opens it with 0 hot experts (every expert read from the mapped weights — pages shared, no copies of
+its own), and `fitMemory` leaves it there. Before this, next took 32 hot copies beside stable's 64 and was killed
+(memory) at its first request. Both answered a 27k-token prompt together on the 36 GB machine, but slowly (next's
+prefill 336 s vs 50 s alone, swap 3→5.5 GB): the memory is shared, not larger. Test next with a small model unless you
+need two copies of the same big one.
