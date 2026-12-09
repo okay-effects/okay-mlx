@@ -58,6 +58,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     val dir = Models.snapshot(repo).getOrElse(sys.error(s"$repo is not in the HuggingFace cache"))
     System.err.println(s"[Info] loading $repo" + (if asGuest then " (a guest)" else ""))
     loading = Some(repo)
+    // a benchmark or a trainer holding the big-model lock leaves for a gateway (BigLock)
+    if Memory.bytes(dir) >= 8_000_000_000L then BigLock.reclaim()
     val found = Memory.room
     try
       if !asGuest then changed = System.nanoTime()
@@ -376,6 +378,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           try current.nn.persist()
           catch case e: Exception => System.err.println(s"[Warn] prefixes not written: ${e.getMessage}")
       }
+      // a generation running beats the heartbeat that tells a batch process a gateway is in use (BigLock)
+      if running.nonEmpty then BigLock.beat()
       // the room shrank while requests ran (fitMemory runs only when a request arrives and nothing runs): fitted at
       // the first quiet second, no request needed — 64 hot experts of a 35 GB model on a 36 GB machine leave the room
       // to nobody, and the next two requests page each other (2026-12-04)
@@ -518,6 +522,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   def start(ask: Ask): Llm.Generation =
     // a model named weft/<repo> runs on Weft, in a process of its own (Weft.scala)
     if Weft.handles(ask.model) then return Weft.start(ask)
+    BigLock.beat()
     val (b, r) = hold(ask)
     val g = try b.start(ask) catch case e: Throwable => { r.release(); throw e }
     r.generation = g

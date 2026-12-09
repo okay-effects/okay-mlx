@@ -1,0 +1,68 @@
+package okay.mlx
+
+import java.nio.file.{Files, Path}
+
+/** A PERSON'S REQUEST FIRST. The machine holds one big model at a time (mlx-scala's `BigModel`: a lock file with the
+ * holder's pid); the gateway is the one an agent waits on, everything else a benchmark, a self-play round, a trainer.
+ * Whoever came first kept the machine: the gateway, unloaded after its idle minutes, came back to a benchmark's
+ * 12–27 GB, its request refused or its Qwen4 paging at 1 tok/s. Now, before a big model is loaded, a holder that is not
+ * a gateway (`okay-mlx serve`: gateways never touch each other — stable and next share the machine) is asked to leave
+ * (SIGTERM) and the lock is taken over when it is gone. OKAY_MLX_PREEMPT=off: not. The gateway also beats a heartbeat
+ * file at each request (`interactive.beat` beside the lock) that mlx-scala's own `BigModel` reads, so a batch process
+ * does not start a big model beside a gateway used lately */
+object BigLock:
+  def lockFile: Path = sys.env.get("MLX_SCALA_BIG_LOCK_FILE").orElse(sys.props.get("mlx.scala.big.lock")).map(Path.of(_))
+    .getOrElse(Path.of(sys.props.getOrElse("user.home", sys.env.getOrElse("HOME", "/tmp")), ".cache", "mlx-scala",
+      "big-model.lock"))
+  def beatFile: Path = lockFile.resolveSibling("interactive.beat")
+
+  private def run(cmd: String*): String =
+    try
+      val p = java.lang.ProcessBuilder(cmd*).redirectErrorStream(true).start()
+      val out = String(p.getInputStream.readAllBytes()).trim
+      p.waitFor()
+      out
+    catch case _: Exception => ""
+
+  /** this process's id (Scala Native has no ProcessHandle): the parent of a shell it starts */
+  lazy val pid: Long = run("/bin/sh", "-c", "echo $PPID").toLongOption.getOrElse(0L)
+
+  def holderPid: Option[Long] =
+    try Files.readString(lockFile).trim.takeWhile(_ != ' ').toLongOption catch case _: Exception => None
+  def alive(p: Long): Boolean =
+    try java.lang.ProcessBuilder("/bin/ps", "-p", p.toString).redirectErrorStream(true).start().waitFor() == 0
+    catch case _: Exception => true
+  def commandOf(p: Long): String = run("/bin/ps", "-o", "command=", "-p", p.toString)
+
+  /** a gateway (this binary, any channel): never asked to leave */
+  def isGateway(command: String): Boolean = command.contains("okay-mlx") && command.contains("serve")
+
+  /** before a big model is loaded: a foreign live holder that is not a gateway is asked to leave and waited for (up to
+   * `seconds`); whether the lock is free of one now */
+  def reclaim(seconds: Int = 40): Boolean =
+    if sys.env.get("OKAY_MLX_PREEMPT").contains("off") then return true
+    holderPid match
+      case Some(p) if p != pid && alive(p) =>
+        val command = commandOf(p)
+        if isGateway(command) then true   // another gateway's model: the load's own refusal says so
+        else
+          System.err.println(s"[Warn] big-model lock held by $p (${command.take(100)}), a gateway needs the machine: asked to leave (SIGTERM)")
+          run("/bin/kill", "-TERM", p.toString)
+          val until = System.nanoTime() + seconds * 1_000_000_000L
+          while alive(p) && System.nanoTime() < until do Thread.sleep(500)
+          if alive(p) then
+            System.err.println(s"[Warn] $p did not leave in $seconds s")
+            false
+          else true
+      case _ => true
+
+  private var beatAt = 0L
+  /** the heartbeat, at most every 5 s */
+  def beat(): Unit =
+    val now = System.currentTimeMillis()
+    if now - beatAt > 5000 then
+      beatAt = now
+      try
+        Files.createDirectories(beatFile.getParent)
+        Files.writeString(beatFile, now.toString)
+      catch case _: Exception => ()
