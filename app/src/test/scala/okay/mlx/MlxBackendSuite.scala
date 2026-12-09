@@ -57,21 +57,24 @@ class SwitchingSuite extends munit.FunSuite:
   private val a = "mlx-community/Qwen3-4B-4bit"
   private val b = "mlx-community/Qwen3.5-4B-MLX-4bit"
 
-  test("a request naming another model switches to it; claude-… and unknown names do not"):
+  test("a light request for another model stays on the loaded one; a heavy one switches; claude-… and unknown names do not"):
     assume(Models.snapshot(a).isDefined && Models.snapshot(b).isDefined, s"$a and $b are not both in the cache")
     val backend = Switching(a)
-    def ask(model: Option[String]) = run(Llm.on(backend)(Llm.complete[Llm](Programs.user(
-      "What is the capital of France? One word.").copy(maxTokens = 16, model = model))))
+    def ask(model: Option[String], text: String = "What is the capital of France? One word.") =
+      run(Llm.on(backend)(Llm.complete[Llm](Programs.user(text).copy(maxTokens = 16, model = model))))
     assert(ask(Some("claude-haiku-4-5")).reply.content.contains("Paris"))
     assertEquals(backend.name, a)
+    // light: served by the model there, which was used lately (a switch would lose its prefixes)
     assert(ask(Some(b)).reply.content.contains("Paris"))
-    assertEquals(backend.name, b)
-    assertEquals(backend.models.head, b)
+    assertEquals(backend.name, a)
     ask(Some("claude-rozum-mlx-community-Qwen3-4B-4bit"))
     ask(Some("nobody/no-such-model"))
-    assertEquals(backend.name, b)
-    ask(Some(a))
     assertEquals(backend.name, a)
+    // heavy: a real choice of model, it switches
+    val filler = (1 to 900).map(i => s"line $i: the quick brown fox jumps over the lazy dog.").mkString(" ")
+    ask(Some(b), filler + " What is the capital of France? One word.")
+    assertEquals(backend.name, b)
+    assertEquals(backend.models.head, b)
 
   test("a switch waits for the old model's generation to end"):
     assume(Models.snapshot(a).isDefined && Models.snapshot(b).isDefined, s"$a and $b are not both in the cache")
@@ -79,8 +82,10 @@ class SwitchingSuite extends munit.FunSuite:
     val g = backend.start(Programs.user("Count from one to twenty.").copy(maxTokens = 64, model = Some(a)))
     g.next()
     val switched = scala.concurrent.Promise[String]()
+    // heavy: a light request for another model would be served by the loaded one and switch nothing
+    val filler = (1 to 900).map(i => s"line $i: the quick brown fox jumps over the lazy dog.").mkString(" ")
     val other: Runnable = () =>
-      backend.count(Programs.user("hi").copy(model = Some(b)))
+      backend.count(Programs.user(filler).copy(model = Some(b)))
       switched.success(backend.name)
     Thread(other).start()
     Thread.sleep(1500)
