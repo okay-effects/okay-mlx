@@ -86,6 +86,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     val found = Memory.room
     try
       if !asGuest then changed = System.nanoTime()
+      // room under the memory ceiling: idle holders (a Weft model) give back, or the load is refused saying who holds what
+      if !asGuest then Ceiling.make(dir.toString, repo, Memory.bytes(dir))
       val b = MlxBackend.open(repo, dir, mlx, hot)
       // A HOT SET TOO BIG TO KEEP: its experts in memory take room that the model's own pages then want — Qwen4's 64
       // hot (21.1 GB of a 35.2 GB model that found 27 GB) left nothing, and a 27k-token prompt's prefill read them
@@ -436,6 +438,18 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   , "okay-mlx-idle")
   idle.setDaemon(true)
   idle.start()
+
+  /** the gateway's model and guest, for the memory ceiling */
+  private def holders(): Vector[Ceiling.Holder] =
+    val busy = running.nonEmpty || switching || loading.nonEmpty
+    val s = snapshot
+    val c = if s == null then Vector.empty else Vector(Ceiling.Holder("gateway", s.model,
+      Models.snapshot(s.model).fold(s.model)(_.toString), s.bytes, System.nanoTime() - used, busy))
+    val g = guest
+    c ++ (if g == null then Vector.empty else Vector(Ceiling.Holder("guest", g.name,
+      Models.snapshot(g.name).fold(g.name)(_.toString), g.bytes, System.nanoTime() - guestUsed, busy)))
+  Ceiling.register(() => holders(), h => h.kind == "gateway" && synchronized {
+    running.isEmpty && !switching && { free(); true } })
 
   /** THE STATE, read at once (never waiting for a load or a switch) */
   def state: Switching.State =

@@ -148,6 +148,7 @@ object Admin:
       "waiting" -> n(st.waiting),
       "controls" -> Json.Arr(st.controls.map((c, p, k) => Json.obj("client" -> s(c), "paused" -> Json.Bool(p), "priority" -> n(k)))),
       "waiters" -> Json.Arr(st.waiters.map((c, p) => Json.obj("client" -> s(c), "held" -> Json.Bool(p)))),
+      "ceiling" -> Ceiling.status(),
       "weft" -> Json.Arr(Weft.state.map((m, port, active, since) => Json.obj("model" -> s(Weft.prefix + m),
         "port" -> n(port), "running" -> n(active), "since" -> n(since)))),
       "recent" -> Json.Arr(Metrics.recent.reverse.take(20).map(d => Json.obj("at" -> n(d.at), "model" -> s(d.model),

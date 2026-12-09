@@ -54,6 +54,8 @@ object Weft:
     val since = System.currentTimeMillis()
     @volatile var used = System.nanoTime()
     @volatile var active = 0
+    /** what its model holds (the files' resident size) and whose pages they are (the snapshot directory) */
+    val (bytes, key) = _root_.mlx.llm.Models.snapshot(repo).fold((0L, repo))(d => (Memory.bytes(d), d.toString))
 
   private val procs = scala.collection.mutable.LinkedHashMap.empty[String, Proc]
 
@@ -105,6 +107,8 @@ object Weft:
         case Some(p) => p
         case None =>
           synchronized { procs.remove(repo) }
+          // room under the memory ceiling first: idle holders give back, or a message names who holds what
+          _root_.mlx.llm.Models.snapshot(repo).foreach(d => Ceiling.make(d.toString, prefix + repo, Memory.bytes(d)))
           val p = launch(repo)
           synchronized { procs(repo) = p }
           p
@@ -178,6 +182,16 @@ object Weft:
   /** what runs, for /admin/status */
   def state: Vector[(String, Int, Int, Long)] = synchronized {
     procs.values.map(p => (p.repo, p.port, p.active, p.since)).toVector }
+
+  /** what the Weft models hold, for the ceiling; and giving one back when it is idle */
+  private def holders(): Vector[Ceiling.Holder] = synchronized {
+    val now = System.nanoTime()
+    procs.values.map(p => Ceiling.Holder("weft", prefix + p.repo, p.key, p.bytes, now - p.used, p.active > 0)).toVector }
+  private def giveBack(h: Ceiling.Holder): Boolean =
+    h.kind == "weft" && synchronized {
+      procs.get(h.name.stripPrefix(prefix)).filter(_.active == 0).exists { p =>
+        procs.remove(p.repo); p.kill(); System.err.println(s"[Info] weft: ${p.repo} stopped (memory ceiling)"); true } }
+  Ceiling.register(() => holders(), giveBack)
 
   private val reaper = Thread(() => while true do { Thread.sleep(30000); try stop() catch case _: Exception => () })
   reaper.setDaemon(true)

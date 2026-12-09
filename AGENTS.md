@@ -187,3 +187,13 @@ within the old path's own chunking noise). Decode standalone at 100k is ~30–90
 5–6 tok/s seen in the gateway at 185k is the gateway's share (memory, ladder), not the model. Profile with
 `qwen4LongProfile n` (llm tests; needs the model unloaded from the gateway), check equivalence with `qwen4GatherCheck`.
 Left: the gap gateway vs standalone, moe at cold experts, sparse still 45% of a 512 chunk.
+
+## One memory ceiling (2026-12-09)
+
+`Ceiling.scala`: everything the gateway holds — its model, its guest, each Weft model — under ONE ceiling
+(`OKAY_MLX_MEMORY_GB`, default 80 % of RAM). Before a load (`Switching.load` for a non-guest, `Weft.proc` for a new
+Weft model) `Ceiling.make` plans: idle holders give back, the longest idle first (an idle gateway model is freed, an idle
+Weft model stopped); a busy one never; if it still does not fit, the request fails with "memory ceiling X GB: <model>
+needs N GB and <holders> hold M GB and are busy". The same files held twice (gateway + Weft) count once.
+`/admin/status` has `ceiling` {limit_bytes, held_bytes, holders[]}. Checked live with a 4 GB ceiling: Qwen3.5-4B →
+weft/Qwen3-4B (the first given back) → Qwen3.5-4B (the Weft one stopped). CeilingSuite (no model).
