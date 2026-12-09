@@ -179,3 +179,11 @@ from scheduling. Prefill itself is 820 tok/s at any chunk size 256..2048 and una
 Desktop settings sheet field "Context ceiling" (`context_cap` in models.json, per model or `"*"`): opencode's
 `limit.context` becomes `min(model context, cap)`, so it compacts earlier. Default 100000 for Qwen4 (decode slows
 with length), else the model's own (max 262144); any value 1024..model max is accepted (the field shows the default); saving resyncs opencode.
+
+### Qwen4 at long context (2026-12-09)
+mlx-scala `qwen4-prefill` 9769153: a prefill chunk past the indexer budget attends over each query's own gathered keys
+(top-512 blocks + tail) instead of a mask over all keys (100k: chunk 128 2139→513 ms, chunk 512 6096→3277 ms; logits
+within the old path's own chunking noise). Decode standalone at 100k is ~30–90 ms/token (moe dominates), so the
+5–6 tok/s seen in the gateway at 185k is the gateway's share (memory, ladder), not the model. Profile with
+`qwen4LongProfile n` (llm tests; needs the model unloaded from the gateway), check equivalence with `qwen4GatherCheck`.
+Left: the gap gateway vs standalone, moe at cold experts, sparse still 45% of a 512 chunk.
