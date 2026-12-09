@@ -120,7 +120,7 @@ two at once, a client hanging up mid-stream, a guest on the small model, cancel-
 each round: nothing running or waiting within 60 s, the gateway answering. A hung-up stream used to hold the model until
 the watchdog (60 s): `Token.onEnd/end` now closes what a request's thread left open (Main's `finally`).
 
-## Weft models (2026-12-09)
+## Weft models (2026-12-09; IN PROCESS since 2026-12-10: weft.llm.WeftBackend from okay-weft-llm 0.1.0-SNAPSHOT (ivy-local: `sbt llmBridgeJVM/publishLocal llmBridgeNative/publishLocal` and the modules under it in okay-weft); `OKAY_MLX_WEFT_PROC=1` = the `weft serve` child below)
 
 - A model named `weft/<repo>` (`weft/mlx-community/Qwen3-4B-4bit`; listed in /v1/models for what `weft models` lists) is run by
   okay-weft, not by mlx-scala's `Model`: `Weft.scala` starts `weft serve <repo> --port N` (a JVM process: Weft is JVM, the gateway

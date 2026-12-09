@@ -46,8 +46,11 @@ object Weft:
 
   private val firstPort = sys.env.get("OKAY_MLX_WEFT_PORT").flatMap(_.toIntOption).getOrElse(8190)
 
-  private final class Proc(val repo: String, val process: Process, val port: Int):
-    val http = HttpBackend(s"http://127.0.0.1:$port/v1", repo)
+  /** a model of Weft: run IN this process (`weft.llm.WeftBackend`, port 0) or by a `weft serve` child (its port) */
+  private final class Proc(val repo: String, val process: Process | Null, val port: Int, val inner: weft.llm.WeftBackend | Null):
+    val http: Llm.Backend = if inner != null then inner else HttpBackend(s"http://127.0.0.1:$port/v1", repo)
+    def alive: Boolean = inner != null || process.isAlive
+    def kill(): Unit = if inner != null then inner.shutdown() else process.destroy()
     val since = System.currentTimeMillis()
     @volatile var used = System.nanoTime()
     @volatile var active = 0
@@ -58,7 +61,18 @@ object Weft:
     try { val s = Socket(); try { s.connect(InetSocketAddress("127.0.0.1", port), 300); true } finally s.close() }
     catch case _: java.io.IOException => false
 
+  /** in this process (the default; OKAY_MLX_WEFT_PROC=1: a `weft serve` child as before) */
+  private def inProcess: Boolean = !sys.env.get("OKAY_MLX_WEFT_PROC").contains("1")
+
   private def launch(repo: String): Proc =
+    if inProcess then launchHere(repo) else launchChild(repo)
+
+  private def launchHere(repo: String): Proc =
+    if disabled then sys.error("weft models are off (OKAY_MLX_WEFT=0)")
+    System.err.println(s"[Info] weft: $repo in this process")
+    Proc(repo, null, 0, weft.llm.WeftBackend.named(repo))
+
+  private def launchChild(repo: String): Proc =
     val bin = if disabled then sys.error("weft models are off (OKAY_MLX_WEFT=0)") else
       binary.getOrElse(sys.error("okay-weft is not found: OKAY_WEFT_BIN, ../okay-weft/bin/weft or ~/.okay-weft/bin/weft"))
     // the port chosen under the monitor (it reads the map `stop` removes from), the launch itself outside it
@@ -78,14 +92,14 @@ object Weft:
       if !process.isAlive then sys.error(s"weft serve $repo ended (exit ${process.exitValue}); see $log")
       if System.nanoTime() > deadline then { process.destroy(); sys.error(s"weft serve $repo did not start; see $log") }
       Thread.sleep(250)
-    Proc(repo, process, port)
+    Proc(repo, process, port, null)
 
   // one launch at a time, OUTSIDE the object's monitor: a launch waits for its port up to five minutes, and
   // /admin/status (state) and the reaper (stop) must not wait with it
   private val starting = new Object()
 
   private def proc(repo: String): Proc =
-    def there: Option[Proc] = synchronized { procs.get(repo).filter(_.process.isAlive) }
+    def there: Option[Proc] = synchronized { procs.get(repo).filter(_.alive) }
     there.getOrElse(starting.synchronized {
       there match
         case Some(p) => p
@@ -127,13 +141,17 @@ object Weft:
   /** the list asked again (a model was made) */
   def refresh(): Unit = asked = false
   def models: Vector[String] =
-    if !asked && !disabled && binary.isDefined then
+    if !asked && !disabled && (inProcess || binary.isDefined) then
       asked = true
       Thread(() =>
         try
-          val p = ProcessBuilder(binary.get.toString, "models").redirectErrorStream(false).start()
-          val out = String(p.getInputStream.readAllBytes, "UTF-8")
-          p.waitFor()
+          val out =
+            if inProcess then weft.app.Main.runnable().mkString("\n")
+            else
+              val p = ProcessBuilder(binary.get.toString, "models").redirectErrorStream(false).start()
+              val o = String(p.getInputStream.readAllBytes, "UTF-8")
+              p.waitFor()
+              o
           val settings = Settings.read()   // once for the list, not once a model
           runnableNow = out.linesIterator.map(_.trim).filter(_.contains("/")).filterNot(Settings.hidden(_, settings))
             .map(prefix + _).toVector
@@ -144,11 +162,11 @@ object Weft:
   def stop(all: Boolean = false, force: Boolean = false): Int = synchronized {
     val now = System.nanoTime()
     val gone = procs.values.filter { p =>
-      (force || p.active == 0) && (all || !p.process.isAlive ||
+      (force || p.active == 0) && (all || !p.alive ||
         now - p.used > unloadMinutes(p.repo) * 60_000_000_000L) }.toVector
     gone.foreach { p =>
       procs.remove(p.repo)
-      p.process.destroy()
+      p.kill()
       System.err.println(s"[Info] weft: ${p.repo} stopped (port ${p.port})")
     }
     gone.size
