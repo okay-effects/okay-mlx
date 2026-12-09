@@ -38,17 +38,23 @@ after (bench/history.tsv), its test, commit + push, the service reinstalled with
 - [ ] **prune-experts** (SET ASIDE 2026-12-09 by the owner, "later". Ready: mlx-scala has `Qwen4.routingCounts`, `Qwen4.prune`, the `qwen4Prune` check (counts routing over our Scala files, drops the rarest fraction a layer, judges a held-out set by teacher-forced agreement and log-prob); counting 36 files gave 20M picks, the top 25% of experts take 72%; a full run is ~40+ min, counts cached in QWEN4_COUNTS) — experts the work never uses cut: routing counts over agent traces (Scala code, tool calls),
   the rarest 20-25% a layer masked in the router, 22 GB -> ~17 GB; a `local/` derivative. Done when: okay-eval on the real
   tasks shows no loss beyond noise, the whole model fits beside a browser and a 9B guest; else recorded as not worth it.
-- [ ] **prefill-curve** — prefill 700-1000 tok/s, 16k = 23 s, 32k = 44 s: the chunk above 8k context, the indexer mask built
+- [x] **prefill-curve** — prefill 700-1000 tok/s, 16k = 23 s, 32k = 44 s: the chunk above 8k context, the indexer mask built
   once a chunk. Done when: a curve (2k..64k) before/after in history.tsv, +20% or the reason it cannot.
+  CLOSED 2026-12-09, measured (qwen4PrefillProfile): the time is spread over every stage (hypers, linear, MoE, indexer)
+  with no single hotspot above ~25%, so no cheap +20%; a gain needs the MoE and hyper kernels fused, a separate project.
 - [x] **batch-qwen4** — concurrent agents decode as one batch on Qwen4 (hyper-connections, PLE, indexer state per
   sequence). Done when: two simultaneous 300-token generations take less than 1.5x one, outputs equal to separate runs.
   DONE 2026-12-09: `Qwen4.stepMany` (hyper-connections, back-writes, MoE, lm_head batched; PLE, attention, linear per row).
   Two 300-token requests through the gateway: 11 s together vs 10 s alone. Outputs agree with separate runs in picks;
   logits differ ~2.5 (bf16 + MoE routing), so greedy text diverges after 20-35 tokens, deterministically.
-- [ ] **live-kv8** — the live KV cache 8-bit (the snapshot is already): only if memory at long contexts is the limit;
+- [x] **live-kv8** — the live KV cache 8-bit (the snapshot is already): only if memory at long contexts is the limit;
   needs attention over quantized K/V. Done when: 100k tokens hold 1.2 GB less with decode not slower at 32k, else dropped.
-- [ ] **tree-drafts** — the MTP head's top-2 at the first place, both checked in one pass (tree mask): acceptance 84% -> ~92%
+  DROPPED 2026-12-09 by the numbers: only 10 of 40 layers keep a KV cache; the snapshot measured 163 -> 94 MB at 6.7k
+  tokens (0.58), so 100k tokens save ~1.0 GB of ~2.4 GB, under the 1.2 GB bar, and it needs quantized attention kernels.
+- [x] **tree-drafts** — the MTP head's top-2 at the first place, both checked in one pass (tree mask): acceptance 84% -> ~92%
   at one draft. Low priority; done when it beats one draft at equal pass cost, else dropped.
+  DROPPED 2026-12-09 by the estimate: the 30 linear layers cannot branch their recurrent state, so two candidates cost a
+  2-row pass on copied states (~1.1x); acceptance 84 -> 92% lifts tokens a round 1.84 -> ~1.92 (+4%), under the cost.
 
 ## Now: Qwen4 reliable and managed (opened 2026-12-08, the owner: "write it into the sprint and do it")
 
