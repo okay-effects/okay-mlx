@@ -9,6 +9,7 @@ ThisBuild / version := "0.1.1"
 ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-Wunused:imports,privates,locals")
 ThisBuild / resolvers ++= Seq("mlx-scala" at "https://sergey-scherbina.github.io/mlx-scala/maven",
   "okay-llm" at "https://okay-effects.github.io/okay-llm/maven",
+  "okay-weft" at "https://okay-effects.github.io/okay-weft/maven",
   "okay-mcp" at "https://okay-effects.github.io/okay-mcp/maven",
   "okay-scala" at "https://okay-effects.github.io/okay-scala/maven",
   "okay-simple" at "https://okay-effects.github.io/okay-simple/maven")
@@ -50,7 +51,7 @@ lazy val app = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pur
   .settings(name := "okay-mlx",
     libraryDependencies ++= Seq("io.github.sergey-scherbina" %%% "mlx-scala-llm" % mlxScala,
       "io.github.okay-effects" %%% "okay-llm" % "0.1.0",
-      "io.github.okay-effects" %%% "okay-weft-llm" % "0.1.0-SNAPSHOT",
+      "io.github.okay-effects" %%% "okay-weft-llm" % "0.1.0",
       "io.github.okay-effects" %%% "okay-effects-json-value" % "0.1.1",
       "org.scalameta" %%% "munit" % "1.2.3" % Test))
   .jvmSettings(jvmNative)
