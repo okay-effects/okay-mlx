@@ -7,8 +7,7 @@ not in the prose: `open` (reproduced or accepted) · `needs-info` · `fixed` (la
 Found 2026-12-09 by a code review of the gateway (no user report behind them).
 
 FIX 2026-12-09: four entries (generation-double-close, lessons-race, idle-restart-shared,
-weft-launch-holds-monitor) have their fix in the working tree, uncommitted: status stays `open` until a
-commit gives them a SHA.
+weft-launch-holds-monitor) are fixed in af5b99b (local, not pushed yet).
 
 ## switching-suite-red — two SwitchingSuite tests fail on master: they expect a switch that `lightStays` does not make
 <!-- status: open
@@ -24,10 +23,11 @@ the same reason. Either the tests predate `lightStays`, or a light request shoul
 fix the test or the code. Not caused by the fixes above (the same two fail with them stashed).
 
 ## generation-double-close — a generation abandoned from another thread is closed twice: `live` goes negative
-<!-- status: open
+<!-- status: fixed
      lane: gateway
      area: switching
-     gate: app/src/test/scala/okay/mlx/GatewaySuite.scala ("once") -->
+     gate: app/src/test/scala/okay/mlx/GatewaySuite.scala ("once")
+     fixed-in: af5b99b -->
 
 `Switching.Running.abandon` closes the raw `Llm.Generation` (Switching.scala, `abandon`), and the request
 thread later closes the wrapper (`Switching.start`'s `wrapped`), which closes the same raw generation again.
@@ -41,10 +41,11 @@ FIX (2026-12-09, working tree): `MlxBackend.Once` guards both closes, so `live` 
 releases its running generation in a `finally`.
 
 ## lessons-race — Lessons: parallel writes are lost, and ids are reused after a removal
-<!-- status: open
+<!-- status: fixed
      lane: gateway
      area: lessons
-     gate: app/src/test/scala/okay/mlx/LessonsSuite.scala -->
+     gate: app/src/test/scala/okay/mlx/LessonsSuite.scala
+     fixed-in: af5b99b -->
 
 `add`/`remove`/`confirm` read the file, change it and write it back with no lock (Lessons.scala): two admin
 or MCP calls at once lose one of the updates. And `id = s"L${lessons.size + 1}"`: with L1 removed of
@@ -54,10 +55,11 @@ see the second lesson's id collide.
 FIX (2026-12-09, working tree): a lock around `add`/`remove`/`confirm`; `nextId` is the highest id + 1.
 
 ## idle-restart-shared — the idle-restart mark is shared by the two gateways (:8090 and :8091)
-<!-- status: open
+<!-- status: fixed
      lane: gateway
      area: switching
-     gate: app/src/test/scala/okay/mlx/GatewaySuite.scala ("the idle mark is per service") -->
+     gate: app/src/test/scala/okay/mlx/GatewaySuite.scala ("the idle mark is per service")
+     fixed-in: af5b99b -->
 
 `Switching.idleFile` is `~/.cache/okay-mlx/idle-restart` for every process, and `recycles` is true for both
 services (the `-next` service's `XPC_SERVICE_NAME` contains `io.github.okay-effects.okay-mlx`). One channel
@@ -68,10 +70,11 @@ which service got which model back.
 FIX (2026-12-09, working tree): the file is `idle-restart-<service>`, the service from `XPC_SERVICE_NAME`.
 
 ## weft-launch-holds-monitor — a Weft launch holds the Weft monitor for up to five minutes
-<!-- status: open
+<!-- status: fixed
      lane: gateway
      area: weft
-     gate: none -->
+     gate: none
+     fixed-in: af5b99b -->
 
 `Weft.proc` is `synchronized`, and `launch` polls for the port for up to 300 s (Weft.scala). While a Weft
 model starts, `Weft.state` (/admin/status, the MCP status tool) and `Weft.stop` (the reaper) block on the
