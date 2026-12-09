@@ -67,6 +67,51 @@ object Learn:
       toolErrorsRs.close()
       toolErrors.close()
 
+      // Repeated edits: the same filePath edited N times (edit/write tool)
+      val editFiles = conn.prepareStatement(
+        """SELECT json_extract(data, '$.state.input.filePath') as f, COUNT(*) as n
+          |FROM part WHERE session_id = ? AND json_extract(data, '$.type') = 'tool'
+          |AND json_extract(data, '$.tool') IN ('edit', 'write')
+          |GROUP BY f HAVING n >= 3 ORDER BY n DESC""".stripMargin
+      )
+      editFiles.setString(1, sid)
+      val editFilesRs = editFiles.executeQuery()
+      val repeatedEdits = scala.collection.mutable.ListBuffer[String]()
+      while editFilesRs.next() do
+        repeatedEdits += s"repeated_edit: ${editFilesRs.getString(1)} (${editFilesRs.getInt(2)}x)"
+      editFilesRs.close()
+      editFiles.close()
+
+      // Undos: git checkout/restore/reset in bash commands
+      val undos = conn.prepareStatement(
+        """SELECT data FROM part WHERE session_id = ? AND json_extract(data, '$.type') = 'tool'
+          |AND json_extract(data, '$.tool') = 'bash'
+          |AND (json_extract(data, '$.state.input.command') LIKE '%git checkout%'
+          |  OR json_extract(data, '$.state.input.command') LIKE '%git restore%'
+          |  OR json_extract(data, '$.state.input.command') LIKE '%git reset%')""".stripMargin
+      )
+      undos.setString(1, sid)
+      val undosRs = undos.executeQuery()
+      val undoList = scala.collection.mutable.ListBuffer[String]()
+      while undosRs.next() do
+        val data = ujson.read(undosRs.getString(1))
+        val cmd = data.obj.get("state").flatMap(_("input").objOpt).flatMap(_("command").strOpt).getOrElse("")
+        undoList += s"undo: ${cmd.take(100)}"
+      undosRs.close()
+      undos.close()
+
+      // Success after failure: a completed tool after an error tool in the chain
+      val successAfterFailure = conn.prepareStatement(
+        """SELECT COUNT(*) FROM part WHERE session_id = ? AND json_extract(data, '$.type') = 'tool'
+          |AND json_extract(data, '$.state.status') = 'completed'""".stripMargin
+      )
+      successAfterFailure.setString(1, sid)
+      val safRs = successAfterFailure.executeQuery()
+      var successCount = 0
+      if safRs.next() then successCount = safRs.getInt(1)
+      safRs.close()
+      successAfterFailure.close()
+
       // User messages (potential corrections) — text is in part, not message
       val userMsgs = conn.prepareStatement(
         """SELECT data FROM part WHERE session_id = ? AND json_extract(data, '$.type') = 'text' ORDER BY time_created"""
@@ -84,13 +129,17 @@ object Learn:
       userMsgs.close()
 
       println(s"  Tool errors: $toolErrorCount")
+      println(s"  Repeated edits: ${repeatedEdits.length}")
+      println(s"  Undos: ${undoList.length}")
+      println(s"  Successes (after failures): $successCount")
       println(s"  User messages: $userMsgCount")
       println()
 
       // Step 2: Build shortlist
       println("Step 2: Building shortlist...")
-      val shortlist = (toolErrorsList.take(5) ++ userMsgsList.take(5)).mkString("\n- ", "- ", "")
-      println(s"  Shortlist: ${toolErrorsList.length + userMsgsList.length} fragments")
+      val shortlist = (toolErrorsList.take(5) ++ repeatedEdits.take(3) ++ undoList.take(3) ++ userMsgsList.take(5))
+        .mkString("\n- ", "- ", "")
+      println(s"  Shortlist: ${toolErrorsList.length + repeatedEdits.length + undoList.length + userMsgsList.length} fragments")
       println()
       println("Shortlist:")
       println(shortlist)
