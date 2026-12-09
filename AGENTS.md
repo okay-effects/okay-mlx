@@ -140,7 +140,7 @@ the watchdog (60 s): `Token.onEnd/end` now closes what a request's thread left o
   (`weft create program`: Scala `class X(config: String) extends LmFamily`, compiled into the model, `weft/local/<name>`; the
   source is refused if it names native access, processes, files, the network — a text check, NOT a sandbox), `train`
   (`scripts/train.sh`, LoRA on `examples` [{prompt, answer}] with mlx-scala: the model `<from>+<name>`, an adapter the gateway
-  applies without loading the base again; not on Weft — Weft has no LoRA).
+  applies without loading the base again; runs on Weft too: `weft/<repo>+<adapter>`, 2026-12-09).
 - A model with a `recipe.json` (derive/program snapshots, train adapters) is asked for ON PURPOSE: `lightStays` never swaps it for the
   loaded model (it did: a request for `local/x` was answered by the Qwen3.5 loaded, silently). Made `local/…` models are shown
   (`Settings.unhide`); `Weft.models` lists the not hidden ones. Tools: `OKAY_WEFT_BIN`, `OKAY_MLX_TRAIN` or the checkouts.
