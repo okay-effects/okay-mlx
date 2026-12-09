@@ -1,0 +1,78 @@
+{
+  "messages": [
+    {
+      "role": "user",
+      "content": "Fix the Button component's styling"
+    },
+    {
+      "role": "assistant",
+      "content": "I'll fix the Button component's styling. Let me edit the file.",
+      "tool_calls": [
+        {
+          "name": "edit",
+          "arguments": {"path": "src/ui/Button.tsx"}
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": "I've edited the file. Let me run the tests.",
+      "tool_calls": [
+        {
+          "name": "bash",
+          "command": "npm test"
+        }
+      ]
+    },
+    {
+      "role": "tool_result",
+      "is_error": true,
+      "exit_code": 1,
+      "content": "Tests failed: TypeError: Cannot read property 'className' of undefined"
+    },
+    {
+      "role": "assistant",
+      "content": "The tests failed. Let me check the error and fix it.",
+      "tool_calls": [
+        {
+          "name": "edit",
+          "arguments": {"path": "src/ui/Button.tsx"}
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": "You're using class components. Use hooks instead. That's the modern React way."
+    },
+    {
+      "role": "assistant",
+      "content": "You're right. Let me rewrite the component using hooks.",
+      "tool_calls": [
+        {
+          "name": "edit",
+          "arguments": {"path": "src/ui/Button.tsx"}
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": "I've rewritten the component with hooks. Let me run the tests again.",
+      "tool_calls": [
+        {
+          "name": "bash",
+          "command": "npm test"
+        }
+      ]
+    },
+    {
+      "role": "tool_result",
+      "is_error": false,
+      "exit_code": 0,
+      "content": "Tests passed: 15 tests, 0 failures"
+    },
+    {
+      "role": "assistant",
+      "content": "Perfect! The tests pass now. The Button component is fixed using hooks instead of class components."
+    }
+  ]
+}
