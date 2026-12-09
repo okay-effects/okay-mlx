@@ -151,9 +151,15 @@ final class LibraryModel: ObservableObject {
     func contextLimit(_ model: ModelInfo) -> Int? {
         let file = settings
         let set = (file.entry(model.id)["context_cap"] ?? file.entry("*")["context_cap"]) as? NSNumber
-        let cap = set?.intValue ?? (model.id.contains("Qwen4") ? 102_400 : nil)
+        let cap = set?.intValue ?? LibraryModel.defaultContext(model)
         guard let cap, cap > 0 else { return model.context }
         return min(model.context ?? cap, cap)
+    }
+
+    /// The optimal ceiling when the owner sets none: 100K for Qwen4 (decode slows with length), else the model's own.
+    static func defaultContext(_ model: ModelInfo) -> Int? {
+        let own = model.context.map { min($0, 262_144) }
+        return model.id.contains("Qwen4") ? min(own ?? 102_400, 102_400) : own
     }
 
     var offered: [(id: String, title: String, context: Int?)] {
@@ -406,7 +412,7 @@ struct ModelSettingsSheet: View {
         ("expert_slots", "Hot experts per layer", "Mixture of experts only: experts kept in memory; 0 holds all. Empty: chosen by free memory."),
         ("guesses", "Guesses per pass", "Tokens guessed from the text and checked at once; 0 turns it off."),
         ("drafts", "Own drafts per pass", "Tokens the model drafts itself when it has a draft layer; 0 turns it off."),
-        ("context_cap", "Context ceiling", "Tokens opencode may fill before it compacts the session; lower is faster on long chats. Empty: 100000 for Qwen4, else the model's own.")
+        ("context_cap", "Context ceiling", "Tokens opencode may fill before it compacts the session; lower is faster on long chats. Any size up to the model's maximum; empty: the optimal one, shown in the field.")
     ]
 
     var body: some View {
@@ -417,7 +423,7 @@ struct ModelSettingsSheet: View {
                 ForEach(labels, id: \.key) { field in
                     TextField(field.title, text: Binding(
                         get: { values[field.key] ?? "" }, set: { values[field.key] = $0 }
-                    ), prompt: Text("default"))
+                    ), prompt: Text(prompt(field.key)))
                     .help(field.help)
                 }
             }
@@ -450,8 +456,16 @@ struct ModelSettingsSheet: View {
         }
     }
 
+    private func prompt(_ key: String) -> String {
+        guard key == "context_cap" else { return "default" }
+        return LibraryModel.defaultContext(model).map { "\($0) (max \(model.context ?? $0))" } ?? "default"
+    }
+
     private var invalid: Bool {
-        values.contains { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty && number($0.key, $0.value) == nil }
+        if let text = values["context_cap"]?.trimmingCharacters(in: .whitespaces), !text.isEmpty {
+            guard let n = Int(text), n >= 1024, n <= (model.context ?? Int.max) else { return true }
+        }
+        return values.contains { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty && number($0.key, $0.value) == nil }
     }
 
     private func number(_ key: String, _ text: String) -> SettingValue? {

@@ -178,4 +178,4 @@ from scheduling. Prefill itself is 820 tok/s at any chunk size 256..2048 and una
 ### Context ceiling (2026-12-09)
 Desktop settings sheet field "Context ceiling" (`context_cap` in models.json, per model or `"*"`): opencode's
 `limit.context` becomes `min(model context, cap)`, so it compacts earlier. Default 100000 for Qwen4 (decode slows
-with length); saving resyncs opencode.
+with length), else the model's own (max 262144); any value 1024..model max is accepted (the field shows the default); saving resyncs opencode.
