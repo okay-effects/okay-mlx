@@ -91,11 +91,23 @@ object Lessons:
 
   def add(rule: String, scope: String, signals: Vector[String], source: Json): Lesson = lock.synchronized {
     val lessons = read()
-    val id = nextId(lessons)
-    val now = System.currentTimeMillis()
-    val lesson = Lesson(id, scope, rule, signals, source, Events.iso(now), 0, 0, 0.5)
-    write(lessons :+ lesson)
-    lesson
+    // dedupe: if a lesson with the same rule text exists, update its signals and source instead of adding a duplicate
+    lessons.find(_.rule == rule) match
+      case Some(existing) =>
+        val updated = existing.copy(
+          signals = (existing.signals ++ signals).distinct,
+          source = source,  // latest source wins
+          hits = existing.hits + 1  // it was "used" again
+        )
+        val updatedLessons = lessons.map(l => if l.id == existing.id then updated else l)
+        write(updatedLessons)
+        updated
+      case None =>
+        val id = nextId(lessons)
+        val now = System.currentTimeMillis()
+        val lesson = Lesson(id, scope, rule, signals, source, Events.iso(now), 1, 0, 0.5)  // hits starts at 1
+        write(lessons :+ lesson)
+        lesson
   }
 
   def remove(id: String): Boolean = lock.synchronized {

@@ -18,14 +18,14 @@ class LessonsSuite extends munit.FunSuite:
     java.nio.file.Files.deleteIfExists(testFile)
     sys.props.remove("OKAY_MLX_LESSONS")
 
-  test("add: a lesson with its signals, source, counts at zero"):
+  test("add: a lesson with its signals, source, counts at one"):
     val source = Json.obj("session" -> Json.Str("abc123"), "turns" -> Json.Arr(Vector(Json.num(3), Json.num(7))))
     val lesson = add("Use hooks, not class components", "project", Vector("user_correction"), source)
     assertEquals(lesson.id, "L1")
     assertEquals(lesson.scope, "project")
     assertEquals(lesson.rule, "Use hooks, not class components")
     assertEquals(lesson.signals, Vector("user_correction"))
-    assertEquals(lesson.hits, 0)
+    assertEquals(lesson.hits, 1)  // starts at 1, not 0
     assertEquals(lesson.helpful, 0)
     assertEquals(lesson.confidence, 0.5)
 
@@ -57,33 +57,36 @@ class LessonsSuite extends munit.FunSuite:
     assertEquals(c.id, "L3")
     assertEquals(read().map(_.id), Vector("L2", "L3"))
 
-  test("parallel adds: none lost, no id twice"):
+  test("parallel adds: none lost, no id twice (dedupe: same rule text updates existing)"):
     val source = Json.obj("session" -> Json.Str("parallel"))
     val threads = Vector.tabulate(8)(i =>
       Thread(() => (1 to 3).foreach(_ => add(s"rule $i", "project", Vector(s"sig$i"), source))))
     threads.foreach(_.start())
     threads.foreach(_.join())
     val lessons = read()
-    assertEquals(lessons.length, 24)
-    assertEquals(lessons.map(_.id).distinct.length, 24)
+    // dedupe: 8 threads, each adds the same rule 3 times → 8 lessons (one per thread), not 24
+    assertEquals(lessons.length, 8)
+    assertEquals(lessons.map(_.id).distinct.length, 8)
+    // each lesson's hits should be 3 (added 3 times)
+    assert(lessons.forall(_.hits == 3))
 
   test("confirm: hits and helpful count up, confidence follows"):
     val source = Json.obj("session" -> Json.Str("jkl012"))
     add("Test rule", "project", Vector("tool_error"), source)
     val confirmed = confirm("L1", helpful = true)
     assert(confirmed.nonEmpty)
-    assertEquals(confirmed.get.hits, 1)
+    assertEquals(confirmed.get.hits, 2)  // 1 from add, 1 from confirm
     assertEquals(confirmed.get.helpful, 1)
-    assertEquals(confirmed.get.confidence, 1.0)
+    assertEquals(confirmed.get.confidence, 0.5)  // 1/2
 
   test("confirm: not helpful — confidence drops"):
     val source = Json.obj("session" -> Json.Str("mno345"))
     add("Another rule", "project", Vector("repeated_edit"), source)
     val confirmed = confirm("L1", helpful = false)
     assert(confirmed.nonEmpty)
-    assertEquals(confirmed.get.hits, 1)
+    assertEquals(confirmed.get.hits, 2)  // 1 from add, 1 from confirm
     assertEquals(confirmed.get.helpful, 0)
-    assert(confirmed.get.confidence < 0.5)
+    assertEquals(confirmed.get.confidence, 0.1)  // clamped to minimum
 
   test("json: the lessons render as the file's shape"):
     val lessons = Vector(
