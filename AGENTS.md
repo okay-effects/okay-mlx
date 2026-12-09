@@ -147,3 +147,30 @@ the watchdog (60 s): `Token.onEnd/end` now closes what a request's thread left o
 - Measured 2026-12-09 on the native gateway: train 2 examples × 30 epochs on Qwen3-0.6B → `…+facts06` answers "8090" to the
   question (the base: a paragraph); derive `pairs` runs on both engines (untrained loops are noise: the map is for training
   with adapters); a program that delegates to `LmFamily.builtin` equals the base on Weft.
+
+## Parallel agents and the machine (2026-12-09)
+
+Findings (measured, Qwen4, 36 GB machine): a session decoding beside another's long prompt got ONE step per prefill
+chunk in a single FIFO queue (96 tokens in 42 s against 679 in 69 s with the lanes); and the worst slowdowns came from
+OTHER PROCESSES (okay-desk benchmarks, `weft bench`: 12–27 GB beside the gateway → swap 20 GB, Qwen4 at 1.4 tok/s), not
+from scheduling. Prefill itself is 820 tok/s at any chunk size 256..2048 and unaffected by decode steps between chunks
+(mlx-scala `qwen4Interleave`).
+
+- **Two lanes on the MLX thread** (`MlxBackend.OnThread`): `apply` (a token's step, status) and `bulk` (a prompt's chunk).
+  While sessions decode (`decoders`), bulk gets `OKAY_MLX_PREFILL_SHARE` (0.5) of the time; the thread is never idle
+  (OKAY_MLX_TRACE=1 logs its steps/bulk/idle split every 5 s). `OKAY_MLX_LANES=0`: one lane as before.
+- **Prefill chunks** are sized by the chunk's OWN run time (`OKAY_MLX_CHUNK_MS` 600, 128..`OKAY_MLX_SHARED_CHUNK` 1024).
+  The wall time of the call includes the steps that ran first and read as the chunk's cost shrank every chunk to the floor.
+- **Prompts are tokenized off the MLX thread**, once per `Ask` (the gateway counts, then starts): a 100k-token prompt held
+  every decoding session. The tokenizer's word cache is not thread safe, so one tokenizing at a time (`tokenizing` lock).
+- **Hot experts**: a slow decode steps the ladder down only where memory can be the reason (`Memory.slotsWanted` — no room
+  to grow into). A 130k-token context decodes at 1–10 tok/s on a whole model with 46 GB free; dropping its experts made it slower.
+- **A person's request first** (`BigLock`, mlx-scala `BigModel` roles): the gateways run with `MLX_SCALA_BIG_ROLE=interactive`
+  (in both LaunchAgent plists; a plist change needs `launchctl bootout` + `bootstrap`, `kickstart` keeps the old
+  environment). Before loading a model ≥ 8 GB a holder of `~/.cache/mlx-scala/big-model.lock` that is not a gateway
+  is sent SIGTERM and waited for (40 s); `OKAY_MLX_PREEMPT=off` disables. Gateways never touch each other. The gateway
+  beats `~/.cache/mlx-scala/interactive.beat` at each request and while generating; a BATCH process (any other: the
+  default role) is refused a big model while the beat is younger than `OKAY_BIG_INTERACTIVE_SECONDS` (600).
+  `MLX_SCALA_BIG_WAIT_SECONDS=n` makes a batch job wait instead of fail. Run benchmarks that load Qwen4 as batch jobs.
+- Measure with `bench/fairness.sh PORT MODEL DEPTH` (`A_TOKENS=1500`: A's length) on a QUIET machine (no other
+  `okm.lib` JVM: `pgrep -f '[o]km.lib'`).
