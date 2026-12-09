@@ -129,7 +129,7 @@ the watchdog (60 s): `Token.onEnd/end` now closes what a request's thread left o
   Weft's own process); weights are mapped files, so the page cache is shared. /admin/status has `weft` (model, port, running).
   Launcher: `OKAY_WEFT_BIN`, `../okay-weft/bin/weft`, `~/.okay-weft/bin/weft`; `OKAY_MLX_WEFT=0` off; port `OKAY_MLX_WEFT_PORT` (8190);
   logs `~/.okay-mlx/weft-<port>.log`. The child gets a PATH with the JDK (a service's is /usr/bin:/bin). Limits: Weft ignores
-  penalties, `format`, `quote`; Qwen4 is not on Weft yet.
+  penalties, `format`, `quote`; Qwen4 runs on Weft (2026-12-09: sparse indexer, hot experts tier, prompt-lookup guesses `WEFT_GUESS`, default 8, greedy only).
 
 ## The workshop: making a model from an agent (2026-12-09)
 
