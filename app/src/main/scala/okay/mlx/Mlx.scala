@@ -110,6 +110,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     caches.values.foreach(_.clear())
     if adapterScope != null then adapterScope.nn.close()
     model.close()
+    _root_.mlx.llm.BigModel.free(model)  // the machine's big-model lock back
     _root_.mlx.Mlx.clearCache()
   }
 
