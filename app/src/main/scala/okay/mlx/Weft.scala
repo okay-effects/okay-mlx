@@ -55,7 +55,10 @@ object Weft:
   private def launch(repo: String): Proc =
     val bin = if disabled then sys.error("weft models are off (OKAY_MLX_WEFT=0)") else
       binary.getOrElse(sys.error("okay-weft is not found: OKAY_WEFT_BIN, ../okay-weft/bin/weft or ~/.okay-weft/bin/weft"))
-    val port = Iterator.from(firstPort).find(p => !listening(p) && !procs.values.exists(_.port == p)).get
+    // the port chosen under the monitor (it reads the map `stop` removes from), the launch itself outside it
+    val port = synchronized {
+      Iterator.from(firstPort).find(p => !listening(p) && !procs.values.exists(_.port == p)).get
+    }
     val log = Path.of(sys.props("user.home"), ".okay-mlx", s"weft-$port.log")
     Files.createDirectories(log.getParent)
     System.err.println(s"[Info] weft: $repo on port $port ($bin; log $log)")
@@ -71,14 +74,21 @@ object Weft:
       Thread.sleep(250)
     Proc(repo, process, port)
 
-  private def proc(repo: String): Proc = synchronized {
-    procs.get(repo).filter(_.process.isAlive).getOrElse {
-      procs.remove(repo)
-      val p = launch(repo)
-      procs(repo) = p
-      p
-    }
-  }
+  // one launch at a time, OUTSIDE the object's monitor: a launch waits for its port up to five minutes, and
+  // /admin/status (state) and the reaper (stop) must not wait with it
+  private val starting = new Object()
+
+  private def proc(repo: String): Proc =
+    def there: Option[Proc] = synchronized { procs.get(repo).filter(_.process.isAlive) }
+    there.getOrElse(starting.synchronized {
+      there match
+        case Some(p) => p
+        case None =>
+          synchronized { procs.remove(repo) }
+          val p = launch(repo)
+          synchronized { procs(repo) = p }
+          p
+    })
 
   private def repoOf(ask: Ask): String = ask.model.get.stripPrefix(prefix)
 

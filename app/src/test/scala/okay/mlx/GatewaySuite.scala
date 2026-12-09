@@ -74,3 +74,18 @@ class GatewaySuite extends munit.FunSuite:
     assertNotEquals(Switching.sessionKey("opencode", ask("You write titles.", "first")), a)
     assertNotEquals(Switching.sessionKey("claude-cli", ask("You are an agent.", "first")), a)
     assertNotEquals(Switching.sessionKey("opencode", ask("You are an agent.", "another task")), a)
+
+  test("once: a body runs once, whichever thread gets there first"):
+    val once = MlxBackend.Once()
+    val runs = java.util.concurrent.atomic.AtomicInteger(0)
+    val threads = Vector.tabulate(8)(_ => Thread(() => once { runs.incrementAndGet(); Thread.sleep(20) }))
+    threads.foreach(_.start())
+    threads.foreach(_.join())
+    assertEquals(runs.get(), 1)
+
+  test("the idle mark is per service: two gateways on one machine do not share it"):
+    val home = java.nio.file.Path.of("/home/someone")
+    val stable = Switching.idleFileFor(home, "io.github.okay-effects.okay-mlx")
+    val next = Switching.idleFileFor(home, "io.github.okay-effects.okay-mlx-next")
+    assertNotEquals(stable, next)
+    assertEquals(stable.getFileName.toString, "idle-restart-io.github.okay-effects.okay-mlx")

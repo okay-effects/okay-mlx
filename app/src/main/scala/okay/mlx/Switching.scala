@@ -496,7 +496,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     r.generation = g
     if Option(Switching.token.get).exists(_.cancelled) then r.cancel()
     val wrapped: Llm.Generation = new Llm.Generation:
-      private var done = false
+      private val closed = MlxBackend.Once()
       def next(): Option[String] =
         r.last = System.nanoTime()
         r.inside = true
@@ -511,8 +511,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       def text: String = g.text
       def timing: Timing = g.timing
       def byStop: Boolean = g.byStop
-      def close(): Unit = if !done then
-        done = true
+      def close(): Unit = closed {
         try lastTiming = Some((g.timing, System.currentTimeMillis())) catch case _: Exception => ()
         try
           val t = g.timing
@@ -520,8 +519,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
             Metrics.finished(Metrics.Done(System.currentTimeMillis(), r.model, r.client, t.promptTokens, t.cachedTokens,
               t.tokens, t.prefillNanos / 1000000, t.decodePerSecond))
         catch case _: Exception => ()
-        g.close()
-        r.release()
+        try g.close() finally r.release()
+      }
     Option(Switching.token.get).foreach(t => t.onEnd(() => { r.cancel(); wrapped.close() }))
     wrapped
 
@@ -570,8 +569,14 @@ object Switching:
     case Some(v) => v == "1"
     case None => sys.env.get("XPC_SERVICE_NAME").contains("io.github.okay-effects.okay-mlx")
 
-  private def idleFile: java.nio.file.Path =
-    java.nio.file.Path.of(sys.props("user.home"), ".cache", "okay-mlx", "idle-restart")
+  /** the mark's file, one per service: two gateways on one machine (:8090 and :8091, both under launchd) must not
+   * read and delete each other's */
+  private def idleFile: java.nio.file.Path = idleFileFor(java.nio.file.Path.of(sys.props("user.home")),
+    sys.env.get("XPC_SERVICE_NAME").filter(_.nonEmpty).getOrElse("okay-mlx"))
+
+  private[mlx] def idleFileFor(home: java.nio.file.Path, service: String): java.nio.file.Path =
+    home.resolve(".cache").resolve("okay-mlx")
+      .resolve("idle-restart-" + service.filter(c => c.isLetterOrDigit || c == '-' || c == '.'))
 
   /** the model unloaded for idleness, written before the exit: the next start loads none */
   def markIdle(model: String): Unit =

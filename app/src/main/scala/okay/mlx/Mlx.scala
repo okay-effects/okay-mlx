@@ -157,16 +157,21 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
       val t = session.timing
       Timing(t.promptTokens, t.prefillNanos, t.tokens, t.decodeNanos, t.cachedTokens)
     def byStop: Boolean = session.endedByStop
+    // closed once: the request's thread and another (the idle watchdog, a forced unload) both close it
+    private val closed = MlxBackend.Once()
     def close(): Unit = mlx {
-      session.close()
-      live -= 1
-      if batch.rounds > 0 then
-        System.err.println(f"[Info] batch: ${batch.rounds} rounds, ${batch.stepped.toDouble / batch.rounds}%.2f a round")
-      if session.passes > 0 then
-        val what = if drafting then "drafts" else "guesses"
-        System.err.println(s"[Info] $what: ${session.taken} of ${session.guessed} taken, " +
-          s"${session.passes} passes of ${session.timing.tokens} tokens")
-      MlxBackend.memory()
+      closed {
+        session.close()
+        live -= 1
+        if batch.rounds > 0 then
+          System.err.println(f"[Info] batch: ${batch.rounds} rounds, " +
+            f"${batch.stepped.toDouble / batch.rounds}%.2f a round")
+        if session.passes > 0 then
+          val what = if drafting then "drafts" else "guesses"
+          System.err.println(s"[Info] $what: ${session.taken} of ${session.guessed} taken, " +
+            s"${session.passes} passes of ${session.timing.tokens} tokens")
+        MlxBackend.memory()
+      }
     })
 
 object MlxBackend:
@@ -183,6 +188,12 @@ object MlxBackend:
     def cancel(): Unit
     /** the prompt fed so far and its length: a long prefill's progress */
     def progress: (Int, Int)
+
+  /** a body run once, whichever thread gets there first: a generation closed from the request's thread and from
+   * another (the idle watchdog, a forced unload) frees its session and its live count once */
+  final class Once:
+    private val done = java.util.concurrent.atomic.AtomicBoolean(false)
+    def apply(f: => Unit): Unit = if done.compareAndSet(false, true) then f
 
   /** a prompt's chunk while other requests are going: about a third of a second of prefill on Qwen3.6-35B */
   val sharedChunk: Int = sys.env.get("OKAY_MLX_SHARED_CHUNK").flatMap(_.toIntOption).getOrElse(512)

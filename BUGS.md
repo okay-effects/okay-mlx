@@ -1,0 +1,160 @@
+# BUGS — okay-mlx (the gateway, `app/`)
+
+The durable ledger of the gateway's defects, newest first. The status lives in each entry's header,
+not in the prose: `open` (reproduced or accepted) · `needs-info` · `fixed` (landed, with a SHA) ·
+`done` (the reporter confirmed) · `wontfix` · `duplicate` · `unknown` (a suspicion with no repro).
+
+Found 2026-12-09 by a code review of the gateway (no user report behind them).
+
+FIX 2026-12-09: four entries (generation-double-close, lessons-race, idle-restart-shared,
+weft-launch-holds-monitor) have their fix in the working tree, uncommitted: status stays `open` until a
+commit gives them a SHA.
+
+## switching-suite-red — two SwitchingSuite tests fail on master: they expect a switch that `lightStays` does not make
+<!-- status: open
+     lane: gateway
+     area: tests
+     gate: app/src/test/scala/okay/mlx/MlxBackendSuite.scala -->
+
+On b35dc94, pristine tree, with Qwen3-4B cached: "a request naming another model switches to it" expects
+`backend.name == b` after a request naming `mlx-community/Qwen3.5-4B-MLX-4bit`, but the request is light and
+the model was used lately, so `lightStays` serves it from the loaded model (the log says so); "a switch waits
+for the old model's generation to end" expects the switch to still be pending, but it completes at once for
+the same reason. Either the tests predate `lightStays`, or a light request should switch here: decide, then
+fix the test or the code. Not caused by the fixes above (the same two fail with them stashed).
+
+## generation-double-close — a generation abandoned from another thread is closed twice: `live` goes negative
+<!-- status: open
+     lane: gateway
+     area: switching
+     gate: app/src/test/scala/okay/mlx/GatewaySuite.scala ("once") -->
+
+`Switching.Running.abandon` closes the raw `Llm.Generation` (Switching.scala, `abandon`), and the request
+thread later closes the wrapper (`Switching.start`'s `wrapped`), which closes the same raw generation again.
+`MlxBackend.start`'s `Cancellable.close` is not idempotent: it runs `session.close()` and `live -= 1` twice.
+`live` gates `alone` (drafts and guesses): once it is negative the next request is treated as not alone and
+decodes without them. Repro: run a long generation, `POST /admin/unload {"force": true}` (or let the idle
+watchdog close a silent one), then let the request end. Fix: close once (`MlxBackend.Once`), in the wrapper
+and in the backend.
+
+FIX (2026-12-09, working tree): `MlxBackend.Once` guards both closes, so `live` is counted once; the wrapper
+releases its running generation in a `finally`.
+
+## lessons-race — Lessons: parallel writes are lost, and ids are reused after a removal
+<!-- status: open
+     lane: gateway
+     area: lessons
+     gate: app/src/test/scala/okay/mlx/LessonsSuite.scala -->
+
+`add`/`remove`/`confirm` read the file, change it and write it back with no lock (Lessons.scala): two admin
+or MCP calls at once lose one of the updates. And `id = s"L${lessons.size + 1}"`: with L1 removed of
+[L1, L2] the next id is L2 again, so `remove("L2")` then drops two lessons. Repro: `remove("L1")`, `add`,
+see the second lesson's id collide.
+
+FIX (2026-12-09, working tree): a lock around `add`/`remove`/`confirm`; `nextId` is the highest id + 1.
+
+## idle-restart-shared — the idle-restart mark is shared by the two gateways (:8090 and :8091)
+<!-- status: open
+     lane: gateway
+     area: switching
+     gate: app/src/test/scala/okay/mlx/GatewaySuite.scala ("the idle mark is per service") -->
+
+`Switching.idleFile` is `~/.cache/okay-mlx/idle-restart` for every process, and `recycles` is true for both
+services (the `-next` service's `XPC_SERVICE_NAME` contains `io.github.okay-effects.okay-mlx`). One channel
+idles out and writes the mark; the other can read and delete it: it starts with no model, and the first
+reloads the startup model it just gave back. Repro: let both idle out around the same time; the logs show
+which service got which model back.
+
+FIX (2026-12-09, working tree): the file is `idle-restart-<service>`, the service from `XPC_SERVICE_NAME`.
+
+## weft-launch-holds-monitor — a Weft launch holds the Weft monitor for up to five minutes
+<!-- status: open
+     lane: gateway
+     area: weft
+     gate: none -->
+
+`Weft.proc` is `synchronized`, and `launch` polls for the port for up to 300 s (Weft.scala). While a Weft
+model starts, `Weft.state` (/admin/status, the MCP status tool) and `Weft.stop` (the reaper) block on the
+same monitor. Repro: a launcher slow to listen (or a port that stays taken), then `GET /admin/status`: it
+hangs until the launch ends. Fix: launch outside the monitor, one at a time.
+
+FIX (2026-12-09, working tree): launches are serialized by a separate `starting` lock; the Weft monitor is
+held only to choose the port and register the process.
+
+## adapter-recorded-not-applied — an adapter is reported as on when the model takes none
+<!-- status: open
+     lane: gateway
+     area: switching
+     gate: none -->
+
+`MlxBackend.use` warns for a model that is not `Adaptable` and leaves `adapterNow` as it was, but
+`Switching.ensure` records the adapter in `snapshot` and `last` anyway. `/admin/status`'s `loaded.adapter`
+and `name` then say `+a` while the generation runs without it. Repro: `POST /admin/load {"model":
+"<a dense model>+<adapter>"}`.
+
+## free-not-exception-safe — `Switching.free` leaves a closed backend as `current` if `close` throws
+<!-- status: open
+     lane: gateway
+     area: switching
+     gate: none -->
+
+`c.close()` runs before `current = null` (Switching.scala, `free`): a throw from MLX's close leaves the
+gateway pointing at a dead model, and the exception escapes the request or the idle thread. Fix:
+`try/finally`.
+
+## files-list-streams-leaked — directory streams are never closed
+<!-- status: open
+     lane: gateway
+     area: memory
+     gate: none -->
+
+`Files.list(...)` in `Memory.files` and `Adapters.of` is consumed without `close()`: a file descriptor per
+call stays open until GC. `Adapters.of` runs per cached model on every `/v1/models` request.
+
+## event-starved-misses-after-first-token — `gpu.starved` only sees a generation that never produced a token
+<!-- status: open
+     lane: gateway
+     area: events
+     gate: none -->
+
+`Events.Snap.of` looks for `tokens == 0 && millis > 3 min`. A generation that decoded some tokens and then
+stalls is not reported, though the docs say "no token for 3 minutes": `Going` carries no time of the last
+token. Fix: `Running.last` into `Going`.
+
+## session-key-32-bit-hash — `sessionKey` can collide: a live generation cancelled for another session
+<!-- status: unknown
+     lane: gateway
+     area: switching
+     gate: none -->
+
+`Switching.sessionKey` hashes a client's first two messages with a 32-bit `hashCode`. A collision makes
+`awaitRoom` drop a waiting request and cancel a running generation of a different session. No repro
+(probabilistic); fix: a wider digest (128-bit) or the full key.
+
+## event-done-same-millisecond — `generation.done` is deduped by millisecond: two endings at once lose one
+<!-- status: open
+     lane: gateway
+     area: events
+     gate: none -->
+
+`Events.diff` compares the completion time in ms; two generations ending in the same millisecond produce a
+single event. Minor; a counter in the snapshot would fix it.
+
+## lessons-models-writes-not-atomic — `lessons.json` and `models.json` are overwritten in place
+<!-- status: open
+     lane: gateway
+     area: lessons
+     gate: none -->
+
+`Lessons.write` and `Settings.unhide` write the file directly: a crash or a full disk mid-write loses every
+lesson. Fix: a temp file and `Files.move(..., ATOMIC_MOVE)`.
+
+## state-heavywaiters-race — `/admin/status` reads the waiter queue outside the lock
+<!-- status: open
+     lane: gateway
+     area: switching
+     gate: none -->
+
+`Switching.state` reads `heavyWaiters.size` from an HTTP thread while requests enqueue and dequeue; the
+neighbouring `running` read is wrapped in try/catch for the same reason. Use an `AtomicInteger` or read
+under the lock.

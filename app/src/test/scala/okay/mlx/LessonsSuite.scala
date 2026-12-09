@@ -49,6 +49,24 @@ class LessonsSuite extends munit.FunSuite:
     val removed = remove("L999")
     assert(!removed)
 
+  test("ids are not reused after a removal"):
+    add("A", "project", Vector("s1"), Json.obj())
+    add("B", "project", Vector("s2"), Json.obj())
+    remove("L1")
+    val c = add("C", "project", Vector("s3"), Json.obj())
+    assertEquals(c.id, "L3")
+    assertEquals(read().map(_.id), Vector("L2", "L3"))
+
+  test("parallel adds: none lost, no id twice"):
+    val source = Json.obj("session" -> Json.Str("parallel"))
+    val threads = Vector.tabulate(8)(i =>
+      Thread(() => (1 to 3).foreach(_ => add(s"rule $i", "project", Vector(s"sig$i"), source))))
+    threads.foreach(_.start())
+    threads.foreach(_.join())
+    val lessons = read()
+    assertEquals(lessons.length, 24)
+    assertEquals(lessons.map(_.id).distinct.length, 24)
+
   test("confirm: hits and helpful count up, confidence follows"):
     val source = Json.obj("session" -> Json.Str("jkl012"))
     add("Test rule", "project", Vector("tool_error"), source)

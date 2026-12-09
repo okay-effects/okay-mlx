@@ -75,23 +75,34 @@ object Lessons:
     val json = Json.obj("lessons" -> Json.Arr(lessons.map(Lesson.json(_))))
     Files.writeString(f, json.render)
 
-  def add(rule: String, scope: String, signals: Vector[String], source: Json): Lesson =
+  /** the store's lock: a read, a change and a write are one step (two calls at once lost one of them) */
+  private val lock = new Object()
+
+  /** the next id: one past the highest, not `size + 1` (with L1 removed of [L1, L2] the next was L2 again:
+   * one id for two lessons, and `remove` dropped both) */
+  private def nextId(lessons: Vector[Lesson]): String =
+    val highest = lessons.flatMap(l => l.id.stripPrefix("L").toIntOption).maxOption.getOrElse(0)
+    s"L${highest + 1}"
+
+  def add(rule: String, scope: String, signals: Vector[String], source: Json): Lesson = lock.synchronized {
     val lessons = read()
-    val id = s"L${lessons.size + 1}"
+    val id = nextId(lessons)
     val now = System.currentTimeMillis()
     val lesson = Lesson(id, scope, rule, signals, source, Events.iso(now), 0, 0, 0.5)
     write(lessons :+ lesson)
     lesson
+  }
 
-  def remove(id: String): Boolean =
+  def remove(id: String): Boolean = lock.synchronized {
     val lessons = read()
     val filtered = lessons.filterNot(_.id == id)
     if filtered.length == lessons.length then false
     else
       write(filtered)
       true
+  }
 
-  def confirm(id: String, helpful: Boolean): Option[Lesson] =
+  def confirm(id: String, helpful: Boolean): Option[Lesson] = lock.synchronized {
     val lessons = read()
     val updated = lessons.map { l =>
       if l.id == id then
@@ -103,5 +114,6 @@ object Lessons:
     }
     write(updated)
     updated.find(_.id == id)
+  }
 
   def json(lessons: Vector[Lesson]): Json = Json.obj("lessons" -> Json.Arr(lessons.map(Lesson.json(_))))
