@@ -137,3 +137,8 @@ the code, Qwen4-35B-A3B oQ4e, 40 layers (30 linear + 10 attention), 8 experts of
 - **No in-flight prefix dedupe** (`PrefixCache.lookup` once at prefill start): two agents with one system prompt compute
   it twice; a second request cannot pick up the first's snapshot mid-prefill.
 - **The indexer's `raw` eval and PLE per row** (`Qwen4.attention`, `Ple`): mid-graph waits and 48 tiny file reads a row.
+
+Started: mlx-scala branch `qwen4-batch-proj` (worktree, commit 939123b): `Qwen4.linearRows`/`attentionRows` project the B
+rows in one pass, as `Qwen35` does, the sequence's own part row by row. Compiles on JVM and Native; NOT measured yet —
+the Qwen4 A/B needs the machine free of the serving gateway (big-model lock, RAM). Merge after `qwen4Peak` shows the
+gain.
