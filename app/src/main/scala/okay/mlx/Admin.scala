@@ -15,7 +15,9 @@ import okay.llm.{Http, Request}
  *  - `POST /admin/cancel`: every generation stopped, every request waiting dropped;
  *  - `POST /admin/slots {"slots": 32}`: the hot experts a layer by hand (0: all), refused while a generation runs;
  *  - `POST /admin/prefixes {"action": "persist"|"clear"}`: the prefix cache to disk now, or the memory's copies dropped;
- *  - `POST /admin/unload {"force": false}`: no model in memory (refused while a generation runs, unless `force`) */
+ *  - `POST /admin/unload {"force": false}`: no model in memory (refused while a generation runs, unless `force`);
+ *  - `GET /admin/lessons`: the lessons learned (the agent's own mistakes and what worked);
+ *  - `POST /admin/lessons {"action": "add"|"remove"|"confirm", ...}`: add, remove or confirm a lesson */
 object Admin:
   private def s(x: String): Json = Json.Str(x)
   private def n(x: Long): Json = Json.num(x)
@@ -55,6 +57,33 @@ object Admin:
         sw.prefixes(body.field("action").collect { case Json.Str(a) => a }.getOrElse("")) match
           case Right(what) => Http.json(200, Json.obj("result" -> s(what)))
           case Left(why) => error(409, why)
+      case ("GET", "/admin/lessons") => Http.json(200, Lessons.json(Lessons.read()))
+      case ("POST", "/admin/lessons") =>
+        body.field("action").collect { case Json.Str(a) => a }.getOrElse("") match
+          case "add" =>
+            (for
+              rule <- body.field("rule").map(_.string)
+              scope <- body.field("scope").map(_.string)
+              signals <- body.field("signals").map(_.list.map(_.string))
+              source <- body.field("source")
+            yield Lessons.add(rule, scope, signals, source)) match
+              case Some(lesson) => Http.json(200, Json.obj("lesson" -> Lessons.Lesson.json(lesson)))
+              case None => error(400, "{\"rule\", \"scope\", \"signals\", \"source\"} are wanted")
+          case "remove" =>
+            body.field("id").map(_.string) match
+              case Some(id) =>
+                if Lessons.remove(id) then Http.json(200, Json.obj("removed" -> Json.Bool(true)))
+                else error(404, s"lesson $id not found")
+              case None => error(400, "{\"id\": \"L1\"} is wanted")
+          case "confirm" =>
+            (for
+              id <- body.field("id").map(_.string)
+              helpful <- body.field("helpful").map(_.boolean)
+            yield Lessons.confirm(id, helpful)) match
+              case Some(Some(lesson)) => Http.json(200, Json.obj("lesson" -> Lessons.Lesson.json(lesson)))
+              case Some(None) => error(404, "lesson not found")
+              case None => error(400, "{\"id\", \"helpful\"} are wanted")
+          case action => error(400, s"unknown action: $action (want add|remove|confirm)")
       case (_, path) => error(404, path)
 
   /** Prometheus' text: the counters and what the machine and the model are now */
@@ -89,6 +118,8 @@ object Admin:
         "per_second" -> Json.num(math.round(g.perSecond * 10) / 10.0),
         "prefill_done" -> n(g.prefillDone), "prefill_total" -> n(g.prefillTotal)))),
       "waiting" -> n(st.waiting),
+      "weft" -> Json.Arr(Weft.state.map((m, port, active, since) => Json.obj("model" -> s(Weft.prefix + m),
+        "port" -> n(port), "running" -> n(active), "since" -> n(since)))),
       "recent" -> Json.Arr(Metrics.recent.reverse.take(20).map(d => Json.obj("at" -> n(d.at), "model" -> s(d.model),
         "client" -> s(d.client), "prompt_tokens" -> n(d.prompt), "cached_tokens" -> n(d.cached), "tokens" -> n(d.tokens),
         "prefill_ms" -> n(d.prefillMs), "decode_per_second" -> Json.num(math.round(d.perSecond * 10) / 10.0)))),

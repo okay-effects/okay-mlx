@@ -119,3 +119,14 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
 two at once, a client hanging up mid-stream, a guest on the small model, cancel-all) with the invariants checked after
 each round: nothing running or waiting within 60 s, the gateway answering. A hung-up stream used to hold the model until
 the watchdog (60 s): `Token.onEnd/end` now closes what a request's thread left open (Main's `finally`).
+
+## Weft models (2026-12-09)
+
+- A model named `weft/<repo>` (`weft/mlx-community/Qwen3-4B-4bit`; listed in /v1/models for what `weft models` lists) is run by
+  okay-weft, not by mlx-scala's `Model`: `Weft.scala` starts `weft serve <repo> --port N` (a JVM process: Weft is JVM, the gateway
+  native), asks it through okay-llm's `HttpBackend`, stops it when idle (`Settings.unloadAfter(model)`, 30 min if never), on
+  `/admin/unload` and with the gateway. Its generations bypass `Switching`'s model, guests, ladder and prefix store (they are
+  Weft's own process); weights are mapped files, so the page cache is shared. /admin/status has `weft` (model, port, running).
+  Launcher: `OKAY_WEFT_BIN`, `../okay-weft/bin/weft`, `~/.okay-weft/bin/weft`; `OKAY_MLX_WEFT=0` off; port `OKAY_MLX_WEFT_PORT` (8190);
+  logs `~/.okay-mlx/weft-<port>.log`. The child gets a PATH with the JDK (a service's is /usr/bin:/bin). Limits: Weft ignores
+  penalties, `format`, `quote`; Qwen4 is not on Weft yet.

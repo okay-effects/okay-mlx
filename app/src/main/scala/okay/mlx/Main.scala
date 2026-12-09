@@ -36,6 +36,7 @@ import mlx.llm.Models
       go(Programs.ask[App]("Say hello.", 8))     // warm-up: the kernels compiled
       go(Programs.bench[App](s"okay-mlx-$platform", text, Seq(400, 16000, 32000), runs, 256))
     case "serve" :: rest =>
+      Weft.models   // asked now (the JVM takes seconds): the list of /v1/models has the weft/ models at the first look
       type Gw[X] = (Llm + Http + Clock + Fresh + Log)[X]
       Server.run(rest.headOption.map(_.toInt).getOrElse(8090)) { (req, out) =>
         // the gateway managed (Admin): the model loaded, unloaded, the state read
@@ -44,7 +45,7 @@ import mlx.llm.Models
         else if Mcp.handles(req) then
           type Ev[X] = (Events.Gauge + Clock + Http)[X]
           try run(Http.socket(out)(Clock.system(Events.Gauge.of(switching)(
-            Mcp.route[Ev](req, () => Admin.status(switching))))))
+            Mcp.route[Ev](req, () => Admin.status(switching), () => Lessons.json(Lessons.read()))))))
           catch case _: java.io.IOException => () // the client went away: its stream ends
         else
           // the client this thread serves, for /admin/status's generations

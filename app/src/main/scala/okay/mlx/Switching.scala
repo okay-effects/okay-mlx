@@ -124,7 +124,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     m + a.fold("")("+" + _)
   override def models: Vector[String] =
     val all = Models.cached().filterNot(Settings.hidden(_)).flatMap(m => m +: Adapters.of(m).map(a => s"$m+$a"))
-    name +: all.filterNot(_ == name)
+    name +: (all.filterNot(_ == name) ++ Weft.models)
 
   /** the model for a request and its adapter: the one it names if that one loads (`<repo>+<adapter>`: with an
    * adapter that is there), else the one there now (or last) as it is */
@@ -314,6 +314,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       running.toVector.foreach(_.abandon())
       freeGuest()
       free()
+      Weft.stop(all = true, force = force)
       Right(())
   }
 
@@ -481,10 +482,13 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       running -= this
 
   def count(ask: Ask): Int =
+    if Weft.handles(ask.model) then return Weft.count(ask)
     val (b, r) = hold(ask)
     try b.count(ask) finally r.release()
 
   def start(ask: Ask): Llm.Generation =
+    // a model named weft/<repo> runs on Weft, in a process of its own (Weft.scala)
+    if Weft.handles(ask.model) then return Weft.start(ask)
     val (b, r) = hold(ask)
     val g = try b.start(ask) catch case e: Throwable => { r.release(); throw e }
     r.generation = g
