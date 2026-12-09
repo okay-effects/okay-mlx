@@ -7,6 +7,8 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var models: [ModelInfo] = []
     @Published private(set) var admin: Admin.Status?
     @Published private(set) var adminError: String?
+    /// The `weft/<repo>` models the gateway can run on Weft (offered to opencode beside the others).
+    @Published private(set) var weft: [String] = []
     @Published private(set) var openCode = OpenCode.State()
     @Published private(set) var chamber = OpenChamber.State()
     /// What OpenChamber's own API says (its models, its default), when it runs and lets the panel in.
@@ -83,6 +85,7 @@ final class LibraryModel: ObservableObject {
             admin = nil
             adminError = nil
         }
+        weft = status.pid != nil ? await Admin(endpoint: endpoint).weftModels() : []
         if autoSync && !inSync && openCode.readable { syncOpenCode(quietly: true) }
     }
 
@@ -146,7 +149,8 @@ final class LibraryModel: ObservableObject {
     var offered: [(id: String, title: String, context: Int?)] {
         models.filter { !hidden.contains($0.id) }.flatMap { model in
             [(model.id, model.title, model.context)] +
-                model.adapters.map { ("\(model.id)+\($0)", "\(model.title) + \($0)", model.context) }
+                model.adapters.map { ("\(model.id)+\($0)", "\(model.title) + \($0)", model.context) } +
+                (weft.contains("weft/" + model.id) ? [("weft/" + model.id, model.title + " on Weft", model.context)] : [])
         }
     }
 

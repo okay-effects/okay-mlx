@@ -78,6 +78,17 @@ struct Admin: Sendable {
         try await call("GET", "/admin/status", nil, timeout: 3)
     }
 
+    /// The models the gateway runs on Weft (okay-weft): `weft/<repo>` ids of its /v1/models, none when it has no Weft.
+    func weftModels() async -> [String] {
+        guard let url = URL(string: endpoint + "/v1/models") else { return [] }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 3
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = root["data"] as? [[String: Any]] else { return [] }
+        return list.compactMap { $0["id"] as? String }.filter { $0.hasPrefix("weft/") }
+    }
+
     func load(_ model: String, reload: Bool = false) async throws {
         let _: [String: String] = try await call("POST", "/admin/load", ["model": model, "reload": reload], timeout: 600)
     }
