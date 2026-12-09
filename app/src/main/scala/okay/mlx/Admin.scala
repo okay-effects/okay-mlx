@@ -25,7 +25,12 @@ object Admin:
   /** the client a request names itself as: its User-Agent's first product ("opencode/2.2.5 ai-sdk/…" → opencode,
    * "claude-cli/2.1 (external, cli)" → claude-cli) */
   def clientOf(req: Request): String =
-    req.headers.get("user-agent").map(_.trim.takeWhile(c => c != ' ' && c != '/')).filter(_.nonEmpty).getOrElse("?")
+    val product = req.headers.get("user-agent").map(_.trim.takeWhile(c => c != ' ' && c != '/')).filter(_.nonEmpty)
+      .getOrElse("?")
+    // `x-okay-session`: the session of okay-remote behind the request (letters, digits, - and _), told after an @
+    val session = req.headers.get("x-okay-session").map(_.trim).filter(x => x.nonEmpty && x.length <= 40 &&
+      x.forall(c => c.isLetterOrDigit || c == '-' || c == '_'))
+    product + session.fold("")("@" + _)
 
   def handles(req: Request): Boolean = req.path.takeWhile(_ != '?').startsWith("/admin/")
 
