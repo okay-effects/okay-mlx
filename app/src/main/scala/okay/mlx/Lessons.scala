@@ -133,4 +133,8 @@ object Lessons:
     updated.find(_.id == id)
   }
 
+  /** the lessons to review: confidence under `min` (a lesson that keeps not helping) — the owner decides to keep,
+   * fix or remove them; the store itself never drops a lesson on its own */
+  def stale(min: Double = 0.3): Vector[Lesson] = read().filter(_.confidence < min)
+
   def json(lessons: Vector[Lesson]): Json = Json.obj("lessons" -> Json.Arr(lessons.map(Lesson.json(_))))

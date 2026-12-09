@@ -88,6 +88,17 @@ class LessonsSuite extends munit.FunSuite:
     assertEquals(confirmed.get.helpful, 0)
     assertEquals(confirmed.get.confidence, 0.1)  // clamped to minimum
 
+  test("stale: lessons with confidence under the bar are listed for review"):
+    val source = Json.obj("session" -> Json.Str("stale"))
+    add("Good rule", "project", Vector("user_correction"), source)
+    add("Bad rule", "project", Vector("tool_error"), source)
+    // make "Bad rule" stale: confirm it unhelpful twice
+    confirm("L2", helpful = false)
+    confirm("L2", helpful = false)
+    val stale = Lessons.stale()
+    assertEquals(stale.map(_.id), Vector("L2"))
+    assert(stale.head.confidence < 0.3)
+
   test("json: the lessons render as the file's shape"):
     val lessons = Vector(
       Lesson("L1", "project", "Rule 1", Vector("sig1"), Json.obj("session" -> Json.Str("abc")), "2026-12-08", 5, 3, 0.6),

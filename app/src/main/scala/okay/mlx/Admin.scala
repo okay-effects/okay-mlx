@@ -66,6 +66,7 @@ object Admin:
         case Right(job) => Http.json(202, Workshop.started(job))
         case Left(why) => error(400, why)
       case ("GET", "/admin/lessons") => Http.json(200, Lessons.json(Lessons.read()))
+      case ("GET", "/admin/lessons/stale") => Http.json(200, Lessons.json(Lessons.stale()))
       case ("POST", "/admin/lessons") =>
         body.field("action").collect { case Json.Str(a) => a }.getOrElse("") match
           case "add" =>
