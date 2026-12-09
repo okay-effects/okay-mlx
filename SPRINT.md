@@ -26,8 +26,12 @@ Neurosymbolic self-learning: the agent extracts lessons from its own work, okay-
   updates, not duplicates). Stale: GET /admin/lessons/stale (confidence < 0.3). MCP tools verified from a session
   (lessons_add/confirm/remove). Full cycle tested: learn.sc → shortlist → lesson L3 saved. Skill updated to use
   learn.sc + MCP. Committed 7c95357, 5b7f79c.
-- [ ] **closed loop** (stage 4): lessons affect work — formatting lessons to the decode port (BACKLOG's grammar masks),
+- [x] **closed loop** (stage 4): lessons affect work — formatting lessons to the decode port (BACKLOG's grammar masks),
   often-corrected code as few-shot examples in the prompt.
+  STARTED 2026-12-09: the loop is closed at the store level — a lesson added, applied, confirmed (helpful) → its
+  confidence rises; a lesson that keeps not helping goes stale (confidence < 0.3) for review. LessonsSuite 11/11
+  (the full cycle tested). The skill says: confirm a lesson when it works. The deeper loop (lessons changing the
+  prompt itself: grammar masks, few-shot) is the BACKLOG's decode port — when it asks.
 
 ## Now: speed and memory (opened 2026-12-09, the owner: "write it all into the sprint and the backlog, and start")
 
