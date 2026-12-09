@@ -21,6 +21,11 @@ Neurosymbolic self-learning: the agent extracts lessons from its own work, okay-
   STARTED 2026-12-09: scripts/analyze-session.sh — analyzes a session's history, extracts signals without LLM, makes ONE
   LLM call, proposes lessons, saves to the store. Tested with scripts/test-session.json. Next: integrate with session
   logs, add dedupe, confidence updates, stale lesson review.
+  DONE 2026-12-09: scripts/learn.sc (scala-cli) reads the session from opencode's DB, extracts tool errors and text
+  parts, prints a shortlist; the agent names lessons from it and saves via MCP. Dedupe in Lessons.add (same rule text
+  updates, not duplicates). Stale: GET /admin/lessons/stale (confidence < 0.3). MCP tools verified from a session
+  (lessons_add/confirm/remove). Full cycle tested: learn.sc → shortlist → lesson L3 saved. Skill updated to use
+  learn.sc + MCP. Committed 7c95357, 5b7f79c.
 - [ ] **closed loop** (stage 4): lessons affect work — formatting lessons to the decode port (BACKLOG's grammar masks),
   often-corrected code as few-shot examples in the prompt.
 
