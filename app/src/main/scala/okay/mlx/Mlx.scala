@@ -170,9 +170,11 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
         var more = true
         while more && !cancelled do
           if live > 1 then
-            val t = System.nanoTime()
-            more = mlx.bulk(session.prefillStep(chunkNow))
-            val ms = math.max(1.0, (System.nanoTime() - t) / 1e6)
+            // the chunk's own run time, measured inside its task: the wall time of the call includes the steps that ran
+            // first (the bulk lane's wait), and read as the chunk's cost it shrank every chunk to the floor
+            val (m, nanos) = mlx.bulk { val t = System.nanoTime(); val r = session.prefillStep(chunkNow); (r, System.nanoTime() - t) }
+            more = m
+            val ms = math.max(1.0, nanos / 1e6)
             if MlxBackend.trace then System.err.println(f"[Trace] chunk $chunkNow tokens: $ms%.0f ms (at ${session.prefillAt})")
             if more then
               val want = math.round(chunkNow * MlxBackend.chunkTargetMs / ms).toInt
@@ -320,6 +322,7 @@ object MlxBackend:
     private val bulks = java.util.ArrayDeque[Runnable]()
     private var bulkAfter = 0L      // nanoTime before which a bulk task waits while steps do
     private var lastStep = 0L       // nanoTime the step lane last ran
+    private var stepBusy = 0L; private var bulkBusy = 0L; private var traceAt = System.nanoTime()   // OKAY_MLX_TRACE
     private val owed = if share >= 1.0 then 0.0 else (1.0 - share) / math.max(share, 0.01)
     locally:
       val t = Thread(() => loop(), "mlx")
@@ -347,6 +350,12 @@ object MlxBackend:
         val t0 = System.nanoTime()
         try task.nn.run() catch case _: Throwable => ()   // a task reports its own failure to its caller
         val t1 = System.nanoTime()
+        if MlxBackend.trace then
+          if isBulk then bulkBusy += t1 - t0 else stepBusy += t1 - t0
+          if t1 - traceAt > 5_000_000_000L then
+            val wall = (t1 - traceAt).toDouble
+            System.err.println(f"[Trace] thread: steps ${stepBusy / wall * 100}%.0f%%, bulk ${bulkBusy / wall * 100}%.0f%%, idle ${100 - (stepBusy + bulkBusy) / wall * 100}%.0f%%")
+            traceAt = t1; stepBusy = 0; bulkBusy = 0
         lock.lock()
         try
           if isBulk then bulkAfter = t1 + ((t1 - t0) * owed).toLong
