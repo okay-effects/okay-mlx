@@ -71,6 +71,10 @@ build() {
   # a big model in memory and the native build page each other: the NEXT one is small, so only it is unloaded
   curl -s -m 60 -X POST "http://127.0.0.1:$PORT_NEXT/admin/unload" -d '{"force":false}' >/dev/null || true
   (cd "$ROOT" && sbt -batch "appNative/nativeLink")
+  # the native weft (OKAY_MLX_WEFT_PROC=1 runs it as a child) is relinked with it, so it never goes stale: incremental, quick when unchanged
+  if [ -x "$ROOT/../okay-weft/run/.native/target/scala-3.3.8/okay-weft-run" ]; then
+    (cd "$ROOT/../okay-weft" && sbt -batch "appNative/nativeLink") || echo "channels: the native weft did not relink (kept as it was)" >&2
+  fi
   local new="$ROOT/app/.native/target/scala-3.3.8/okay-mlx"
   [ -x "$new" ] || die "no binary at $new"
   local sha dirty=""; sha="$(git -C "$ROOT" rev-parse --short HEAD)"

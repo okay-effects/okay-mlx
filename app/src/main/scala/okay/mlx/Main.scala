@@ -70,11 +70,19 @@ import mlx.llm.Models
           try
             run(Log.to(stderr, Level.Info)(Fresh.from(0)(Clock.system(Http.socket(early)(
               Llm.on(backend)(Gateway.route[Gw](req)))))))
-          catch case e: Throwable if early.started =>
-            // the head is out already: the failure is an event of the stream, not a status
-            System.err.println(s"[Warn] ${req.path}: $e")
-            try early.write(s"data: {\"error\":{\"message\":${Json.quote(e.toString)}}}\n\n".getBytes("UTF-8"))
-            catch case _: java.io.IOException => ()
+          catch
+            case e: Ceiling.Refused if !early.started =>
+              // no room under the memory ceiling: 503 with who holds what (the client may retry when it frees)
+              System.err.println(s"[Warn] ${req.path}: ${e.getMessage}")
+              val body = s"{\"error\":{\"type\":\"memory_ceiling\",\"message\":${Json.quote(e.getMessage)}}}"
+              try early.write((s"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nRetry-After: 30\r\n" +
+                s"Content-Length: ${body.getBytes("UTF-8").length}\r\nConnection: close\r\n\r\n$body").getBytes("UTF-8"))
+              catch case _: java.io.IOException => ()
+            case e: Throwable if early.started =>
+                // the head is out already: the failure is an event of the stream, not a status
+                System.err.println(s"[Warn] ${req.path}: $e")
+                try early.write(s"data: {\"error\":{\"message\":${Json.quote(e.toString)}}}\n\n".getBytes("UTF-8"))
+                catch case _: java.io.IOException => ()
           finally
             early.close()
             token.end()

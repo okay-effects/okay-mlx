@@ -23,6 +23,9 @@ object Ceiling:
     sys.env.get("OKAY_MLX_MEMORY_GB").flatMap(_.toDoubleOption).map(g => (g * 1e9).toLong)
       .getOrElse(if ram > 0 then (ram * 0.8).toLong else Long.MaxValue)
 
+  /** a load the ceiling refuses: the gateway answers 503, not a server error */
+  final class Refused(message: String) extends IllegalStateException(message)
+
   private def held(hs: Vector[Holder]): Long = hs.distinctBy(_.key).map(_.bytes).sum
 
   /** the holders to give back so that a model `key` of `needed` bytes fits under `ceiling`, or why it cannot. Idle
@@ -59,7 +62,7 @@ object Ceiling:
    * when there is no way (the request fails, the model is not loaded) */
   def make(key: String, name: String, needed: Long, ceiling: Long = limit): Unit =
     plan(holders(), key, name, needed, ceiling) match
-      case Left(why) => throw IllegalStateException(why)
+      case Left(why) => throw Refused(why)
       case Right(freed) =>
         freed.foreach { h =>
           System.err.println(s"[Info] ceiling: ${h.name} given back for $name")
