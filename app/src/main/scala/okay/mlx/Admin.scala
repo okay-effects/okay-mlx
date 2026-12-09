@@ -13,6 +13,9 @@ import okay.llm.{Http, Request}
  *  - `POST /admin/load {"model": "<repo>[+<adapter>]", "reload": false}`: that model in memory now (a switch waits for
  *    the generations running) — `reload` loads it again, its settings read anew;
  *  - `POST /admin/cancel`: every generation stopped, every request waiting dropped;
+ *  - `POST /admin/session {"client": "opencode@abc", "paused": true, "priority": 3, "cancel": true}`: a client held (its next
+ *    heavy request waits, with no time limit, until released), given a priority (-9..9: the waiters' order), its running
+ *    generations stopped; `/admin/status` lists `controls` and `waiters`;
  *  - `POST /admin/slots {"slots": 32}`: the hot experts a layer by hand (0: all), refused while a generation runs;
  *  - `POST /admin/prefixes {"action": "persist"|"clear"}`: the prefix cache to disk now, or the memory's copies dropped;
  *  - `POST /admin/unload {"force": false}`: no model in memory (refused while a generation runs, unless `force`);
@@ -56,6 +59,17 @@ object Admin:
           case Left(why) => error(409, why)
       case ("GET", "/admin/metrics") => Http.respond(200, "text/plain; version=0.0.4", metrics(sw))
       case ("POST", "/admin/cancel") => Http.json(200, Json.obj("stopped" -> n(sw.cancelAll())))
+      case ("POST", "/admin/session") =>
+        body.field("client").collect { case Json.Str(c) => c.trim }.filter(c => c.nonEmpty && c.length <= 80 &&
+          c.forall(ch => ch.isLetterOrDigit || "-_@.?".contains(ch))) match
+          case None => error(400, "{\"client\": \"opencode@abc\", \"paused\"?, \"priority\"? (-9..9), \"cancel\"?} is wanted")
+          case Some(c) =>
+            val paused = body.field("paused").collect { case Json.Bool(b) => b }
+            val priority = body.field("priority").collect { case Json.Num(v) => v.toInt }
+            val stopped = if body.field("cancel").exists { case Json.Bool(true) => true; case _ => false } then sw.cancelClient(c) else 0
+            val k = sw.control(c, paused, priority)
+            Http.json(200, Json.obj("client" -> s(c), "paused" -> Json.Bool(k.paused), "priority" -> n(k.priority),
+              "stopped" -> n(stopped)))
       case ("POST", "/admin/slots") =>
         body.field("slots").collect { case Json.Num(v) => v.toInt } match
           case None => error(400, "{\"slots\": 0|16|32|64} is wanted (0: all the experts)")
@@ -132,6 +146,8 @@ object Admin:
         "per_second" -> Json.num(math.round(g.perSecond * 10) / 10.0),
         "prefill_done" -> n(g.prefillDone), "prefill_total" -> n(g.prefillTotal)))),
       "waiting" -> n(st.waiting),
+      "controls" -> Json.Arr(st.controls.map((c, p, k) => Json.obj("client" -> s(c), "paused" -> Json.Bool(p), "priority" -> n(k)))),
+      "waiters" -> Json.Arr(st.waiters.map((c, p) => Json.obj("client" -> s(c), "held" -> Json.Bool(p)))),
       "weft" -> Json.Arr(Weft.state.map((m, port, active, since) => Json.obj("model" -> s(Weft.prefix + m),
         "port" -> n(port), "running" -> n(active), "since" -> n(since)))),
       "recent" -> Json.Arr(Metrics.recent.reverse.take(20).map(d => Json.obj("at" -> n(d.at), "model" -> s(d.model),

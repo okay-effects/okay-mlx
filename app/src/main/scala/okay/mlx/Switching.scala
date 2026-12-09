@@ -2,6 +2,7 @@ package okay.mlx
 
 import okay.llm.{Ask, Llm, Timing}
 import mlx.llm.Models
+import scala.jdk.CollectionConverters.*
 
 /** MODELS BY REQUEST: the model a request names — a repository in the HuggingFace cache that loads
  * (`mlx-community/Qwen3.5-9B-MLX-4bit`) — loaded in place of the one there, ONE in memory at a time — but a SMALL one
@@ -27,6 +28,28 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   private val heavyWaiters = scala.collection.mutable.Queue.empty[Waiter]
   // their count for `state`, which reads it without the lock (a queue's size read there races with enqueue/dequeue)
   private val waitingCount = java.util.concurrent.atomic.AtomicInteger(0)
+  // what a phone (okay-remote) or an owner said of a client: held (its next heavy request waits), a priority (the
+  // waiters' order: the higher first, then the older); in memory, gone with the gateway
+  private val controls = java.util.concurrent.ConcurrentHashMap[String, Switching.Control]()
+  private def controlOf(client: String): Switching.Control = Option(controls.get(client)).getOrElse(Switching.Control())
+  /** a client held or released, given a priority; one of the two defaults is no entry. Wakes the waiters */
+  def control(client: String, paused: Option[Boolean], priority: Option[Int]): Switching.Control = synchronized {
+    val c = controlOf(client)
+    val now = Switching.Control(paused.getOrElse(c.paused), priority.getOrElse(c.priority).max(-9).min(9))
+    if now == Switching.Control() then controls.remove(client) else controls.put(client, now)
+    notifyAll()
+    now
+  }
+  /** a client's generations running stopped (not its waiting request: that is held or released) */
+  def cancelClient(client: String): Int = synchronized {
+    val mine = running.toVector.filter(_.client == client)
+    Metrics.cancelled.addAndGet(mine.size)
+    mine.foreach(_.cancel())
+    notifyAll()
+    mine.size
+  }
+  /** the waiter to go next: not held, the highest priority, the oldest of those */
+  private def nextWaiter: Option[Waiter] = Switching.pick(heavyWaiters.toSeq, _.client, controlOf)
   @volatile private var switching = false
   @volatile private var loading: Option[String] = None
 
@@ -254,20 +277,20 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         r.cancel()
       }
       notifyAll()
-      val ticket = Waiter(key)
+      val ticket = Waiter(key, client)
       heavyWaiters.enqueue(ticket)
       waitingCount.incrementAndGet()
       val deadline = System.nanoTime() + Switching.gateSeconds * 1000000000L
       var said = 0L
       def blocked = running.nonEmpty && !Memory.roomFor(Memory.room, running.size, Memory.reserve)
       try
-        while ticket.superseded || !heavyWaiters.headOption.contains(ticket) || blocked do
+        while ticket.superseded || controlOf(client).paused || !nextWaiter.exists(_ eq ticket) || blocked do
           if ticket.superseded then
             throw new java.util.concurrent.CancellationException("asked again by the same session")
           if Option(Switching.token.get).exists(_.cancelled) then
             Metrics.dropped.incrementAndGet()
             throw new java.util.concurrent.CancellationException("the client is gone")
-          if System.nanoTime() >= deadline then
+          if System.nanoTime() >= deadline && !controlOf(client).paused then
             Metrics.gateTimeouts.incrementAndGet()
             System.err.println(f"[Warn] $client starts with ${Memory.room / 1e9}%.1f GB free, " +
               f"${running.size} generation(s) on ${model.name}, ${heavyWaiters.size} waiting: " +
@@ -429,7 +452,9 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       // held the status — and the panel and the events with it — until it ended
       if loading.nonEmpty || switching then -1L else _root_.mlx.Mlx.activeMemory,
       (System.nanoTime() - used) / 1000000000L, t, waitingCount.get(),
-      Option(current).filter(_ => !switching).map(_.cacheStats))
+      Option(current).filter(_ => !switching).map(_.cacheStats),
+      controls.asScala.toVector.map((c, k) => (c, k.paused, k.priority)).sortBy(_._1),
+      try heavyWaiters.toVector.map(w => (w.client, controlOf(w.client).paused)) catch case _: RuntimeException => Vector.empty)
 
   /** MEMORY AS IT IS NOW, before a request: a mixture of experts whole under pressure put on its hot experts alone;
    * hot, and memory easy again for ten minutes, whole again — IN PLACE (mlx-scala's reslot: no reload, the prefixes
@@ -484,7 +509,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           snapshot = snapshot.nn.copy(adapter = a)
 
   /** a generation going on: its model and client, its prompt (and how much a cache gave), its tokens so far */
-  private final class Waiter(val key: String):
+  private final class Waiter(val key: String, val client: String):
     @volatile var superseded = false
 
   private final class Running(val model: String, val client: String, val onGuest: Boolean = false,
@@ -648,4 +673,11 @@ object Switching:
 
   final case class State(loaded: Option[Loaded], last: String, loading: Option[String], switching: Boolean,
       going: Vector[Going], held: Long, idleSeconds: Long, lastTiming: Option[(Timing, Long)], waiting: Int = 0,
-      cache: Option[MlxBackend.CacheStats] = None)
+      cache: Option[MlxBackend.CacheStats] = None, controls: Vector[(String, Boolean, Int)] = Vector.empty,
+      waiters: Vector[(String, Boolean)] = Vector.empty)
+  /** what is said of a client: held, and a priority (0 is none) */
+  final case class Control(paused: Boolean = false, priority: Int = 0)
+  /** the waiter to go next, oldest first: not held, the highest priority, the oldest of those */
+  def pick[W](waiters: Seq[W], client: W => String, control: String => Control): Option[W] =
+    waiters.filterNot(w => control(client(w)).paused).reduceOption((a, b) =>
+      if control(client(b)).priority > control(client(a)).priority then b else a)
