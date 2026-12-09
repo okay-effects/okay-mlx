@@ -225,7 +225,8 @@ object Mcp:
           "serverInfo" -> Json.obj("name" -> s("okay-mlx"), "version" -> s("0.1")))))
         case Some(x) if x.startsWith("notifications/") => Http.respond[R](202, "text/plain", "")
         case Some("ping") => Http.json[R](200, reply(id, Json.obj()))
-        case Some("tools/list") => Http.json[R](200, reply(id, Json.obj("tools" -> Json.arr(statusTool, lessonsTool, workshopCreateTool, workshopJobsTool))))
+        case Some("tools/list") => Http.json[R](200, reply(id, Json.obj("tools" -> Json.arr(
+          statusTool, lessonsTool, lessonsAddTool, lessonsConfirmTool, lessonsRemoveTool, workshopCreateTool, workshopJobsTool))))
         case Some("tools/call") =>
           val name = params.field("name").collect { case Json.Str(x) => x }.getOrElse("")
           name match
@@ -233,6 +234,36 @@ object Mcp:
               "type" -> s("text"), "text" -> s(status().render))))))
             case "lessons" => Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
               "type" -> s("text"), "text" -> s(lessons().render))))))
+            case "lessons_add" =>
+              val args = params.field("arguments").getOrElse(Json.obj())
+              (for
+                rule <- args.field("rule").map(_.string)
+                scope <- args.field("scope").map(_.string)
+                signals <- args.field("signals").map(_.list.map(_.string))
+                source <- args.field("source")
+              yield Lessons.add(rule, scope, signals, source)) match
+                case Some(lesson) => Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
+                  "type" -> s("text"), "text" -> s(Lessons.Lesson.json(lesson).render))))))
+                case None => Http.json[R](200, failure(id, -32602, "rule, scope, signals, source are required"))
+            case "lessons_confirm" =>
+              val args = params.field("arguments").getOrElse(Json.obj())
+              (for
+                lid <- args.field("id").map(_.string)
+                helpful <- args.field("helpful").map(_.boolean)
+              yield Lessons.confirm(lid, helpful)) match
+                case Some(Some(lesson)) => Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
+                  "type" -> s("text"), "text" -> s(Lessons.Lesson.json(lesson).render))))))
+                case Some(None) => Http.json[R](200, failure(id, -32602, "lesson not found"))
+                case None => Http.json[R](200, failure(id, -32602, "id and helpful are required"))
+            case "lessons_remove" =>
+              val args = params.field("arguments").getOrElse(Json.obj())
+              args.field("id").map(_.string) match
+                case Some(lid) =>
+                  val removed = Lessons.remove(lid)
+                  val content = if removed then """{"removed":true}""" else s"""{"error":"lesson $lid not found"}"""
+                  Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
+                    "type" -> s("text"), "text" -> s(content))))))
+                case None => Http.json[R](200, failure(id, -32602, "id is required"))
             case "workshop_create" =>
               val args = params.field("arguments").getOrElse(Json.obj())
               val (text, bad) = Workshop.create(args) match
