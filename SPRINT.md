@@ -29,6 +29,9 @@ Neurosymbolic self-learning: the agent extracts lessons from its own work, okay-
   OUTCOME 2026-12-09: four lessons in the store from real sessions — L1 (AGENTS.md), L2 (MCP over curl), L3 (edit
   oldString), L4 (write FileSystem errors, from ses_0a08365eeffe: 3 repeated write errors). The loop is exercised:
   learn.sc → shortlist → lessons_add via MCP → lessons_confirm when applied.
+  IMPROVED 2026-12-09: learn.sc now detects all five signals (tool errors, repeated edits ≥3x, undos via git
+  checkout/restore/reset, successes, user messages) — tested on ses_0a0feac (lib.rs edited 5x → L5) and
+  ses_e5ebbeee (git undo). Committed f8187cf, 2f4db68.
 - [x] **closed loop** (stage 4): lessons affect work — formatting lessons to the decode port (BACKLOG's grammar masks),
   often-corrected code as few-shot examples in the prompt.
   STARTED 2026-12-09: the loop is closed at the store level — a lesson added, applied, confirmed (helpful) → its
