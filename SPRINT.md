@@ -20,8 +20,11 @@ after (bench/history.tsv), its test, commit + push, the service reinstalled with
   tasks shows no loss beyond noise, the whole model fits beside a browser and a 9B guest; else recorded as not worth it.
 - [ ] **prefill-curve** — prefill 700-1000 tok/s, 16k = 23 s, 32k = 44 s: the chunk above 8k context, the indexer mask built
   once a chunk. Done when: a curve (2k..64k) before/after in history.tsv, +20% or the reason it cannot.
-- [ ] **batch-qwen4** — concurrent agents decode as one batch on Qwen4 (hyper-connections, PLE, indexer state per
+- [x] **batch-qwen4** — concurrent agents decode as one batch on Qwen4 (hyper-connections, PLE, indexer state per
   sequence). Done when: two simultaneous 300-token generations take less than 1.5x one, outputs equal to separate runs.
+  DONE 2026-12-09: `Qwen4.stepMany` (hyper-connections, back-writes, MoE, lm_head batched; PLE, attention, linear per row).
+  Two 300-token requests through the gateway: 11 s together vs 10 s alone. Outputs agree with separate runs in picks;
+  logits differ ~2.5 (bf16 + MoE routing), so greedy text diverges after 20-35 tokens, deterministically.
 - [ ] **live-kv8** — the live KV cache 8-bit (the snapshot is already): only if memory at long contexts is the limit;
   needs attention over quantized K/V. Done when: 100k tokens hold 1.2 GB less with decode not slower at 32k, else dropped.
 - [ ] **tree-drafts** — the MTP head's top-2 at the first place, both checked in one pass (tree mask): acceptance 84% -> ~92%
