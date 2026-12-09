@@ -99,6 +99,18 @@ class LessonsSuite extends munit.FunSuite:
     assertEquals(stale.map(_.id), Vector("L2"))
     assert(stale.head.confidence < 0.3)
 
+  test("closed loop: add → apply (confirm helpful) → confidence rises"):
+    val source = Json.obj("session" -> Json.Str("loop"))
+    val lesson = add("Use type annotations", "project", Vector("tool_error"), source)
+    assertEquals(lesson.confidence, 0.5)  // starts at 0.5
+    // apply it: confirm helpful twice
+    confirm(lesson.id, helpful = true)
+    val confirmed = confirm(lesson.id, helpful = true)
+    assert(confirmed.nonEmpty)
+    assertEquals(confirmed.get.hits, 3)  // 1 from add, 2 from confirm
+    assertEquals(confirmed.get.helpful, 2)
+    assertEquals(confirmed.get.confidence, 2.0 / 3.0)  // 0.666...
+
   test("json: the lessons render as the file's shape"):
     val lessons = Vector(
       Lesson("L1", "project", "Rule 1", Vector("sig1"), Json.obj("session" -> Json.Str("abc")), "2026-12-08", 5, 3, 0.6),
