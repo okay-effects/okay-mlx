@@ -13,7 +13,7 @@ A_PROMPT="Read this and then write a short story about a lighthouse keeper.\n$BI
 B_PROMPT="Run $RANDOM$RANDOM. Count the lines, then say done.\n$BIG"
 
 curl -sN localhost:$PORT/v1/chat/completions -H 'content-type: application/json' \
-  -d "$(body "$A_PROMPT" 200)" | ts > "$S/a.txt" &
+  -d "$(body "$A_PROMPT" ${A_TOKENS:-200})" | ts > "$S/a.txt" &
 A=$!
 # wait for A's first token, so its decode overlaps B's prefill
 for i in $(seq 1 600); do grep -q '"content":"[^"]' "$S/a.txt" 2>/dev/null && break; sleep 0.5; done

@@ -295,6 +295,8 @@ object MlxBackend:
   object OnThread:
     /** the share of the MLX thread's time prompts get while steps wait (0.5: as much as the steps) */
     val prefillShare: Double = sys.env.get("OKAY_MLX_PREFILL_SHARE").flatMap(_.toDoubleOption).getOrElse(0.5)
+    /** OKAY_MLX_LANES=0: one lane in arrival order, as before the lanes (for measuring) */
+    val lanes: Boolean = !sys.env.get("OKAY_MLX_LANES").contains("0")
     val graceMs: Double = sys.env.get("OKAY_MLX_GRACE_MS").flatMap(_.toDoubleOption).getOrElse(500.0)
     /** THE process's: MLX's streams are the thread's that started MLX (mlx-scala keeps them once), so every model
      * of a process runs on this one */
@@ -361,7 +363,7 @@ object MlxBackend:
       if Thread.currentThread() eq thread then f else run(steps, f)
     /** a long task (a prompt's chunk) in the bulk lane: waits for the steps' turns */
     def bulk[A](f: => A): A =
-      if Thread.currentThread() eq thread then f else run(bulks, f)
+      if Thread.currentThread() eq thread then f else if OnThread.lanes then run(bulks, f) else run(steps, f)
 
   /** OKAY_MLX_DUMP=<dir>: each rendered prompt written there (where two turns' prompts part, a cache misses) */
   private val dumped = java.util.concurrent.atomic.AtomicInteger()
