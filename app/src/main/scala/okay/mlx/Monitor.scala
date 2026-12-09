@@ -97,7 +97,7 @@ object Monitor:
       |d.prompt_tokens+' in ('+d.cached_tokens+' cached) · '+d.tokens+' out · '+d.decode_per_second+'/s')))}
       |async function tick(){try{await Promise.all([history(),status()]);$('age').textContent='';$('age').className='k'}
       |catch(e){$('age').textContent='no answer';$('age').className='bad'}}
-      |const post=(p,b)=>fetch(p,{method:'POST',body:JSON.stringify(b||{})}).then(tick);
+      |const post=(p,b)=>fetch(p,{method:'POST',body:JSON.stringify(b||{})}).then(r=>{if(!r.ok)alert('Read-only here: Cancel and Unload work on the machine itself');tick()});
       |$('cancel').onclick=()=>confirm('Cancel all running generations?')&&post('/admin/cancel');
       |$('unload').onclick=()=>confirm('Unload the model?')&&post('/admin/unload',{force:false});
       |$('win').onchange=draw;addEventListener('resize',draw);tick();setInterval(tick,3000);

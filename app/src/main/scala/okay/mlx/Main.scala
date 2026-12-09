@@ -39,6 +39,17 @@ import mlx.llm.Models
       Weft.models   // asked now (the JVM takes seconds): the list of /v1/models has the weft/ models at the first look
       Sampler.start(() => Admin.status(switching))
       type Gw[X] = (Llm + Http + Clock + Fresh + Log)[X]
+      // THE READ-ONLY DOOR (OKAY_MLX_MONITOR_PORT): the monitor page and its two reads on every address of the machine (a
+      // phone on the same wifi), nothing else — the API, the model, Cancel, Unload stay on 127.0.0.1
+      sys.env.get("OKAY_MLX_MONITOR_PORT").flatMap(_.toIntOption).foreach { port =>
+        val door = Thread(() => Server.run(port, "0.0.0.0") { (req, out) =>
+          val path = req.path.takeWhile(_ != '?')
+          if req.method == "GET" && Set("/admin/monitor", "/admin/history", "/admin/status")(path) then
+            run(Http.socket(out)(Admin.route[Http](req, switching)))
+          else run(Http.socket(out)(Http.json(404, Json.obj("error" -> Json.Str("read-only: the monitor only")))))
+        })
+        door.setDaemon(true); door.setName("monitor-door"); door.start()
+      }
       Server.run(rest.headOption.map(_.toInt).getOrElse(8090)) { (req, out) =>
         // the gateway managed (Admin): the model loaded, unloaded, the state read
         if Admin.handles(req) then run(Http.socket(out)(Admin.route[Http](req, switching)))
