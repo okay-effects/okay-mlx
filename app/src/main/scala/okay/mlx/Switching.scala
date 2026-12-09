@@ -55,6 +55,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
 
   private var changed = System.nanoTime()
   private var warned = false
+  // the gateways alive when the KV budget was last applied (see the idle thread)
+  private var kvPeers = -1
   @volatile private var used = System.nanoTime()
   // MLX's buffers given back in this pause already (a request starts a new one)
   @volatile private var trimmed = false
@@ -383,6 +385,19 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   private val idle = Thread(() =>
     while true do
       Thread.sleep(30000)
+      // THE KV BUDGET, SHARED: how many gateways are alive; a change (one started or stopped) resizes the snapshots'
+      // budget now — alone, the whole configured one (mlx-scala's PrefixCache.trim drops the excess)
+      val peers = math.max(1, Peers.live)
+      if peers != kvPeers then
+        kvPeers = peers
+        val c = synchronized { if switching then null else current }
+        if c != null then
+          try
+            val freed = c.nn.setKvPeers(peers)
+            System.err.println(f"[Info] KV budget: $peers gateway(s) alive, " +
+              f"${Peers.share(c.nn.kvBase, peers) / 1e9}%.1f GB for snapshots" +
+              (if freed > 0 then f" (${freed / 1e9}%.1f GB given back)" else ""))
+          catch case e: Exception => System.err.println(s"[Warn] KV budget: ${e.getMessage}")
       // a generation whose client is gone (the gateway failed to write to it: its stream never closed) holds the
       // model forever — "1 generation running", no unload, no memory fitting: closed after a minute of silence,
       // unless it is inside a step (a long prompt's prefill takes minutes)

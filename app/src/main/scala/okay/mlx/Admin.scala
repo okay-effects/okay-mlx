@@ -159,4 +159,5 @@ object Admin:
       "mlx_active_bytes" -> n(st.held), "idle_seconds" -> n(st.idleSeconds),
       "wired_limit_bytes" -> n(_root_.mlx.Mlx.wiredLimit),
       "memory_room_bytes" -> n(Memory.room), "memory_pressure" -> n(Memory.pressure),
-      "unload_after_minutes" -> n(Settings.unloadAfter), "last_generation" -> last)
+      "unload_after_minutes" -> n(Settings.unloadAfter), "gateways" -> n(math.max(1, Peers.live)),
+      "last_generation" -> last)

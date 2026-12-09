@@ -109,6 +109,18 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   /** the prefixes in memory dropped (not the disk's): the next prompts compute from the beginning or the disk */
   def clearCache(): Unit = mlx(caches.values.foreach(_.clear()))
 
+  /** the KV snapshots' configured budget before sharing: OKAY_MLX_PREFIX_GB */
+  def kvBase: Long = Memory.gigabytes("OKAY_MLX_PREFIX_GB", if cache.store == null then 4.0 else 1.5)
+
+  /** the KV snapshots' budget shared with `peers` gateways alive: every cache's budget set and the excess dropped
+   * now. The bytes given back. On the MLX thread — the caches are its */
+  def setKvPeers(peers: Int): Long = mlx {
+    val bytes = Peers.share(kvBase, peers)
+    val before = caches.values.map(_.bytes).sum
+    caches.values.foreach { c => c.budget = bytes; c.trim() }
+    before - caches.values.map(_.bytes).sum
+  }
+
   /** THE CACHE TO DISK: every prefix in memory not on disk yet written to the store (budget
    * `OKAY_MLX_PREFIX_DISK_GB`) — before a close (a reload for the memory, an unload, a switch) and in a pause: a
    * conversation of 100k tokens on Qwen4 is 2.4 GB and ten minutes to compute, a second or two to read back. How many
@@ -279,7 +291,7 @@ object MlxBackend:
       // the prefixes in memory (on disk too: one evicted comes back from there) — unbounded, a 16k prompt on
       // Qwen3.6-35B left 23 GB active + 5 GB kept on a 38 GB machine: it paged, 0.2 tok/s until restarted
       _root_.mlx.Mlx.setCacheLimit(Memory.gigabytes("OKAY_MLX_CACHE_GB", 1.0))
-      val prefixes = Memory.gigabytes("OKAY_MLX_PREFIX_GB", if store == null then 4.0 else 1.5)
+      val prefixes = Peers.share(Memory.gigabytes("OKAY_MLX_PREFIX_GB", if store == null then 4.0 else 1.5))
       val sampling = Settings.of(name, Sampling.of(dir))
       System.err.println(s"[Info] $name samples as $sampling")
       // WIRED LIMIT (Metal residency budget): OKAY_MLX_WIRED_LIMIT — "0" disables (Metal pages buffers in and out;
