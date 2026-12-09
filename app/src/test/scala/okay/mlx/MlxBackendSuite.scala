@@ -17,6 +17,40 @@ class MlxBackendSuite extends munit.FunSuite:
     assert(f.reply.content.contains("Paris"), f.reply.content)
     assert(f.byStop)
 
+/** parallel agents on one model: a session decoding keeps moving while another's long prompt is read */
+class ParallelSuite extends munit.FunSuite:
+  override val munitTimeout = scala.concurrent.duration.Duration(10, "min")
+  private lazy val dir = Models.snapshot("mlx-community/Qwen3-4B-4bit")
+
+  test("a decoding session keeps a good part of its speed while another's 6k-token prompt is read"):
+    assume(dir.isDefined, "mlx-community/Qwen3-4B-4bit is not in the HuggingFace cache")
+    val backend = MlxBackend.open("qwen3-4b", dir.get)
+    val salt = scala.util.Random.nextLong().abs
+    val filler = (1 to 600).map(i => s"line $i of run $salt: the quick brown fox jumps over the lazy dog and keeps going.").mkString(" ")
+    val a = backend.start(Programs.user("Write a very long, detailed 2000-word essay about the history of Rome, with many sections.").copy(maxTokens = 3000))
+    val seen = new java.util.concurrent.ConcurrentLinkedQueue[Long]()
+    @volatile var stop = false
+    val reader: Runnable = () => while !stop && a.next().isDefined do seen.add(System.nanoTime())
+    val thread = Thread(reader)
+    thread.start()
+    Thread.sleep(6000)                                           // A alone
+    val t0 = System.nanoTime()
+    val alone = seen.toArray.map(_.asInstanceOf[Long]).count(_ >= t0 - 4_000_000_000L) / 4.0
+    val b = backend.start(Programs.user(filler + " Say done.").copy(maxTokens = 4))
+    val first = b.next()                                         // B's prompt read (its first token out)
+    val t1 = System.nanoTime()
+    while b.next().isDefined do ()
+    b.close()
+    stop = true
+    thread.join()
+    a.close()
+    val secs = (t1 - t0) / 1e9
+    val inWindow = seen.toArray.map(_.asInstanceOf[Long]).count(t => t >= t0 && t <= t1) / secs
+    println(f"A alone $alone%.1f tok/s; B's prompt read in $secs%.1f s, A beside it $inWindow%.1f tok/s")
+    assert(first.isDefined)
+    // one lane in arrival order gave A one token a chunk (a tenth of its speed or less); now a third or so
+    assert(inWindow >= 0.2 * alone, f"A beside B's prompt: $inWindow%.1f tok/s against $alone%.1f alone")
+
 /** the gateway's models by request: the one a request names loaded in place; Claude's names never switch it */
 class SwitchingSuite extends munit.FunSuite:
   override val munitTimeout = scala.concurrent.duration.Duration(5, "min")

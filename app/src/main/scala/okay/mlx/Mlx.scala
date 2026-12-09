@@ -1,7 +1,7 @@
 package okay.mlx
 
 import java.nio.file.Path
-import java.util.concurrent.{Callable, ExecutionException, Executors}
+import java.util.concurrent.ExecutionException
 import okay.llm.{Ask, Llm, Timing}
 import mlx.llm.{Adaptable, Batch, Chat, Lora, Model, PrefixCache, PrefixStore, Quote, Sampling, Session}
 
@@ -34,9 +34,21 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     if ok then slotsNow = model.expertSlots
     ok
   }
-  private def prompt(ask: Ask): Array[Int] =
-    MlxBackend.dump(chat, ask)
-    chat.prompt(ask.messages, ask.tools, MlxBackend.kwargs(ask))
+  // A PROMPT'S TOKENS, made on the caller's thread, not the MLX thread's: a 100k-token prompt takes a second or more
+  // to render and tokenize, and every session decoding stopped for it (and twice: the gateway counts a request's
+  // tokens, then starts it). The tokenizer keeps a word cache that is not thread safe, so one at a time here; the last
+  // few asks' tokens are kept (by identity: the count and the start of a request are the same `Ask`)
+  private val tokenizing = new Object
+  private val tokened = scala.collection.mutable.ArrayBuffer.empty[(Ask, Array[Int])]
+  private def prompt(ask: Ask): Array[Int] = tokenizing.synchronized {
+    tokened.find(_._1 eq ask).map(_._2).getOrElse {
+      MlxBackend.dump(chat, ask)
+      val t = chat.prompt(ask.messages, ask.tools, MlxBackend.kwargs(ask))
+      tokened += ask -> t
+      if tokened.length > 4 then tokened.remove(0)
+      t
+    }
+  }
 
   private def sampling(ask: Ask): Sampling =
     val s = ask.sampling
@@ -44,7 +56,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
       s.topK.getOrElse(defaults.topK), s.seed, s.presencePenalty.getOrElse(defaults.presencePenalty),
       s.frequencyPenalty.getOrElse(defaults.frequencyPenalty))
 
-  def count(ask: Ask): Int = mlx(prompt(ask).length)
+  def count(ask: Ask): Int = prompt(ask).length
 
   // THE BATCH of the requests decoding on this model, and how many are open now (both on the MLX thread alone)
   private val batch = Batch(model)
@@ -120,8 +132,9 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     _root_.mlx.Mlx.clearCache()
   }
 
-  def start(ask: Ask): Llm.Generation = mlx(new MlxBackend.Cancellable:
-    private val tokens = prompt(ask)
+  def start(ask: Ask): Llm.Generation = startWith(ask, prompt(ask))
+
+  private def startWith(ask: Ask, tokens: Array[Int]): Llm.Generation = mlx(new MlxBackend.Cancellable:
     private val prefixes = caches.getOrElseUpdate(adapterNow, PrefixCache(cache.budget))
     // a prompt's prefixes kept across requests: an agent's system prompt, tools and the conversation so far
     // kept too: the state after the answer and after a tool call's opener (the next turn begins there); the model's
@@ -129,8 +142,8 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     // EXACT QUOTES when asked (okay_quote, okay-inlay specs/quotes.md): between the markers every token continues
     // a span of the sources given — each tokenized alone, a blank line between — or of the prompt
     private val quote: Quote | Null = ask.quote.fold(null) { q =>
-      val source = if q.sources.isEmpty then tokens
-        else q.sources.map(chat.tokenizer.encode).reduce((a, b) => a ++ chat.tokenizer.encode("\n\n") ++ b)
+      val source = if q.sources.isEmpty then tokens else tokenizing.synchronized(
+        q.sources.map(chat.tokenizer.encode).reduce((a, b) => a ++ chat.tokenizer.encode("\n\n") ++ b))
       Quote(chat.tokenizer, source, q.open, q.close)
     }
     // BATCHED when not alone: a request that starts while another runs decodes plainly (no guesses, no drafts: a
@@ -148,9 +161,22 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     def cancel(): Unit = cancelled = true
     def progress: (Int, Int) = (math.max(0, session.prefillAt), session.promptLength)
     private var prefilled = false
+    // the chunk in tokens: kept at about `chunkTargetMs` of work while others are going (a chunk is a read of the weights
+    // and a mask over the context: its time grows with both the tokens and the depth), at most `sharedChunk`
+    private var chunkNow = 256
     def next(): Option[String] =
       if !prefilled then
-        while !cancelled && mlx(session.prefillStep(if live > 1 then MlxBackend.sharedChunk else Session.chunk)) do ()
+        var more = true
+        while more && !cancelled do
+          if live > 1 then
+            val t = System.nanoTime()
+            more = mlx.bulk(session.prefillStep(chunkNow))
+            val ms = math.max(1.0, (System.nanoTime() - t) / 1e6)
+            if MlxBackend.trace then System.err.println(f"[Trace] chunk $chunkNow tokens: $ms%.0f ms (at ${session.prefillAt})")
+            if more then
+              val want = math.round(chunkNow * MlxBackend.chunkTargetMs / ms).toInt
+              chunkNow = math.max(128, math.min(MlxBackend.sharedChunk, want))
+          else more = mlx.bulk(session.prefillStep(Session.chunk))
         prefilled = true
       if cancelled then return None
       mlx(session.next().map { t =>
@@ -202,7 +228,10 @@ object MlxBackend:
     def apply(f: => Unit): Unit = if done.compareAndSet(false, true) then f
 
   /** a prompt's chunk while other requests are going: about a third of a second of prefill on Qwen3.6-35B */
-  val sharedChunk: Int = sys.env.get("OKAY_MLX_SHARED_CHUNK").flatMap(_.toIntOption).getOrElse(512)
+  val sharedChunk: Int = sys.env.get("OKAY_MLX_SHARED_CHUNK").flatMap(_.toIntOption).getOrElse(1024)
+  /** how long a prefill chunk may hold the MLX thread while others are going (ms): the steps wait for at most that */
+  val trace: Boolean = sys.env.contains("OKAY_MLX_TRACE")
+  val chunkTargetMs: Double = sys.env.get("OKAY_MLX_CHUNK_MS").flatMap(_.toDoubleOption).getOrElse(600.0)
 
   /** MLX's memory after a request: what its arrays hold, what it keeps for reuse, the most it held */
   def memory(): Unit =
@@ -261,22 +290,70 @@ object MlxBackend:
 
   /** a thread all MLX calls run on: `apply(f)` runs `f` there (at once if on it already) and gives its value */
   object OnThread:
+    /** the share of the MLX thread's time prompts get while steps wait (0.5: as much as the steps) */
+    val prefillShare: Double = sys.env.get("OKAY_MLX_PREFILL_SHARE").flatMap(_.toDoubleOption).getOrElse(0.5)
+    val graceMs: Double = sys.env.get("OKAY_MLX_GRACE_MS").flatMap(_.toDoubleOption).getOrElse(15.0)
     /** THE process's: MLX's streams are the thread's that started MLX (mlx-scala keeps them once), so every model
      * of a process runs on this one */
     lazy val shared: OnThread = OnThread()
-  final class OnThread:
+  /** THE MLX THREAD, in two lanes: `apply` (a token's step, a status read, a load: short, someone waiting on a stream)
+   * and `bulk` (a prompt's chunk: long, and nobody sees it move). While steps wait, a bulk task runs only once the
+   * bulk lane's share of the time is due: after a task of `d` ms, the steps get `d * (1 - share) / share` ms
+   * (OKAY_MLX_PREFILL_SHARE, 0.5: as much as the prompts) — before, one lane in arrival order gave a session
+   * decoding beside another's long prompt ONE step a chunk (Qwen4 at 40k depth: 0.4 tok/s against 30 alone). With
+   * no step waiting a bulk task goes at once (a prompt alone is read at full speed), after a short grace in which
+   * the step lane was busy a moment ago (its sessions are writing their tokens out and come back in a millisecond) */
+  final class OnThread(share: Double = OnThread.prefillShare, graceMs: Double = OnThread.graceMs):
     @volatile private var thread: Thread | Null = null
-    private val executor = Executors.newSingleThreadExecutor { r =>
-      val t = Thread(r, "mlx")
+    private val lock = java.util.concurrent.locks.ReentrantLock()
+    private val wake = lock.newCondition()
+    private val steps = java.util.ArrayDeque[Runnable]()
+    private val bulks = java.util.ArrayDeque[Runnable]()
+    private var bulkAfter = 0L      // nanoTime before which a bulk task waits while steps do
+    private var lastStep = 0L       // nanoTime the step lane last ran
+    private val owed = if share >= 1.0 then 0.0 else (1.0 - share) / math.max(share, 0.01)
+    locally:
+      val t = Thread(() => loop(), "mlx")
       t.setDaemon(true)
       thread = t
-      t
-    }
+      t.start()
+    private def loop(): Unit =
+      while true do
+        var task: Runnable | Null = null
+        var isBulk = false
+        lock.lock()
+        try
+          while task == null do
+            val now = System.nanoTime()
+            if !bulks.isEmpty && (steps.isEmpty && now - lastStep > graceMs * 1e6 || now >= bulkAfter) then
+              task = bulks.poll(); isBulk = true
+            else if !steps.isEmpty then task = steps.poll()
+            else if !bulks.isEmpty then
+              // steps were busy a moment ago: wait out the grace (or for a step), then the bulk goes
+              val wait = math.max(1L, (graceMs * 1e6).toLong - (now - lastStep))
+              wake.awaitNanos(math.min(wait, math.max(1L, bulkAfter - now)))
+            else wake.await()
+        finally lock.unlock()
+        val t0 = System.nanoTime()
+        try task.nn.run() catch case _: Throwable => ()   // a task reports its own failure to its caller
+        val t1 = System.nanoTime()
+        lock.lock()
+        try
+          if isBulk then bulkAfter = t1 + ((t1 - t0) * owed).toLong
+          else lastStep = t1
+        finally lock.unlock()
+    private def run[A](lane: java.util.ArrayDeque[Runnable], f: => A): A =
+      val done = java.util.concurrent.CompletableFuture[A]()
+      val r: Runnable = () => try done.complete(f) catch case e: Throwable => done.completeExceptionally(e)
+      lock.lock()
+      try { lane.add(r); wake.signal() } finally lock.unlock()
+      try done.get()
+      catch case e: ExecutionException => throw e.getCause
     def apply[A](f: => A): A =
-      if Thread.currentThread() eq thread then f
-      else
-        try executor.submit((() => f): Callable[A]).get()
-        catch case e: ExecutionException => throw e.getCause
+      if Thread.currentThread() eq thread then f else run(steps, f)
+    /** a long task (a prompt's chunk) in the bulk lane: waits for the steps' turns */
+    def bulk[A](f: => A): A =
+      if Thread.currentThread() eq thread then f else run(bulks, f)
 
   /** OKAY_MLX_DUMP=<dir>: each rendered prompt written there (where two turns' prompts part, a cache misses) */
   private val dumped = java.util.concurrent.atomic.AtomicInteger()
