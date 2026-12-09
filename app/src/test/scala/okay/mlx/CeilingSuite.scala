@@ -27,3 +27,8 @@ class CeilingSuite extends munit.FunSuite:
     val hs = Vector(h("gateway", 20, key = "k"), h("weft", 20, key = "k"))
     assertEquals(Ceiling.plan(hs, "k", "again", 20 * G, 25 * G), Right(Vector.empty))
   }
+
+  test("a model bigger than the ceiling itself is refused with that said") {
+    val Left(why) = Ceiling.plan(Vector.empty, "c", "big", 40 * G, 30 * G): @unchecked
+    assert(why.contains("more than the ceiling"), why)
+  }

@@ -46,9 +46,11 @@ object Ceiling:
       if fits(left) then Right(freed.result())
       else
         def gb(b: Long) = f"${b / 1e9}%.1f GB"
-        Left(s"memory ceiling ${gb(ceiling)}: $name needs ${gb(needed)} and ${left.map(h => s"${h.name} (${gb(h.bytes)})")
-          .mkString(", ")} hold${if left.size == 1 then "s" else ""} ${gb(held(left))} and ${
-          if left.forall(_.busy) then "are busy" else "cannot give it back"}")
+        if left.isEmpty then Left(s"memory ceiling ${gb(ceiling)}: $name needs ${gb(needed)}, more than the ceiling")
+        else
+          Left(s"memory ceiling ${gb(ceiling)}: $name needs ${gb(needed)} and ${left.map(h => s"${h.name} (${gb(h.bytes)})")
+            .mkString(", ")} hold${if left.size == 1 then "s" else ""} ${gb(held(left))} and ${
+            if left.forall(_.busy) then "are busy" else "cannot give it back"}")
 
   /** who the gateway's pieces say they hold (the gateway's model and guest, each Weft model) */
   private var sources = Vector.empty[() => Vector[Holder]]
