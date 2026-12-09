@@ -28,7 +28,13 @@ object Weft:
     val here = Path.of(sys.props.getOrElse("user.dir", ".")).toAbsolutePath
     (sys.env.get("OKAY_WEFT_BIN").map(Path.of(_)).toVector ++
       Vector(here.resolve("../okay-weft/bin/weft").normalize, home.resolve("work/my/okay-weft/bin/weft"),
-        home.resolve(".okay-weft/bin/weft"))).find(Files.isExecutable)
+        home.resolve(".okay-weft/bin/weft"))).find(Files.isExecutable).map(native)
+
+  /** the NATIVE build of Weft (`sbt appNative/nativeLink`: no JVM, quick start, less memory) when it is built beside
+   * the launcher; OKAY_WEFT_NATIVE=0 keeps the JVM launcher */
+  private[mlx] def native(launcher: Path): Path =
+    val bin = launcher.resolveSibling("../run/.native/target/scala-3.3.8/okay-weft-run").normalize
+    if sys.env.get("OKAY_WEFT_NATIVE").contains("0") || !Files.isExecutable(bin) then launcher else bin
 
   /** the launcher wants `java` (and sbt, once, for its classpath): a service's PATH is /usr/bin:/bin — the JDK of
    * JAVA_HOME, SDKMAN's, Homebrew's and Coursier's directories are added when they are there */
