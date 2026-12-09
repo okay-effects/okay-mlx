@@ -161,6 +161,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     def cancel(): Unit = cancelled = true
     def progress: (Int, Int) = (math.max(0, session.prefillAt), session.promptLength)
     private var prefilled = false
+    private var deciding = false   // counted in `mlx.decoders` (once)
     // the chunk in tokens: kept at about `chunkTargetMs` of work while others are going (a chunk is a read of the weights
     // and a mask over the context: its time grows with both the tokens and the depth), at most `sharedChunk`
     private var chunkNow = 256
@@ -178,6 +179,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
               chunkNow = math.max(128, math.min(MlxBackend.sharedChunk, want))
           else more = mlx.bulk(session.prefillStep(Session.chunk))
         prefilled = true
+        if !cancelled then deciding = mlx.decoders.incrementAndGet() > 0
       if cancelled then return None
       mlx(session.next().map { t =>
         val piece = stream.push(t)
@@ -193,6 +195,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     private val closed = MlxBackend.Once()
     def close(): Unit = mlx {
       closed {
+        if deciding then { deciding = false; mlx.decoders.decrementAndGet() }
         session.close()
         live -= 1
         if batch.rounds > 0 then
@@ -292,7 +295,7 @@ object MlxBackend:
   object OnThread:
     /** the share of the MLX thread's time prompts get while steps wait (0.5: as much as the steps) */
     val prefillShare: Double = sys.env.get("OKAY_MLX_PREFILL_SHARE").flatMap(_.toDoubleOption).getOrElse(0.5)
-    val graceMs: Double = sys.env.get("OKAY_MLX_GRACE_MS").flatMap(_.toDoubleOption).getOrElse(15.0)
+    val graceMs: Double = sys.env.get("OKAY_MLX_GRACE_MS").flatMap(_.toDoubleOption).getOrElse(500.0)
     /** THE process's: MLX's streams are the thread's that started MLX (mlx-scala keeps them once), so every model
      * of a process runs on this one */
     lazy val shared: OnThread = OnThread()
@@ -301,9 +304,13 @@ object MlxBackend:
    * bulk lane's share of the time is due: after a task of `d` ms, the steps get `d * (1 - share) / share` ms
    * (OKAY_MLX_PREFILL_SHARE, 0.5: as much as the prompts) — before, one lane in arrival order gave a session
    * decoding beside another's long prompt ONE step a chunk (Qwen4 at 40k depth: 0.4 tok/s against 30 alone). With
-   * no step waiting a bulk task goes at once (a prompt alone is read at full speed), after a short grace in which
-   * the step lane was busy a moment ago (its sessions are writing their tokens out and come back in a millisecond) */
+   * no session decoding a bulk task goes at once (a prompt alone is read at full speed). A session decoding comes
+   * back for its next step only after it has written its token out (milliseconds, on a busy server tens): its
+   * share is kept for it (`decoders`, counted by the sessions) unless it has not come back in `graceMs` (a hung
+   * client, a pause) */
   final class OnThread(share: Double = OnThread.prefillShare, graceMs: Double = OnThread.graceMs):
+    /** the sessions decoding now (past their prompt, not closed): they come back for steps */
+    val decoders = java.util.concurrent.atomic.AtomicInteger()
     @volatile private var thread: Thread | Null = null
     private val lock = java.util.concurrent.locks.ReentrantLock()
     private val wake = lock.newCondition()
@@ -325,11 +332,12 @@ object MlxBackend:
         try
           while task == null do
             val now = System.nanoTime()
-            if !bulks.isEmpty && (steps.isEmpty && now - lastStep > graceMs * 1e6 || now >= bulkAfter) then
+            val idle = decoders.get == 0 || now - lastStep > graceMs * 1e6
+            if !bulks.isEmpty && (steps.isEmpty && idle || now >= bulkAfter) then
               task = bulks.poll(); isBulk = true
             else if !steps.isEmpty then task = steps.poll()
             else if !bulks.isEmpty then
-              // steps were busy a moment ago: wait out the grace (or for a step), then the bulk goes
+              // a session decoding is about to come back for its step: wait for it (or the share's end, or the grace's)
               val wait = math.max(1L, (graceMs * 1e6).toLong - (now - lastStep))
               wake.awaitNanos(math.min(wait, math.max(1L, bulkAfter - now)))
             else wake.await()
