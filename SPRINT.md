@@ -81,16 +81,20 @@ read (ours ~350 MB: ~70 misses x 5 MB). Order: the cheap lever first, then the q
 - [~] **bits by sensitivity** for cold experts (their `measure` + knapsack `allocate`): per expert group the KL when only
   it is squeezed to 2/3 bits, a knapsack under a byte budget picks the code per group; MLX affine quant, our format.
   Target: a miss reads less (350 MB -> ~150 MB a token), the whole model 22.4 -> ~16-19 GB.
-  DONE 2026-12-10 (mlx-scala c7efb0b): `Squeeze` — host affine quantizer, `allocate` (knapsack, equal to brute force in
-  its suite). TO DO: (1) `Qwen4.squeeze(layer, bits)` in memory + harness `qwen4Sensitivity` (KL per layer's experts at
-  2 and 3 bits, teacher-forced on the held-out set; needs a quiet machine, ~40 layers x 2 bits); (2) the allocation to a
-  config (per-tensor `quantization` entries in config.json, as mlx_lm reads them) and a writer of the new shards;
-  (3) the loader and the hot cache on mixed bits (the cache's slot size is per layer, so it follows). The source is our
-  4-bit oQ4e, not bf16: a squeeze from 4 bits compounds the error — read the numbers as an upper bound.
-- [~] **PLE/n-gram table**: read already as theirs is — one `FileChannel.read` of just the rows (mlx-scala Qwen4
-  `lookup`; weft `TableTier`), nothing mapped. What is NOT done: the rows go through the page cache (they push the
-  experts' pages out under pressure; F_NOCACHE would stop it) and a hot-row cache (frequent n-gram buckets) is absent.
-  Measure first: rows read a token and their share of the page cache under load; then decide.
+  CODE DONE 2026-12-10/11 (mlx-scala, branch feature/qwen4): `Squeeze` (host quantizer, `allocate` knapsack = brute
+  force in its suite, c7efb0b); `Qwen4.squeezeExperts(layer, bits)` in memory; `qwen4Sensitivity held tokens bits` (KL
+  per layer, resumable TSV in okay-desk-private/qwen4/sensitivity-<bits>.tsv); `qwen4Squeezed tsv saveGB bits out` (the
+  knapsack, then `Requant.experts`: a model directory with the chosen layers' experts at 2/4/8 bits, config
+  `quantization` overrides, untouched shards hard-linked; RequantSuite) (73ed00c, 24d2c1c). The loader and the hot
+  cache already follow per-module widths (oQ4e itself is mixed; a slot's size is its layer's). NOT RUN: the sensitivity
+  needs a quiet machine (~40 layers x one teacher-forced pass each). Then: write the 2-bit-where-cheap model, run
+  `qwen4Lean` and a bench on it, compare KL to the 4-bit. Widths 3, 5, 6 pack differently — not written. The source is
+  our 4-bit oQ4e, not bf16: a squeeze from 4 bits compounds the error — read the numbers as an upper bound.
+- [x] **PLE/n-gram table** (DONE 2026-12-11, NOT MEASURED): rows read with F_NOCACHE (`okm_open_fd_nocache`,
+  `okm_pread`; libokm rebuilt aside and renamed in; mlx-scala 9af5c85, `Rows`; weft fe48f8d `TableTier.reader` set by
+  `Open`) and a cache of hot dequantized rows (`MLX_SCALA_PLE_ROWS` a layer, default 8192; `WEFT_PLE_ROWS` total, default
+  65536; 0 off; `MLX_SCALA_PLE_NOCACHE=0` back to the page cache). Measure under load: tokens/s of a long decode and the
+  cache's hit rate (`RowCache.hits/misses`) before turning anything else.
 - [ ] **Not now**: their runtime as a weft child (Python, unpinned git main, a binary .ptx in the package: read first,
   isolated environment); their 52 MB drafter (we have the MTP head; measure after the above).
 
