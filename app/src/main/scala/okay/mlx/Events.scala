@@ -194,6 +194,43 @@ object Mcp:
     "inputSchema" -> Json.obj("type" -> s("object"), "properties" -> Json.obj(
       "id" -> Json.obj("type" -> s("string")))))
 
+  val lessonsReviewTool: Json = Json.obj("name" -> s("lessons_review"),
+    "description" -> s("Lessons needing review: NeedsReview, stale (confidence under 0.3), or harmful > helpful"),
+    "inputSchema" -> Json.obj("type" -> s("object"), "properties" -> Json.obj()))
+
+  val lessonsRefineTool: Json = Json.obj("name" -> s("lessons_refine"),
+    "description" -> s("Refine a lesson's wording (same id, confidence kept)"),
+    "inputSchema" -> Json.obj("type" -> s("object"), "required" -> Json.arr(s("id"), s("rule"), s("reason")),
+      "properties" -> Json.obj(
+        "id" -> Json.obj("type" -> s("string")),
+        "rule" -> Json.obj("type" -> s("string"), "description" -> s("The new rule text")),
+        "reason" -> Json.obj("type" -> s("string"), "description" -> s("Why the wording changed")))))
+
+  val lessonsReplaceTool: Json = Json.obj("name" -> s("lessons_replace"),
+    "description" -> s("Replace a lesson with a new one (old becomes Superseded, history kept)"),
+    "inputSchema" -> Json.obj("type" -> s("object"), "required" -> Json.arr(s("id"), s("rule"), s("scope"), s("reason")),
+      "properties" -> Json.obj(
+        "id" -> Json.obj("type" -> s("string")),
+        "rule" -> Json.obj("type" -> s("string"), "description" -> s("The new rule text")),
+        "scope" -> Json.obj("type" -> s("string"), "description" -> s("project or global")),
+        "reason" -> Json.obj("type" -> s("string"), "description" -> s("Why the lesson is replaced")))))
+
+  val lessonsRetireTool: Json = Json.obj("name" -> s("lessons_retire"),
+    "description" -> s("Retire a lesson (soft delete — kept for history, not applied)"),
+    "inputSchema" -> Json.obj("type" -> s("object"), "required" -> Json.arr(s("id"), s("reason")),
+      "properties" -> Json.obj(
+        "id" -> Json.obj("type" -> s("string")),
+        "reason" -> Json.obj("type" -> s("string"), "description" -> s("Why the lesson is retired")))))
+
+  val lessonsMergeTool: Json = Json.obj("name" -> s("lessons_merge"),
+    "description" -> s("Merge several lessons into one (all inputs become Superseded)"),
+    "inputSchema" -> Json.obj("type" -> s("object"), "required" -> Json.arr(s("ids"), s("rule"), s("scope"), s("reason")),
+      "properties" -> Json.obj(
+        "ids" -> Json.obj("type" -> s("array"), "items" -> Json.obj("type" -> s("string"))),
+        "rule" -> Json.obj("type" -> s("string"), "description" -> s("The merged rule text")),
+        "scope" -> Json.obj("type" -> s("string"), "description" -> s("project or global")),
+        "reason" -> Json.obj("type" -> s("string"), "description" -> s("Why the lessons are merged")))))
+
   val workshopCreateTool: Json = Json.obj("name" -> s("workshop_create"),
     "description" -> s("Make a new model from one the gateway has, then use it by its id. kind=derive: its layers applied " +
       "as `layers` says (pairs | repeat:A-B:N | 0,1,1,2…), a model local/<name>, also weft/local/<name>. kind=program: " +
@@ -226,7 +263,9 @@ object Mcp:
         case Some(x) if x.startsWith("notifications/") => Http.respond[R](202, "text/plain", "")
         case Some("ping") => Http.json[R](200, reply(id, Json.obj()))
         case Some("tools/list") => Http.json[R](200, reply(id, Json.obj("tools" -> Json.arr(
-          statusTool, lessonsTool, lessonsAddTool, lessonsConfirmTool, lessonsRemoveTool, workshopCreateTool, workshopJobsTool))))
+          statusTool, lessonsTool, lessonsAddTool, lessonsConfirmTool, lessonsRemoveTool,
+          lessonsReviewTool, lessonsRefineTool, lessonsReplaceTool, lessonsRetireTool, lessonsMergeTool,
+          workshopCreateTool, workshopJobsTool))))
         case Some("tools/call") =>
           val name = params.field("name").collect { case Json.Str(x) => x }.getOrElse("")
           name match
@@ -264,6 +303,62 @@ object Mcp:
                   Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
                     "type" -> s("text"), "text" -> s(content))))))
                 case None => Http.json[R](200, failure(id, -32602, "id is required"))
+            case "lessons_review" =>
+              Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
+                "type" -> s("text"), "text" -> s(Lessons.json(Lessons.review()).render))))))
+            case "lessons_refine" =>
+              val args = params.field("arguments").getOrElse(Json.obj())
+              (for
+                lid <- args.field("id").map(_.string)
+                rule <- args.field("rule").map(_.string)
+                reason <- args.field("reason").map(_.string)
+              yield Lessons.refine(lid, rule, reason)) match
+                case Some(Some(lesson)) => Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
+                  "type" -> s("text"), "text" -> s(Lessons.Lesson.json(lesson).render))))))
+                case Some(None) => Http.json[R](200, failure(id, -32602, "lesson not found"))
+                case None => Http.json[R](200, failure(id, -32602, "id, rule and reason are required"))
+            case "lessons_replace" =>
+              val args = params.field("arguments").getOrElse(Json.obj())
+              val lid = args.field("id").map(_.string)
+              val rule = args.field("rule").map(_.string)
+              val scope = args.field("scope").map(_.string)
+              val reason = args.field("reason").map(_.string)
+              (lid, rule, scope, reason) match
+                case (Some(i), Some(r), Some(sc), Some(re)) =>
+                  Lessons.replace(i, r, sc, re) match
+                    case Some(pair) =>
+                      val (superseded, newLesson) = pair
+                      Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
+                        "type" -> s("text"), "text" -> s(Json.obj("superseded" -> Lessons.Lesson.json(superseded),
+                          "lesson" -> Lessons.Lesson.json(newLesson)).render))))))
+                    case None => Http.json[R](200, failure(id, -32602, "lesson not found"))
+                case _ => Http.json[R](200, failure(id, -32602, "id, rule, scope and reason are required"))
+            case "lessons_retire" =>
+              val args = params.field("arguments").getOrElse(Json.obj())
+              (for
+                lid <- args.field("id").map(_.string)
+                reason <- args.field("reason").map(_.string)
+              yield Lessons.retire(lid, reason)) match
+                case Some(Some(lesson)) => Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
+                  "type" -> s("text"), "text" -> s(Lessons.Lesson.json(lesson).render))))))
+                case Some(None) => Http.json[R](200, failure(id, -32602, "lesson not found"))
+                case None => Http.json[R](200, failure(id, -32602, "id and reason are required"))
+            case "lessons_merge" =>
+              val args = params.field("arguments").getOrElse(Json.obj())
+              val ids = args.field("ids").map(_.list.map(_.string))
+              val rule = args.field("rule").map(_.string)
+              val scope = args.field("scope").map(_.string)
+              val reason = args.field("reason").map(_.string)
+              (ids, rule, scope, reason) match
+                case (Some(is), Some(r), Some(sc), Some(re)) =>
+                  Lessons.merge(is, r, sc, re) match
+                    case Some(pair) =>
+                      val (newLesson, superseded) = pair
+                      Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
+                        "type" -> s("text"), "text" -> s(Json.obj("lesson" -> Lessons.Lesson.json(newLesson),
+                          "superseded" -> Json.Arr(superseded.map(Lessons.Lesson.json(_)))).render))))))
+                    case None => Http.json[R](200, failure(id, -32602, "lessons not found"))
+                case _ => Http.json[R](200, failure(id, -32602, "ids, rule, scope and reason are required"))
             case "workshop_create" =>
               val args = params.field("arguments").getOrElse(Json.obj())
               val (text, bad) = Workshop.create(args) match

@@ -20,7 +20,9 @@ import okay.llm.{Http, Request}
  *  - `POST /admin/prefixes {"action": "persist"|"clear"}`: the prefix cache to disk now, or the memory's copies dropped;
  *  - `POST /admin/unload {"force": false}`: no model in memory (refused while a generation runs, unless `force`);
  *  - `GET /admin/lessons`: the lessons learned (the agent's own mistakes and what worked);
- *  - `POST /admin/lessons {"action": "add"|"remove"|"confirm", ...}`: add, remove or confirm a lesson */
+ *  - `GET /admin/lessons/review`: the lessons needing review (NeedsReview, stale, or harmful > helpful);
+ *  - `POST /admin/lessons {"action": "add"|"remove"|"confirm"|"refine"|"replace"|"retire"|"merge", ...}`: add, remove,
+ *    confirm, or revise a lesson (specs/lesson-revision.md) */
 object Admin:
   private def s(x: String): Json = Json.Str(x)
   private def n(x: Long): Json = Json.num(x)
@@ -86,6 +88,7 @@ object Admin:
         case Left(why) => error(400, why)
       case ("GET", "/admin/lessons") => Http.json(200, Lessons.json(Lessons.read()))
       case ("GET", "/admin/lessons/stale") => Http.json(200, Lessons.json(Lessons.stale()))
+      case ("GET", "/admin/lessons/review") => Http.json(200, Lessons.json(Lessons.review()))
       case ("POST", "/admin/lessons") =>
         body.field("action").collect { case Json.Str(a) => a }.getOrElse("") match
           case "add" =>
@@ -111,7 +114,52 @@ object Admin:
               case Some(Some(lesson)) => Http.json(200, Json.obj("lesson" -> Lessons.Lesson.json(lesson)))
               case Some(None) => error(404, "lesson not found")
               case None => error(400, "{\"id\", \"helpful\"} are wanted")
-          case action => error(400, s"unknown action: $action (want add|remove|confirm)")
+          case "refine" =>
+            (for
+              id <- body.field("id").map(_.string)
+              rule <- body.field("rule").map(_.string)
+              reason <- body.field("reason").map(_.string)
+            yield Lessons.refine(id, rule, reason)) match
+              case Some(Some(lesson)) => Http.json(200, Json.obj("lesson" -> Lessons.Lesson.json(lesson)))
+              case Some(None) => error(404, "lesson not found")
+              case None => error(400, "{\"id\", \"rule\", \"reason\"} are wanted")
+          case "replace" =>
+            val id = body.field("id").map(_.string)
+            val rule = body.field("rule").map(_.string)
+            val scope = body.field("scope").map(_.string)
+            val reason = body.field("reason").map(_.string)
+            (id, rule, scope, reason) match
+              case (Some(i), Some(r), Some(sc), Some(re)) =>
+                Lessons.replace(i, r, sc, re) match
+                  case Some(pair) =>
+                    val (superseded, newLesson) = pair
+                    Http.json(200, Json.obj("superseded" -> Lessons.Lesson.json(superseded),
+                      "lesson" -> Lessons.Lesson.json(newLesson)))
+                  case None => error(404, "lesson not found")
+              case _ => error(400, "{\"id\", \"rule\", \"scope\", \"reason\"} are wanted")
+          case "retire" =>
+            (for
+              id <- body.field("id").map(_.string)
+              reason <- body.field("reason").map(_.string)
+            yield Lessons.retire(id, reason)) match
+              case Some(Some(lesson)) => Http.json(200, Json.obj("lesson" -> Lessons.Lesson.json(lesson)))
+              case Some(None) => error(404, "lesson not found")
+              case None => error(400, "{\"id\", \"reason\"} are wanted")
+          case "merge" =>
+            val ids = body.field("ids").map(_.list.map(_.string))
+            val rule = body.field("rule").map(_.string)
+            val scope = body.field("scope").map(_.string)
+            val reason = body.field("reason").map(_.string)
+            (ids, rule, scope, reason) match
+              case (Some(is), Some(r), Some(sc), Some(re)) =>
+                Lessons.merge(is, r, sc, re) match
+                  case Some(pair) =>
+                    val (newLesson, superseded) = pair
+                    Http.json(200, Json.obj("lesson" -> Lessons.Lesson.json(newLesson),
+                      "superseded" -> Json.Arr(superseded.map(Lessons.Lesson.json(_)))))
+                  case None => error(404, "lessons not found")
+              case _ => error(400, "{\"ids\", \"rule\", \"scope\", \"reason\"} are wanted")
+          case action => error(400, s"unknown action: $action (want add|remove|confirm|refine|replace|retire|merge)")
       case (_, path) => error(404, path)
 
   /** Prometheus' text: the counters and what the machine and the model are now */
