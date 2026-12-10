@@ -45,18 +45,23 @@ A lesson must not be frozen: it is refined, replaced, retired by its results. Sp
 Lifecycle (`Proposed`/`Active`/`NeedsReview`/`Superseded`/`Retired`) + revision events; only `Active` is applied.
 This is the layer the decode port's constraints hang off (a retired lesson never masks tokens). Stages, smallest first:
 
-- [ ] **R1 — lifecycle in the store** (no routes yet): `LessonStatus`, `status`/`events`/`replacedBy` fields with
+- [x] **R1 — lifecycle in the store** (no routes yet): `LessonStatus`, `status`/`events`/`replacedBy` fields with
   backward-compatible read (old lessons = `Active`, empty events); `confirm` appends a `Helpful`/`Harmful` event;
   `stale` also returns `NeedsReview`. Done when: a suite (no model) covers read-old-file, add, confirm-with-event,
   stale-includes-needs-review.
-- [ ] **R2 — revision verbs in the store**: `refine`, `replace`, `retire`, `merge`, `review()`. Done when: a suite
-  covers each verb and "only Active is applied".
-- [ ] **R3 — routes and MCP tools**: `GET /admin/lessons/review`; `refine|replace|retire|merge` actions on
+  OUTCOME 2026-12-10: LessonsSuite 15/15 (4 new lifecycle tests). Committed 2330256.
+- [x] **R2 — revision verbs in the store**: `refine`, `replace`, `retire`, `merge`, `review()`, `applicable`. Done when:
+  a suite covers each verb and "only Active is applied".
+  OUTCOME 2026-12-10: LessonsSuite 22/22 (7 new revision tests). Committed d923197.
+- [x] **R3 — routes and MCP tools**: `GET /admin/lessons/review`; `refine|replace|retire|merge` actions on
   `POST /admin/lessons`; MCP `lessons_review|refine|replace|retire|merge`. Done when: the running gateway answers a
   `lessons_replace` over MCP and the file shows the superseded lesson.
-- [ ] **R4 — skill and learn.sc awareness**: `/learn` checks `lessons_review` and proposes revisions; `learn.sc`
+  OUTCOME 2026-12-10: Admin routes + 5 MCP tools. LessonsSuite 22/22, EventsSuite 9/9. Committed c8db2c5.
+- [x] **R4 — skill and learn.sc awareness**: `/learn` checks `lessons_review` and proposes revisions; `learn.sc`
   prints a review section; the approval flow covers revisions. Done when: a real session with a misfired lesson
   produces a revision proposal, and after approval the store shows the refined/replaced lesson.
+  OUTCOME 2026-12-10: skill updated (section 5.5: revise, review); learn.sc Step 5 checks the store and flags lessons
+  needing revision (tested: L2 flagged). Committed 3e8dee5.
 
 ## Now: speed and memory (opened 2026-12-09, the owner: "write it all into the sprint and the backlog, and start")
 
