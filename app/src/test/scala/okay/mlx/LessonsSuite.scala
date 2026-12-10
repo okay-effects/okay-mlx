@@ -164,3 +164,98 @@ class LessonsSuite extends munit.FunSuite:
     write(updated)
     val stale = Lessons.stale()
     assert(stale.exists(_.id == "L2"))
+
+  test("refine: the same id, new rule, confidence kept, a Refined event"):
+    val source = Json.obj("session" -> Json.Str("refine"))
+    add("Old wording", "project", Vector("sig"), source)
+    confirm("L1", helpful = true)  // confidence 0.5 → some history
+    val refined = refine("L1", "New wording", "tightened")
+    assert(refined.nonEmpty)
+    assertEquals(refined.get.id, "L1")  // same id
+    assertEquals(refined.get.rule, "New wording")
+    assertEquals(refined.get.confidence, 0.5)  // not reset (it was 0.5 from 1/2)
+    assert(refined.get.events.exists(_.kind == "Refined"))
+    assert(refined.get.events.last.note.contains("Old wording"))
+
+  test("refine: brings a NeedsReview lesson back to Active"):
+    val source = Json.obj("session" -> Json.Str("refine2"))
+    add("Rule", "project", Vector("sig"), source)
+    // mark as NeedsReview
+    val lessons = read()
+    write(lessons.map(l => if l.id == "L1" then l.copy(status = LessonStatus.NeedsReview) else l))
+    val refined = refine("L1", "Better rule", "fixed")
+    assert(refined.nonEmpty)
+    assertEquals(refined.get.status, LessonStatus.Active)
+
+  test("replace: a new lesson supersedes the old, old kept as Superseded"):
+    val source = Json.obj("session" -> Json.Str("replace"))
+    add("Old rule", "project", Vector("sig"), source)
+    val result = replace("L1", "New rule", "global", "better scope")
+    assert(result.nonEmpty)
+    val (superseded, newLesson) = result.get
+    assertEquals(superseded.id, "L1")
+    assertEquals(superseded.status, LessonStatus.Superseded)
+    assertEquals(superseded.replacedBy, Some("L2"))
+    assert(superseded.events.exists(_.kind == "Replaced"))
+    assertEquals(newLesson.id, "L2")
+    assertEquals(newLesson.status, LessonStatus.Active)
+    assertEquals(newLesson.rule, "New rule")
+    // the old one is still in the file (history)
+    assertEquals(read().length, 2)
+    assertEquals(read().find(_.id == "L1").map(_.status), Some(LessonStatus.Superseded))
+
+  test("retire: the lesson becomes Retired, kept for history"):
+    val source = Json.obj("session" -> Json.Str("retire"))
+    add("To retire", "project", Vector("sig"), source)
+    val retired = retire("L1", "no longer needed")
+    assert(retired.nonEmpty)
+    assertEquals(retired.get.status, LessonStatus.Retired)
+    assert(retired.get.events.exists(_.kind == "Retired"))
+    // still in the file
+    assertEquals(read().length, 1)
+
+  test("merge: several lessons become one, all superseded"):
+    val source = Json.obj("session" -> Json.Str("merge"))
+    add("Rule A", "project", Vector("sig1"), source)
+    add("Rule B", "project", Vector("sig2"), source)
+    val result = merge(Vector("L1", "L2"), "Merged rule", "global", "combined")
+    assert(result.nonEmpty)
+    val (newLesson, superseded) = result.get
+    assertEquals(newLesson.id, "L3")
+    assertEquals(newLesson.status, LessonStatus.Active)
+    assertEquals(newLesson.rule, "Merged rule")
+    assertEquals(superseded.length, 2)
+    assert(superseded.forall(_.status == LessonStatus.Superseded))
+    assert(superseded.forall(_.replacedBy == Some("L3")))
+    // 3 lessons in the file: L1, L2 (superseded), L3 (new)
+    assertEquals(read().length, 3)
+
+  test("review: lists NeedsReview, stale, and harmful>helpful lessons"):
+    val source = Json.obj("session" -> Json.Str("review"))
+    add("Good", "project", Vector("sig"), source)
+    add("Stale", "project", Vector("sig"), source)
+    add("Harmful", "project", Vector("sig"), source)
+    // L2: make stale
+    confirm("L2", helpful = false)
+    confirm("L2", helpful = false)
+    // L3: make harmful > helpful with enough samples
+    confirm("L3", helpful = false)
+    confirm("L3", helpful = false)
+    confirm("L3", helpful = false)
+    // mark L1 as NeedsReview
+    val lessons = read()
+    write(lessons.map(l => if l.id == "L1" then l.copy(status = LessonStatus.NeedsReview) else l))
+    val review = Lessons.review()
+    val ids = review.map(_.id).toSet
+    assert(ids.contains("L1"), "NeedsReview lesson should be in review")
+    assert(ids.contains("L2"), "stale lesson should be in review")
+    assert(ids.contains("L3"), "harmful>helpful lesson should be in review")
+
+  test("applicable: only Active lessons"):
+    val source = Json.obj("session" -> Json.Str("applicable"))
+    add("Active rule", "project", Vector("sig"), source)
+    add("To retire", "project", Vector("sig"), source)
+    retire("L2", "done")
+    val applicable = Lessons.applicable
+    assertEquals(applicable.map(_.id), Vector("L1"))
+    assert(!applicable.exists(_.id == "L2"))

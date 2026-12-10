@@ -188,4 +188,90 @@ object Lessons:
   def stale(min: Double = 0.3): Vector[Lesson] =
     read().filter(l => l.confidence < min || l.status == LessonStatus.NeedsReview)
 
+  // ── revision verbs (specs/lesson-revision.md) ──
+
+  /** refine: the same lesson, better wording. The id stays, confidence is NOT reset (same knowledge, worded better).
+   * A `Refined` event records the old rule and the reason. */
+  def refine(id: String, newRule: String, reason: String): Option[Lesson] = lock.synchronized {
+    val lessons = read()
+    val now = Events.iso(System.currentTimeMillis())
+    val updated = lessons.map { l =>
+      if l.id == id then
+        val oldRule = l.rule
+        val event = LessonEvent("Refined", s"was: $oldRule — $reason", now)
+        l.copy(rule = newRule, events = l.events :+ event,
+          status = if l.status == LessonStatus.NeedsReview then LessonStatus.Active else l.status)
+      else l
+    }
+    write(updated)
+    updated.find(_.id == id)
+  }
+
+  /** replace: a NEW lesson supersedes this one. The old lesson becomes `Superseded` (kept for history, not applied),
+   * `replacedBy` points to the new id. A `Replaced` event on the old one records the reason and the new id. */
+  def replace(id: String, newRule: String, newScope: String, reason: String): Option[(Lesson, Lesson)] = lock.synchronized {
+    val lessons = read()
+    val now = Events.iso(System.currentTimeMillis())
+    lessons.find(_.id == id) match
+      case None => None
+      case Some(old) =>
+        val newId = nextId(lessons)
+        val newLesson = Lesson(newId, newScope, newRule, old.signals, old.source, now, 1, 0, 0.5,
+          LessonStatus.Active, Vector.empty, None)
+        val event = LessonEvent("Replaced", s"replaced by $newId — $reason", now)
+        val superseded = old.copy(status = LessonStatus.Superseded, replacedBy = Some(newId),
+          events = old.events :+ event)
+        val updated = lessons.map(l => if l.id == id then superseded else l) :+ newLesson
+        write(updated)
+        Some((superseded, newLesson))
+  }
+
+  /** retire: withdraw a lesson (soft delete — kept for history, not applied). A `Retired` event records the reason. */
+  def retire(id: String, reason: String): Option[Lesson] = lock.synchronized {
+    val lessons = read()
+    val now = Events.iso(System.currentTimeMillis())
+    val updated = lessons.map { l =>
+      if l.id == id then
+        val event = LessonEvent("Retired", reason, now)
+        l.copy(status = LessonStatus.Retired, events = l.events :+ event)
+      else l
+    }
+    write(updated)
+    updated.find(_.id == id)
+  }
+
+  /** merge: several lessons become one. A NEW lesson is created from `newRule`; each lesson in `fromIds` becomes
+   * `Superseded`, `replacedBy` points to the new one. A `Replaced` event on each records the reason. */
+  def merge(fromIds: Vector[String], newRule: String, newScope: String, reason: String): Option[(Lesson, Vector[Lesson])] = lock.synchronized {
+    val lessons = read()
+    val now = Events.iso(System.currentTimeMillis())
+    val existing = fromIds.flatMap(id => lessons.find(_.id == id))
+    if existing.isEmpty then None
+    else
+      val newId = nextId(lessons)
+      val newLesson = Lesson(newId, newScope, newRule,
+        existing.flatMap(_.signals).distinct, existing.head.source, now, 1, 0, 0.5,
+        LessonStatus.Active, Vector.empty, None)
+      val event = LessonEvent("Replaced", s"merged into $newId — $reason", now)
+      val superseded = existing.map(l => l.copy(status = LessonStatus.Superseded, replacedBy = Some(newId),
+        events = l.events :+ event))
+      val updated = lessons.map(l =>
+        if fromIds.contains(l.id) then superseded.find(_.id == l.id).get else l
+      ) :+ newLesson
+      write(updated)
+      Some((newLesson, superseded))
+  }
+
+  /** the lessons needing attention: `NeedsReview`, or stale (confidence under `min`), or harmful > helpful with
+   * enough samples (at least 3 confirmations). This is the review list the `/learn` skill and the routes show. */
+  def review(min: Double = 0.3): Vector[Lesson] =
+    read().filter { l =>
+      l.status == LessonStatus.NeedsReview ||
+      l.confidence < min ||
+      (l.hits >= 3 && l.helpful < (l.hits - l.helpful))  // harmful > helpful with enough samples
+    }
+
+  /** the lessons that are applied: only `Active`. The decode port, the prompt, the skill's context use this. */
+  def applicable: Vector[Lesson] = read().filter(_.status == LessonStatus.Active)
+
   def json(lessons: Vector[Lesson]): Json = Json.obj("lessons" -> Json.Arr(lessons.map(Lesson.json(_))))
