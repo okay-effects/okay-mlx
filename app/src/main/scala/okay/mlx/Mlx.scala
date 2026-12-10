@@ -26,6 +26,16 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   private val canDraft = draftsSet > 0 && { val d = model.newDraft(); if d != null then d.close(); d != null }
   private def drafting = canDraft && (slotsNow == 0 || MlxBackend.hotDrafts)
 
+  // THE ROUTER LEANT ON THE HOT CACHE now (Qwen4: mlx-scala's `favourLive`; 0 off, and for a model that cannot)
+  @volatile private var favourNow = 0f
+  def favour: Float = favourNow
+  /** the lean set (read by every following decode step; no generation need stop). False: the model has no such router */
+  def setFavour(alpha: Float): Boolean = mlx {
+    model match
+      case q: _root_.mlx.llm.Qwen4 => q.favourLive = alpha; favourNow = alpha; true
+      case _ => false
+  }
+
   /** its hot experts changed in place (mlx-scala's `Model.reslot`): `n` a layer, 0 all of them — the weights, the
    * prefix cache, the adapter kept; no generation may be running (the caller waits for them). False: the model
    * cannot (not a mixture, or not mapped) — the caller reloads instead */
@@ -281,12 +291,6 @@ object MlxBackend:
         f"for ${Memory.bytes(dir) / 1e9}%.1f, pressure ${Memory.pressure})")
       val model = Model.load(dir, mapped, inPlace = !sys.env.get("OKAY_MLX_ALIGN").contains("copy"),
         expertSlots = slots)
-      model match
-        case q: _root_.mlx.llm.Qwen4 =>
-          q.favourLive = Settings.expertFavour(name)
-          if q.favourLive > 0f then
-            System.err.println(s"[Info] $name: the router leans on the hot cache by ${q.favourLive}")
-        case _ => ()
       val root = sys.env.get("OKAY_MLX_PREFIXES") match
         case Some("off") => None
         case Some(p) => Some(Path.of(p))
@@ -307,9 +311,13 @@ object MlxBackend:
         val prev = _root_.mlx.Mlx.setWiredLimit(v.toLong)
         System.err.println(s"[Info] $name: wired limit ${prev / 1e9} -> ${v.toLong / 1e9} GB")
       }
-      MlxBackend(name, model, Chat.load(dir), sampling, PrefixCache(prefixes, store), mlx,
+      val backend = MlxBackend(name, model, Chat.load(dir), sampling, PrefixCache(prefixes, store), mlx,
         Settings.guesses(name), Settings.drafts(name), slots, mixture,
         Memory.bytes(dir))
+      val alpha = Settings.expertFavour(name)
+      if alpha > 0f && backend.setFavour(alpha) then
+        System.err.println(s"[Info] $name: the router leans on the hot cache by $alpha")
+      backend
     }
 
   /** a thread all MLX calls run on: `apply(f)` runs `f` there (at once if on it already) and gives its value */

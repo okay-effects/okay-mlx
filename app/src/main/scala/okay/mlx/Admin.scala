@@ -17,6 +17,7 @@ import okay.llm.{Http, Request}
  *    heavy request waits, with no time limit, until released), given a priority (-9..9: the waiters' order), its running
  *    generations stopped; `/admin/status` lists `controls` and `waiters`;
  *  - `POST /admin/slots {"slots": 32}`: the hot experts a layer by hand (0: all), refused while a generation runs;
+ *  - `POST /admin/favour {"favour": 0.2}`: the router leans on the hot cache (Qwen4; 0: off), at once;
  *  - `POST /admin/prefixes {"action": "persist"|"clear"}`: the prefix cache to disk now, or the memory's copies dropped;
  *  - `POST /admin/unload {"force": false}`: no model in memory (refused while a generation runs, unless `force`);
  *  - `GET /admin/lessons`: the lessons learned (the agent's own mistakes and what worked);
@@ -77,6 +78,12 @@ object Admin:
           case None => error(400, "{\"slots\": 0|16|32|64} is wanted (0: all the experts)")
           case Some(k) => sw.setSlots(k) match
             case Right(now) => Http.json(200, Json.obj("expert_slots" -> n(now)))
+            case Left(why) => error(409, why)
+      case ("POST", "/admin/favour") =>
+        body.field("favour").collect { case Json.Num(v) => v.toFloat } match
+          case None => error(400, "{\"favour\": 0..4} is wanted (0: off; 0.2 favours the experts in a slot by 20%)")
+          case Some(a) => sw.setFavour(a) match
+            case Right(now) => Http.json(200, Json.obj("expert_favour" -> Json.num(now.toDouble)))
             case Left(why) => error(409, why)
       case ("POST", "/admin/prefixes") =>
         sw.prefixes(body.field("action").collect { case Json.Str(a) => a }.getOrElse("")) match
@@ -168,6 +175,7 @@ object Admin:
     Metrics.text(Seq(
       ("okay_mlx_model_loaded", "1 when a model is in memory", if st.loaded.isDefined then 1.0 else 0.0),
       ("okay_mlx_expert_slots", "hot experts a layer (0: all)", st.loaded.fold(0.0)(_.slots.toDouble)),
+      ("okay_mlx_expert_favour", "the router's lean on the hot cache (0: off)", st.loaded.fold(0.0)(_.favour.toDouble)),
       ("okay_mlx_generations_running", "generations running", st.going.size.toDouble),
       ("okay_mlx_requests_waiting", "heavy requests waiting for room", st.waiting.toDouble),
       ("okay_mlx_mlx_active_bytes", "MLX active memory", st.held.toDouble),
@@ -181,7 +189,7 @@ object Admin:
     val st = sw.state
     val loaded = st.loaded.fold(Json.Null: Json)(l => Json.obj("model" -> s(l.model),
       "adapter" -> l.adapter.fold(Json.Null: Json)(s), "bytes" -> n(l.bytes), "mixture" -> Json.Bool(l.mixture),
-      "expert_slots" -> n(l.slots), "since" -> n(l.since)))
+      "expert_slots" -> n(l.slots), "expert_favour" -> Json.num(l.favour.toDouble), "since" -> n(l.since)))
     val last = st.lastTiming.fold(Json.Null: Json) { (t, at) =>
       Json.obj("prompt_tokens" -> n(t.promptTokens), "cached_tokens" -> n(t.cachedTokens),
         "prefill_ms" -> n(t.prefillNanos / 1000000), "tokens" -> n(t.tokens),

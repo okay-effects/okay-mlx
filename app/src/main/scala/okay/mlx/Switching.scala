@@ -110,7 +110,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         s"(${b.slots} hot experts a layer)")
       if !asGuest then
         last = (repo, b.adapter)
-        snapshot = Switching.Loaded(repo, b.adapter, b.bytes, b.mixture, b.slots, System.currentTimeMillis())
+        snapshot = Switching.Loaded(repo, b.adapter, b.bytes, b.mixture, b.slots, System.currentTimeMillis(), b.favour)
       b
     finally loading = None
 
@@ -357,6 +357,18 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         snapshot = snapshot.nn.copy(adapter = a)
       changed = System.nanoTime()
       Right(current.nn.slots)
+  }
+
+  /** the router's lean on the hot cache set by hand (0: off), at once — every following decode step; Qwen4 only */
+  def setFavour(alpha: Float): Either[String, Float] = synchronized {
+    while switching do wait(1000)
+    val c = current
+    if c == null then Left("no model loaded")
+    else if alpha < 0f || alpha > 4f then Left("favour is between 0 (off) and 4")
+    else if !c.setFavour(alpha) then Left(s"${c.name} has no router to lean (not Qwen4)")
+    else
+      snapshot = snapshot.nn.copy(favour = alpha)
+      Right(alpha)
   }
 
   /** the prefix cache: written to disk now, or the memory's copies dropped */
@@ -694,7 +706,7 @@ object Switching:
   /** the model in memory: its name, adapter, weights' bytes, whether a mixture of experts and its hot experts a
    * layer (0: whole), when it loaded (ms since the epoch) */
   final case class Loaded(model: String, adapter: Option[String], bytes: Long, mixture: Boolean, slots: Int,
-      since: Long)
+      since: Long, favour: Float = 0f)
   /** `loaded`: none when unloaded; `last`: the model the next request loads by default; `loading`: one loading now;
    * `held`: MLX's active memory (bytes, -1 when the MLX thread is busy); the last generation's timing and when */
   /** the client of the request this thread serves (`Main` sets it from the request's User-Agent): the gateway runs a

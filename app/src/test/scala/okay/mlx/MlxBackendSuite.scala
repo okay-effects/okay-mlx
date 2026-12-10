@@ -76,6 +76,15 @@ class SwitchingSuite extends munit.FunSuite:
     assertEquals(backend.name, b)
     assertEquals(backend.models.head, b)
 
+  test("the router's lean: bounds checked, refused for a model without that router, shown in the status"):
+    assume(Models.snapshot(a).isDefined, s"$a is not in the cache")
+    val backend = Switching(a)
+    run(Llm.on(backend)(Llm.complete[Llm](Programs.user("Hi").copy(maxTokens = 1))))
+    assert(backend.setFavour(-1f).isLeft)
+    assert(backend.setFavour(9f).isLeft)
+    assert(backend.setFavour(0.2f).left.exists(_.contains("not Qwen4")))
+    assertEquals(backend.state.loaded.map(_.favour), Some(0f))
+
   test("a switch waits for the old model's generation to end"):
     assume(Models.snapshot(a).isDefined && Models.snapshot(b).isDefined, s"$a and $b are not both in the cache")
     val backend = Switching(a)
