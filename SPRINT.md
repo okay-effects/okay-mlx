@@ -95,6 +95,12 @@ read (ours ~350 MB: ~70 misses x 5 MB). Order: the cheap lever first, then the q
   `Open`) and a cache of hot dequantized rows (`MLX_SCALA_PLE_ROWS` a layer, default 8192; `WEFT_PLE_ROWS` total, default
   65536; 0 off; `MLX_SCALA_PLE_NOCACHE=0` back to the page cache). Measure under load: tokens/s of a long decode and the
   cache's hit rate (`RowCache.hits/misses`) before turning anything else.
+- [x] **shipping chain** (DONE 2026-12-11): `POST /admin/favour {"favour":0.2}`, `expert_favour` in `/admin/status` and
+  metric `okay_mlx_expert_favour` (Qwen4 only; others answer "not Qwen4"); mlx-scala 0.1.0 and weft 0.1.0 republished
+  on Pages (tags moved, native asset re-uploaded); okay-mlx built against the releases (`channels.sh build`), NEXT 8091
+  = 20261210-234021-93ff9c2, healthy; stable 8090 untouched (promote only on the owner's word). Caveat: native test
+  link of `EventsSuite` fails on unreachable symbols (older, unrelated). The measurements above wait for swap < 2 GB
+  (`mlx-scala/scripts/lean-ab.sh` refuses otherwise; retried, swap 11 GB at 2026-12-11).
 - [ ] **Not now**: their runtime as a weft child (Python, unpinned git main, a binary .ptx in the package: read first,
   isolated environment); their 52 MB drafter (we have the MTP head; measure after the above).
 
