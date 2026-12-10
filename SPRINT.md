@@ -63,6 +63,29 @@ This is the layer the decode port's constraints hang off (a retired lesson never
   OUTCOME 2026-12-10: skill updated (section 5.5: revise, review); learn.sc Step 5 checks the store and flags lessons
   needing revision (tested: L2 flagged). Committed 3e8dee5.
 
+## Now: ideas from LookAtMyQuant (opened 2026-12-10, the owner: "implement it all, in okay-mlx AND okay-weft, then measure")
+
+Source: the Qwen4-35B-A3B-LookAtMyQuant cards (MIT code, weights' licence unstated; their runtime is Python, NOT run
+here). Their claim: 3.5 GB peak RAM with the hot set in memory and cold experts read from flash; 141 MB a token cold
+read (ours ~350 MB: ~70 misses x 5 MB). Order: the cheap lever first, then the quantization, then the evaluation.
+
+- [x] **router leant on the hot cache** (code DONE 2026-12-10, NOT MEASURED): mlx-scala `Qwen4.favourLive` (f38e7cb,
+  6f69f6b, branch feature/qwen4), weft `Expr.Resident` + `WEFT_EXPERT_FAVOUR` (2d4f180), okay-mlx `expert_favour` /
+  `OKAY_MLX_EXPERT_FAVOUR` (2dce3be). Picks from gates x (1 + alpha) for the experts in a slot now, the mixture weights
+  the model's own. Measure on a quiet machine (swap < 2 GB, no foreign big JVM): `qwen4Prune 36 12 100` once (counts;
+  keep QWEN4_COUNTS in okay-desk-private), `qwen4Favour 12 100 32` (static proxy), `qwen4Lean 12 100 32` (the REAL cache:
+  hit rate, agreement, mean log-prob, tok/s per alpha 0, .1, .2, .4, .8). Done when: a table in history.tsv; ship an
+  alpha as the default only if the hit rate rises >= 8 points and agreement falls <= 2 points, else keep it off.
+- [ ] **KL against the reference** as the one quality gate (their method): mean KL of the candidate's next-token
+  distribution to the unleant, unpruned 4-bit model on long traces; `qwen4Lean` prints agree and log-prob now.
+- [ ] **bits by sensitivity** for cold experts (their `measure` + knapsack `allocate`): per expert group the KL when only
+  it is squeezed to 2/3 bits, a knapsack under a byte budget picks the code per group; MLX affine quant, our format.
+  Target: a miss reads less (350 MB -> ~150 MB a token), the whole model 22.4 -> ~16-19 GB.
+- [ ] **PLE/n-gram table**: in the page cache, does it add pressure? (theirs is read by `pread` 16-way, hot buckets
+  pinned) — `TableTier` in weft, mlx-scala's Qwen4.
+- [ ] **Not now**: their runtime as a weft child (Python, unpinned git main, a binary .ptx in the package: read first,
+  isolated environment); their 52 MB drafter (we have the MTP head; measure after the above).
+
 ## Now: speed and memory (opened 2026-12-09, the owner: "write it all into the sprint and the backlog, and start")
 
 Where it stands (Qwen4-35B-A3B oQ4e, 36 GB Mac): whole 45 tok/s plain, 54 with one MTP draft, 138 when the answer copies
