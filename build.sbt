@@ -31,7 +31,7 @@ ThisBuild / Compile / packageDoc / publishArtifact := false
 /** mlx-scala's native libraries (its native-lib/build.sh): MLX_SCALA_LIB, else ../mlx-scala/native-lib/out/lib */
 val nativeLib = sys.env.get("MLX_SCALA_LIB").map(file).getOrElse(file("../mlx-scala/native-lib/out/lib"))
   .getAbsoluteFile
-val mlxScala = "0.1.0"
+val mlxScala = sys.env.getOrElse("MLX_SCALA_VERSION", "0.1.0")   // a local dev build: publishLocal under its own version
 val macosTarget = sys.env.getOrElse("MACOSX_DEPLOYMENT_TARGET", "14.0")
 
 val jvmNative = Seq(
@@ -53,7 +53,10 @@ lazy val app = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pur
       "io.github.okay-effects" %%% "okay-llm" % "0.1.0",
       "io.github.okay-effects" %%% "okay-weft-llm" % "0.1.0",
       "io.github.okay-effects" %%% "okay-effects-json-value" % "0.1.1",
-      "org.scalameta" %%% "munit" % "1.2.3" % Test))
+      "org.scalameta" %%% "munit" % "1.2.3" % Test),
+    // a dev build of mlx-scala (MLX_SCALA_VERSION) beats the release the weft jars ask for
+    dependencyOverrides ++= Seq("io.github.sergey-scherbina" %%% "mlx-scala" % mlxScala,
+      "io.github.sergey-scherbina" %%% "mlx-scala-llm" % mlxScala))
   .jvmSettings(jvmNative)
   .nativeSettings(nativeLinking)
 

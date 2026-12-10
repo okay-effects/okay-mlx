@@ -111,6 +111,12 @@ class SettingsSuite extends munit.FunSuite:
     assertEquals(Settings.expertSlots("a/b", Some(j)), 128)
     assertEquals(Settings.expertSlots("c/d", Some(j)), 32)
 
+  test("the router leant on the hot cache: by model, else \"*\", else off"):
+    val j = okay.effects.json.Json.fromText("""{"*": {"expert_favour": 0.2}, "a/b": {"expert_favour": 0.5}}""")
+    assertEquals(Settings.expertFavour("a/b", Some(j)), 0.5f)
+    assertEquals(Settings.expertFavour("c/d", Some(j)), 0.2f)
+    assertEquals(Settings.expertFavour("c/d", Some(okay.effects.json.Json.fromText("{}"))), 0f)
+
   test("guesses: by model, else 6"):
     val j = okay.effects.json.Json.fromText("""{"a/b": {"guesses": 0}}""")
     assertEquals(Settings.guesses("a/b", Some(j)), 0)

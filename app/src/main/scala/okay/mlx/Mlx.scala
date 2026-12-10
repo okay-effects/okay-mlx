@@ -281,6 +281,12 @@ object MlxBackend:
         f"for ${Memory.bytes(dir) / 1e9}%.1f, pressure ${Memory.pressure})")
       val model = Model.load(dir, mapped, inPlace = !sys.env.get("OKAY_MLX_ALIGN").contains("copy"),
         expertSlots = slots)
+      model match
+        case q: _root_.mlx.llm.Qwen4 =>
+          q.favourLive = Settings.expertFavour(name)
+          if q.favourLive > 0f then
+            System.err.println(s"[Info] $name: the router leans on the hot cache by ${q.favourLive}")
+        case _ => ()
       val root = sys.env.get("OKAY_MLX_PREFIXES") match
         case Some("off") => None
         case Some(p) => Some(Path.of(p))

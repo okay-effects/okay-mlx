@@ -38,6 +38,16 @@ object Settings:
     Seq(name, "*").flatMap(k => settings.flatMap(_.field(k)).flatMap(_.field("expert_slots"))).headOption.map(_.int)
       .orElse(sys.env.get("OKAY_MLX_EXPERT_SLOTS").flatMap(_.toIntOption))
 
+  /** THE ROUTER LEANT ON THE HOT CACHE (Qwen4): a decode step's picks favour, by this much (0.2: a gate 20% higher),
+   * the experts in a slot now, so the cache misses less — `"expert_favour"` by model (or `"*"`), else
+   * OKAY_MLX_EXPERT_FAVOUR,
+   * else 0 (off). The mixture's weights stay the model's own; only which experts are asked changes (a quality
+   * trade: measure with mlx-scala's `qwen4Lean`) */
+  def expertFavour(name: String, settings: Option[Json] = read()): Float =
+    Seq(name, "*").flatMap(k => settings.flatMap(_.field(k)).flatMap(_.field("expert_favour"))).headOption
+      .map(_.double.toFloat)
+      .orElse(sys.env.get("OKAY_MLX_EXPERT_FAVOUR").flatMap(_.toFloatOption)).getOrElse(0f)
+
   /** GUESSES CHECKED a pass (mlx-scala's Session: prompt lookup, speculative): `"guesses"` by model (or `"*"`), else
    * OKAY_MLX_GUESSES, else 6; 0: none. Qwen3.6-35B rewriting code: ~150 tok/s instead of ~117 */
   def guesses(name: String, settings: Option[Json] = read()): Int =
