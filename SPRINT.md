@@ -78,11 +78,19 @@ read (ours ~350 MB: ~70 misses x 5 MB). Order: the cheap lever first, then the q
   alpha as the default only if the hit rate rises >= 8 points and agreement falls <= 2 points, else keep it off.
 - [ ] **KL against the reference** as the one quality gate (their method): mean KL of the candidate's next-token
   distribution to the unleant, unpruned 4-bit model on long traces; `qwen4Lean` prints agree and log-prob now.
-- [ ] **bits by sensitivity** for cold experts (their `measure` + knapsack `allocate`): per expert group the KL when only
+- [~] **bits by sensitivity** for cold experts (their `measure` + knapsack `allocate`): per expert group the KL when only
   it is squeezed to 2/3 bits, a knapsack under a byte budget picks the code per group; MLX affine quant, our format.
   Target: a miss reads less (350 MB -> ~150 MB a token), the whole model 22.4 -> ~16-19 GB.
-- [ ] **PLE/n-gram table**: in the page cache, does it add pressure? (theirs is read by `pread` 16-way, hot buckets
-  pinned) — `TableTier` in weft, mlx-scala's Qwen4.
+  DONE 2026-12-10 (mlx-scala c7efb0b): `Squeeze` — host affine quantizer, `allocate` (knapsack, equal to brute force in
+  its suite). TO DO: (1) `Qwen4.squeeze(layer, bits)` in memory + harness `qwen4Sensitivity` (KL per layer's experts at
+  2 and 3 bits, teacher-forced on the held-out set; needs a quiet machine, ~40 layers x 2 bits); (2) the allocation to a
+  config (per-tensor `quantization` entries in config.json, as mlx_lm reads them) and a writer of the new shards;
+  (3) the loader and the hot cache on mixed bits (the cache's slot size is per layer, so it follows). The source is our
+  4-bit oQ4e, not bf16: a squeeze from 4 bits compounds the error — read the numbers as an upper bound.
+- [~] **PLE/n-gram table**: read already as theirs is — one `FileChannel.read` of just the rows (mlx-scala Qwen4
+  `lookup`; weft `TableTier`), nothing mapped. What is NOT done: the rows go through the page cache (they push the
+  experts' pages out under pressure; F_NOCACHE would stop it) and a hot-row cache (frequent n-gram buckets) is absent.
+  Measure first: rows read a token and their share of the page cache under load; then decide.
 - [ ] **Not now**: their runtime as a weft child (Python, unpinned git main, a binary .ptx in the package: read first,
   isolated environment); their 52 MB drafter (we have the MTP head; measure after the above).
 
