@@ -163,6 +163,57 @@ object Learn:
         println("Step 4: Auto-saving (not implemented — the agent must call lessons_add)...")
       else
         println("Step 4: Review the shortlist above and call lessons_add via MCP for each lesson.")
+
+      // Step 5: Check the lessons store for lessons needing revision
+      println()
+      println("Step 5: Checking lessons store for revision...")
+      try
+        val lessonsUrl = s"$gateway/admin/lessons"
+        val lessonsText: Option[String] =
+          val url = java.net.URI(lessonsUrl).toURL
+          val conn = url.openConnection().asInstanceOf[java.net.HttpURLConnection]
+          conn.setRequestProperty("Accept", "application/json")
+          conn.setConnectTimeout(2000)
+          conn.setReadTimeout(2000)
+          val code = conn.getResponseCode
+          if code == 200 then
+            val is = conn.getInputStream
+            val text = scala.io.Source.fromInputStream(is).mkString
+            is.close()
+            conn.disconnect()
+            Some(text)
+          else
+            conn.disconnect()
+            None
+        lessonsText match
+          case Some(text) =>
+            val json = ujson.read(text)
+            val lessons = json.obj.get("lessons").map(_.arr.toVector).getOrElse(Vector.empty)
+            val needsReview = lessons.filter { l =>
+              val obj = l.obj
+              val confidence = obj.get("confidence").flatMap(_.numOpt).getOrElse(0.5)
+              val status = obj.get("status").flatMap(_.strOpt).getOrElse("Active")
+              val hits = obj.get("hits").flatMap(_.numOpt).map(_.toInt).getOrElse(0)
+              val helpful = obj.get("helpful").flatMap(_.numOpt).map(_.toInt).getOrElse(0)
+              status == "NeedsReview" || confidence < 0.3 || (hits >= 3 && helpful < (hits - helpful))
+            }
+            if needsReview.nonEmpty then
+              println(s"  ${needsReview.length} lesson(s) need revision:")
+              needsReview.foreach { l =>
+                val obj = l.obj
+                val id = obj.get("id").flatMap(_.strOpt).getOrElse("?")
+                val rule = obj.get("rule").flatMap(_.strOpt).getOrElse("?")
+                val confidence = obj.get("confidence").flatMap(_.numOpt).getOrElse(0.0)
+                val status = obj.get("status").flatMap(_.strOpt).getOrElse("Active")
+                println(s"    $id [$status, conf=${math.round(confidence * 100) / 100.0}]: ${rule.take(60)}")
+              }
+              println("  Propose refine/replace/retire via lessons_refine/lessons_replace/lessons_retire.")
+            else
+              println("  No lessons need revision.")
+          case None =>
+            println("  Could not reach the lessons store (gateway not running?).")
+      catch case _: Exception =>
+        println("  Could not check the lessons store.")
     finally
       conn.close()
 
