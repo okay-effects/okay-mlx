@@ -39,6 +39,25 @@ Neurosymbolic self-learning: the agent extracts lessons from its own work, okay-
   (the full cycle tested). The skill says: confirm a lesson when it works. The deeper loop (lessons changing the
   prompt itself: grammar masks, few-shot) is the BACKLOG's decode port — when it asks.
 
+## Now: lesson revision (opened 2026-12-10, the owner: "lessons must be revisable by results too")
+
+A lesson must not be frozen: it is refined, replaced, retired by its results. Spec: `specs/lesson-revision.md`.
+Lifecycle (`Proposed`/`Active`/`NeedsReview`/`Superseded`/`Retired`) + revision events; only `Active` is applied.
+This is the layer the decode port's constraints hang off (a retired lesson never masks tokens). Stages, smallest first:
+
+- [ ] **R1 — lifecycle in the store** (no routes yet): `LessonStatus`, `status`/`events`/`replacedBy` fields with
+  backward-compatible read (old lessons = `Active`, empty events); `confirm` appends a `Helpful`/`Harmful` event;
+  `stale` also returns `NeedsReview`. Done when: a suite (no model) covers read-old-file, add, confirm-with-event,
+  stale-includes-needs-review.
+- [ ] **R2 — revision verbs in the store**: `refine`, `replace`, `retire`, `merge`, `review()`. Done when: a suite
+  covers each verb and "only Active is applied".
+- [ ] **R3 — routes and MCP tools**: `GET /admin/lessons/review`; `refine|replace|retire|merge` actions on
+  `POST /admin/lessons`; MCP `lessons_review|refine|replace|retire|merge`. Done when: the running gateway answers a
+  `lessons_replace` over MCP and the file shows the superseded lesson.
+- [ ] **R4 — skill and learn.sc awareness**: `/learn` checks `lessons_review` and proposes revisions; `learn.sc`
+  prints a review section; the approval flow covers revisions. Done when: a real session with a misfired lesson
+  produces a revision proposal, and after approval the store shows the refined/replaced lesson.
+
 ## Now: speed and memory (opened 2026-12-09, the owner: "write it all into the sprint and the backlog, and start")
 
 Where it stands (Qwen4-35B-A3B oQ4e, 36 GB Mac): whole 45 tok/s plain, 54 with one MTP draft, 138 when the answer copies

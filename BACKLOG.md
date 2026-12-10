@@ -2,7 +2,11 @@
 
 - **The decode port** (operator, 2026-11-03): a per-step decoding hook in the gateway (mask / force / bias): tool
   calls by the schema's grammar, secrets that cannot be printed, identifiers from symdex. okay-agent
-  specs/in-generation.md, stage 2.
+  specs/in-generation.md, stage 2. Lessons attach here once `specs/lesson-revision.md` lands: a lesson's constraint is
+  live only while its status is `Active` (a `Superseded`/`Retired` lesson never masks tokens).
+- **Lesson revision** (owner, 2026-12-10): lessons revisable by results — refine, replace, retire, merge; a lifecycle
+  (`Proposed`/`Active`/`NeedsReview`/`Superseded`/`Retired`) and revision events. Spec: `specs/lesson-revision.md`.
+  Stages R1–R4 (store → verbs → routes/MCP → skill). The decode port hangs its constraints off the `Active` status.
 - **KV snapshots and forks**: snapshot, fork (copy-on-write), save/load a session's KV cache. Stage 3 there.
 - **Drafts in the usage**: accepted drafts (FreeToken's `draft_n`, `draft_n_accepted`) in okay-llm's timing/usage,
   not only the log.

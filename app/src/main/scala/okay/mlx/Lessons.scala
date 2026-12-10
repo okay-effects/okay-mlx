@@ -5,18 +5,52 @@ import okay.effects.json.Json
 
 /** LESSONS THE GATEWAY LEARNED (the agent's own mistakes and what worked): `~/.config/okay-mlx/lessons.json` (or
  * OKAY_MLX_LESSONS), the shape of `models.json` — a list of lessons, each with its signals, source, counts of how often
- * it was used and confirmed:
+ * it was used and confirmed, and a lifecycle status (specs/lesson-revision.md):
  * {{{
  * {"lessons": [
  *   {"id": "L1", "scope": "project", "rule": "Use hooks, not class components",
  *    "signals": ["user_correction", "repeated_edit:src/ui/Button.tsx"],
  *    "source": {"session": "abc123", "turns": [3, 7, 11]},
- *    "added": "2026-12-08", "hits": 12, "helpful": 9, "confidence": 0.85}
+ *    "added": "2026-12-08", "hits": 12, "helpful": 9, "confidence": 0.85,
+ *    "status": "Active", "events": [], "replacedBy": null}
  * ]}
  * }}}
- * Read and written by the agent through `/admin/lessons` (Admin.scala) or the MCP tool `lessons.list` (Events.scala).
- * The gateway only stores and serves; the logic of learning is the agent's (a `/learn` skill). */
+ * A lesson's `status` says whether it is applied: only `Active` lessons are served as "apply these" (the decode port,
+ * the prompt, the skill's context); `Superseded` and `Retired` are kept for history but never applied. `events` is the
+ * history of WHY a lesson moved (refined, replaced, retired). Old files (no `status`/`events`) read as `Active` with
+ * empty events. Read and written by the agent through `/admin/lessons` (Admin.scala) or the MCP tool `lessons`
+ * (Events.scala). The gateway only stores and serves; the logic of learning is the agent's (a `/learn` skill). */
 object Lessons:
+  /** a lesson's place in its life: only `Active` is applied; the rest are kept for history (specs/lesson-revision.md) */
+  enum LessonStatus:
+    case Proposed, Active, NeedsReview, Superseded, Retired
+
+  object LessonStatus:
+    def of(s: String): Option[LessonStatus] = s match
+      case "Proposed" => Some(Proposed)
+      case "Active" => Some(Active)
+      case "NeedsReview" => Some(NeedsReview)
+      case "Superseded" => Some(Superseded)
+      case "Retired" => Some(Retired)
+      case _ => None
+    def name(s: LessonStatus): String = s.toString
+
+  /** one change to a lesson's life: WHY it moved (refined, replaced, retired, confirmed) */
+  final case class LessonEvent(kind: String, note: String, date: String)
+
+  object LessonEvent:
+    def of(j: Json): Option[LessonEvent] =
+      for
+        kind <- j.field("kind").map(_.string)
+        note <- j.field("note").map(_.string)
+        date <- j.field("date").map(_.string)
+      yield LessonEvent(kind, note, date)
+    def json(e: LessonEvent): Json = Json.obj(
+      "kind" -> Json.Str(e.kind),
+      "note" -> Json.Str(e.note),
+      "date" -> Json.Str(e.date)
+    )
+
   final case class Lesson(
     id: String,
     scope: String,
@@ -26,7 +60,10 @@ object Lessons:
     added: String,
     hits: Int,
     helpful: Int,
-    confidence: Double
+    confidence: Double,
+    status: LessonStatus,
+    events: Vector[LessonEvent],
+    replacedBy: Option[String]
   )
 
   object Lesson:
@@ -41,7 +78,12 @@ object Lessons:
         hits <- j.field("hits").map(_.int)
         helpful <- j.field("helpful").map(_.int)
         confidence <- j.field("confidence").map(_.double)
-      yield Lesson(id, scope, rule, signals, source, added, hits, helpful, confidence)
+      yield
+        // backward compatible: old files have no status/events/replacedBy → Active, empty, null
+        val status = j.field("status").map(_.string).flatMap(LessonStatus.of).getOrElse(LessonStatus.Active)
+        val events = j.field("events").map(_.list.flatMap(LessonEvent.of)).getOrElse(Vector.empty)
+        val replacedBy = j.field("replacedBy").map(_.string).filter(_.nonEmpty)
+        Lesson(id, scope, rule, signals, source, added, hits, helpful, confidence, status, events, replacedBy)
 
     def json(l: Lesson): Json = Json.obj(
       "id" -> Json.Str(l.id),
@@ -52,7 +94,10 @@ object Lessons:
       "added" -> Json.Str(l.added),
       "hits" -> Json.num(l.hits),
       "helpful" -> Json.num(l.helpful),
-      "confidence" -> Json.num(l.confidence)
+      "confidence" -> Json.num(l.confidence),
+      "status" -> Json.Str(LessonStatus.name(l.status)),
+      "events" -> Json.Arr(l.events.map(LessonEvent.json(_))),
+      "replacedBy" -> l.replacedBy.fold(Json.Null: Json)(Json.Str(_))
     )
 
   def file: Path = sys.env.get("OKAY_MLX_LESSONS").map(Path.of(_))
@@ -105,7 +150,8 @@ object Lessons:
       case None =>
         val id = nextId(lessons)
         val now = System.currentTimeMillis()
-        val lesson = Lesson(id, scope, rule, signals, source, Events.iso(now), 1, 0, 0.5)  // hits starts at 1
+        val lesson = Lesson(id, scope, rule, signals, source, Events.iso(now), 1, 0, 0.5,
+          LessonStatus.Active, Vector.empty, None)  // hits starts at 1
         write(lessons :+ lesson)
         lesson
   }
@@ -121,20 +167,25 @@ object Lessons:
 
   def confirm(id: String, helpful: Boolean): Option[Lesson] = lock.synchronized {
     val lessons = read()
+    val now = Events.iso(System.currentTimeMillis())
+    val kind = if helpful then "Helpful" else "Harmful"
     val updated = lessons.map { l =>
       if l.id == id then
         val newHits = l.hits + 1
         val newHelpful = if helpful then l.helpful + 1 else l.helpful
         val newConfidence = (newHelpful.toDouble / newHits).max(0.1).min(1.0)
-        l.copy(hits = newHits, helpful = newHelpful, confidence = newConfidence)
+        val event = LessonEvent(kind, s"confirmed $helpful", now)
+        l.copy(hits = newHits, helpful = newHelpful, confidence = newConfidence,
+          events = l.events :+ event)
       else l
     }
     write(updated)
     updated.find(_.id == id)
   }
 
-  /** the lessons to review: confidence under `min` (a lesson that keeps not helping) — the owner decides to keep,
-   * fix or remove them; the store itself never drops a lesson on its own */
-  def stale(min: Double = 0.3): Vector[Lesson] = read().filter(_.confidence < min)
+  /** the lessons to review: confidence under `min` (a lesson that keeps not helping) OR marked `NeedsReview` — the
+   * owner decides to keep, fix or remove them; the store itself never drops a lesson on its own */
+  def stale(min: Double = 0.3): Vector[Lesson] =
+    read().filter(l => l.confidence < min || l.status == LessonStatus.NeedsReview)
 
   def json(lessons: Vector[Lesson]): Json = Json.obj("lessons" -> Json.Arr(lessons.map(Lesson.json(_))))

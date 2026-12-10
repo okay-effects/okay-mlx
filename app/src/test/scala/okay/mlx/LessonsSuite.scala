@@ -113,9 +113,54 @@ class LessonsSuite extends munit.FunSuite:
 
   test("json: the lessons render as the file's shape"):
     val lessons = Vector(
-      Lesson("L1", "project", "Rule 1", Vector("sig1"), Json.obj("session" -> Json.Str("abc")), "2026-12-08", 5, 3, 0.6),
-      Lesson("L2", "global", "Rule 2", Vector("sig2"), Json.obj("session" -> Json.Str("def")), "2026-12-09", 2, 2, 1.0)
+      Lesson("L1", "project", "Rule 1", Vector("sig1"), Json.obj("session" -> Json.Str("abc")), "2026-12-08", 5, 3, 0.6,
+        LessonStatus.Active, Vector.empty, None),
+      Lesson("L2", "global", "Rule 2", Vector("sig2"), Json.obj("session" -> Json.Str("def")), "2026-12-09", 2, 2, 1.0,
+        LessonStatus.Active, Vector.empty, None)
     )
     val rendered = json(lessons)
     val parsed = Json.fromText(rendered.render)
     assertEquals(parsed.field("lessons").map(_.list.length), Some(2))
+
+  test("lifecycle: a new lesson is Active"):
+    val source = Json.obj("session" -> Json.Str("lc"))
+    val lesson = add("Test lifecycle", "project", Vector("sig"), source)
+    assertEquals(lesson.status, LessonStatus.Active)
+    assertEquals(lesson.events, Vector.empty)
+    assertEquals(lesson.replacedBy, None)
+
+  test("lifecycle: confirm records an event"):
+    val source = Json.obj("session" -> Json.Str("lc2"))
+    add("Test event", "project", Vector("sig"), source)
+    val confirmed = confirm("L1", helpful = true)
+    assert(confirmed.nonEmpty)
+    assertEquals(confirmed.get.events.length, 1)
+    assertEquals(confirmed.get.events.head.kind, "Helpful")
+    val confirmed2 = confirm("L1", helpful = false)
+    assert(confirmed2.nonEmpty)
+    assertEquals(confirmed2.get.events.length, 2)
+    assertEquals(confirmed2.get.events.last.kind, "Harmful")
+
+  test("lifecycle: old file (no status/events) reads as Active with empty events"):
+    // write a file in the OLD shape (no status, events, replacedBy)
+    val oldJson = """{"lessons": [
+      |  {"id": "L1", "scope": "project", "rule": "Old rule", "signals": ["sig"],
+      |   "source": {"session": "abc"}, "added": "2026-12-08", "hits": 5, "helpful": 3, "confidence": 0.6}
+      |]}""".stripMargin
+    java.nio.file.Files.writeString(testFile, oldJson)
+    val lessons = read()
+    assertEquals(lessons.length, 1)
+    assertEquals(lessons.head.status, LessonStatus.Active)
+    assertEquals(lessons.head.events, Vector.empty)
+    assertEquals(lessons.head.replacedBy, None)
+
+  test("lifecycle: stale includes NeedsReview lessons"):
+    val source = Json.obj("session" -> Json.Str("stale2"))
+    add("Good rule", "project", Vector("sig"), source)
+    add("Review rule", "project", Vector("sig"), source)
+    // mark L2 as NeedsReview by writing it directly (the verb comes in R2)
+    val lessons = read()
+    val updated = lessons.map(l => if l.id == "L2" then l.copy(status = LessonStatus.NeedsReview) else l)
+    write(updated)
+    val stale = Lessons.stale()
+    assert(stale.exists(_.id == "L2"))
