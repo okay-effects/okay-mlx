@@ -194,3 +194,12 @@ When a lesson is `refined` (wording changed), its constraint may change (if the 
 rebuilt per request, so the change takes effect immediately.
 
 This is the closed loop: lesson → constraint → generation → outcome → lesson revised → constraint updated.
+## Ports composed (2026-12-11, implemented)
+
+The "lesson port only when no quote" limit above is gone: `Ports.both` (okay-mlx) puts several ports on one step - a
+token only if each allows it, every port told the token taken, so each keeps its own state. The gateway composes the
+ports it builds (the plan's grammar, an exact quote, the lessons' mask) instead of choosing one.
+
+`Phase` is a port that ends (the plan grammar reaches its end), and `Ports.andThen` moves from it to the next port: a
+session through phases. `PlanPort` is Weft's plan grammar (`PlanConstraint`) as a port, so a planning model can only
+write a plan that passes the rules - not a form refused afterwards.
