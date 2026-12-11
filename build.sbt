@@ -10,6 +10,8 @@ ThisBuild / scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-Wu
 ThisBuild / resolvers ++= Seq("mlx-scala" at "https://sergey-scherbina.github.io/mlx-scala/maven",
   "okay-llm" at "https://okay-effects.github.io/okay-llm/maven",
   "okay-weft" at "https://okay-effects.github.io/okay-weft/maven",
+  "okay-calc" at "https://okay-effects.github.io/okay-calc/maven",
+  "okay-datalog" at "https://okay-effects.github.io/okay-datalog/maven",
   "okay-mcp" at "https://okay-effects.github.io/okay-mcp/maven",
   "okay-scala" at "https://okay-effects.github.io/okay-scala/maven",
   "okay-simple" at "https://okay-effects.github.io/okay-simple/maven")
