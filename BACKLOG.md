@@ -202,3 +202,16 @@ after `OKAY_MLX_SPAWN_IDLE_SECONDS` without requests and the parent reaps dead o
 list live gateways). Parent exit → children exit (watch parent pid). `channels.sh promote` restarts children too.
 The decision "do I need another model" stays the orchestra's (a Solver step / config), not the gateway's.
 Slices: A spawn+release+idle-exit (DONE, tested 2026-12-11: spawn, share, release, idle exit, parent death); B admission + sharing (in the same code, 507 untested); C orchestra asks (role→model map in env); D tests.
+
+## KV and contexts, the long game (2026-12-11)
+
+- **Paged attention kernel** (`okm_kernel_*`): after the block table, the fused gather + attention over blocks.
+- **KV8 for blocks**: immutable blocks quantized 8-bit when sealed - the live cache at half, the one memory win the
+  paging design has for certain.
+- **The MLX donation patch**: `SliceUpdate` shares its input when donatable (parked 2026-12-11 until a native rebuild).
+- **The prefix store per channel**: :8090 and :8091 evict each other's snapshots (observed); a directory each, or one
+  budget.
+- **In-flight prefix dedupe**: two requests with one system prompt compute it twice (a session adopts a longer prefix
+  mid-prefill already, 2fcc4dc).
+- **The orchestrator's exact subsystems**: calc from okay-teach's Rational/units/Expr (another agent did it), prog for
+  simulations; the planner's routing measured (okay-orchestra/RESULTS.md).

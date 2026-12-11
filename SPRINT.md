@@ -373,3 +373,20 @@ measured). One stream of 30–100k tokens: 31–34 tok/s, prefill 10–20 s (51 
 - **Repeats checked on hot experts** (okay-mlx, `OKAY_MLX_HOT_GUESSES=0` turns it off; drafts stay off there): copying
   on 32 hot experts 21 -> 32-37 tok/s live (JVM: 13-18 -> 47-94).
 - Ideas for what next, with reasons: BACKLOG "Speed and memory ideas, thought through".
+
+## Now: the serving path under several agents (opened 2026-12-11)
+
+The live gateway (Qwen4, 5 generations): one 192k-token prefill took the MLX thread in chunks and four short
+decoders (156-439-token prompts) got ~1 tok/s each; swap full; 64 hot experts. In order:
+
+- [ ] **Prefill against decode**: OKAY_MLX_PREFILL_SHARE (0.5) and OKAY_MLX_CHUNK_MS (600) tuned on a real load,
+  bench/fairness.sh before and after. Done when: 2-4 decoders keep at least twice today's rate at the same
+  prefill time, in bench/history.tsv.
+- [ ] **The context cap enforced**: a 192k request while Qwen4's context_cap default is 100k - find whether the
+  client bypasses it, and refuse or compact above it at the gateway. Done when: such a request is cut.
+- [ ] **Qwen4's batched projections** (mlx-scala branch qwen4-batch-proj, 939123b: the per-row attention/linear
+  projections hoisted). Done when: a Qwen4 A/B on a free machine shows the gain, then merged.
+- [x] **The KV budget shared** between the gateways alive (Peers, 4192f90).
+- [ ] **Paged KV and the context log** (specs/context-log.md): the block table in KvCache, the simulator's
+  invariants as tests on 4B. Done when: BatchSuite/PrefixCacheSuite/PrefixLawSuite green and a long prompt's
+  snapshots share blocks.
