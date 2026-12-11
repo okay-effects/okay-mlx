@@ -39,6 +39,17 @@ the tokens and the speed, as part of what it is doing. That is the goal of the s
 `watch -n 1 'curl -s :8090/admin/live'` is only a fallback for when no agent is watching. So the events carry
 everything an agent needs to draw the picture, and the picture lives where the work happens.
 
+## Without a subscription: the stream carries it
+
+An agent that does not subscribe to `/mcp` still reads the answer's stream, so the stream is the second channel:
+
+- **SSE comments** (`: progress prefill 40% 12 tok/s`, like the existing `: keep-alive`): periodic, never part of the
+  text. Any raw-stream reader sees them; a delta-only reader ignores them. The default, always safe.
+- **A bounded marker in the text**, only when the request asks (`meta.display: "text"`): one short line before the
+  answer and one after it (`[Qwen3.5-4B 245 tok 34 tok/s]`), never in the middle, and never for a request under a
+  grammar or writing a tool call - a marker would break the form.
+- **Reasoning models**: the progress in `reasoning_content` deltas when the client shows reasoning, `content` clean.
+
 ## Tests
 
 - EventsSuite/AdminSuite on the JSON, no model: a progress event's fields, the throttle, done closing it, meta echoed.
