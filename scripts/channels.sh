@@ -55,6 +55,8 @@ setup() {
       -c "Set :EnvironmentVariables:MLX_MODEL ${OKAY_MLX_NEXT_MODEL:-mlx-community/Qwen3.5-4B-MLX-4bit}" \
       -c "Delete :EnvironmentVariables:OKAY_MLX_UNLOAD_AFTER" "$n" 2>/dev/null || true
   $PB -c "Add :EnvironmentVariables:OKAY_MLX_PRIORITY string low" "$n" 2>/dev/null || true
+  # its own prefix store: two gateways writing one directory evict each other's files (a crash once)
+  $PB -c "Add :EnvironmentVariables:OKAY_MLX_PREFIXES string $HOME/.cache/okay-mlx/prefixes-next" "$n" 2>/dev/null || true
   $PB -c "Add :EnvironmentVariables:OKAY_MLX_UNLOAD_AFTER string ${OKAY_MLX_NEXT_UNLOAD_MINUTES:-5}" "$n"
   [ -L "$C/next" ] || point next "$(target stable)"
   for l in "$LABEL_STABLE" "$LABEL_NEXT"; do
