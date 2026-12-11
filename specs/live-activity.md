@@ -31,10 +31,13 @@ node 3 of 8" and not just "a model is running".
   the engine knows one - so a run's activity is attributable.
 - It never changes what is generated (a metadata field, not a prompt).
 
-### L3 - the observer's panel (desktop, optional)
+### L3 - the surface: the agent itself (the point)
 
-The desktop app draws /admin/live: a row per generation - model, meta, prefill bar, tokens, tok/s - and the recent
-events as a feed. A terminal needs nothing: `watch -n 1 'curl -s :8090/admin/live'`.
+An agent (any agent that speaks the gateway's MCP events - opencode with `experimental.mcp_events`, or another)
+subscribes to the stream and shows the progress IN ITSELF: the model, the meta (role, task, node), the prefill bar,
+the tokens and the speed, as part of what it is doing. That is the goal of the spec; a panel in the desktop app or
+`watch -n 1 'curl -s :8090/admin/live'` is only a fallback for when no agent is watching. So the events carry
+everything an agent needs to draw the picture, and the picture lives where the work happens.
 
 ## Tests
 
