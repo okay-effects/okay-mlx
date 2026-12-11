@@ -60,6 +60,20 @@ shapes and values; another model cannot read it).
 - Refcounts are recovered at startup by scanning the snapshots (a counter per block is an optimisation with a
   journal), so a crash never needs a repair step.
 
+## Garbage collection
+
+Mark and sweep over the snapshots. **Mark**: a block is live while any live snapshot's table names it (plus the
+snapshots a reader pinned). **Sweep**: an unmarked block file goes to `gc/` and is deleted after a grace period (a
+reader that opened a block a moment before pinning its snapshot). Nothing is a block's truth but the scan: reference
+counters are an optimisation, checked against it, so a crash never needs a repair step.
+
+- **When**: at startup (the scan is the recovery), in idle time, and under pressure — when the gateway's ceiling or
+  the disk budget wants the room back.
+- **What goes**: a snapshot is dropped by an LRU budget (the prefix cache's policy today), a TTL, or because a
+  compaction retired it; its blocks go with it when the last snapshot lets go. Blocks written before a crash's
+  snapshot are garbage at once.
+- **What it frees**: the disk file and its page cache, so a GC pass is also how RAM comes back.
+
 ## What it does not give
 
 - More RAM: blocks are shared, not smaller. A context's KV at 100k is still ~2.4 GB on Qwen4; several contexts are
