@@ -1,0 +1,196 @@
+# Decode port for lessons — spec (okay-mlx, 2026-12-11)
+
+Status: specification, nothing implemented yet. The owner chose "decode port / grammar masks" as the direction for
+lessons affecting generation (2026-12-10). This spec is the plan for connecting lessons to mlx-scala's existing
+`Port` trait; the code follows after approval.
+
+## Why
+
+Lessons today are stored and served (stage 1-4 done), but they do not yet **affect generation**. The owner wants the
+closed loop: a lesson becomes a constraint on the model's output, so the model cannot repeat a mistake.
+
+mlx-scala already has the infrastructure:
+- `Port` trait (`Port.scala`): `allowed` (tokens the next pick may take), `took` (the token taken), `choices`
+  (alternative continuations).
+- `Session` accepts `port: Port | Null` (`Generate.scala:31`).
+- `masked(logits)` (`Generate.scala:92-101`): if `port.allowed == Some(ok)`, tokens not in `ok` get −∞.
+- `Quote` (`Port.scala:23`): an existing `Port` implementation for exact quotes.
+
+What is missing: a `Port` implementation that turns **lessons** into constraints, and the wiring in okay-mlx to
+create it from the lessons store.
+
+## What changes
+
+### 1. LessonPort — a Port implementation from lessons
+
+A new class in okay-mlx (or mlx-scala? see below) that:
+- takes a list of `Active` lessons with their constraints;
+- `allowed` returns the tokens allowed by the constraints (intersection of all constraints);
+- `took` updates the state (for sequential constraints, e.g. "after X, forbid Y").
+
+**Where to put it**: 
+- **Option A**: in okay-mlx (`app/src/main/scala/okay/mlx/LessonPort.scala`). Pros: close to the lessons store,
+  no mlx-scala change. Cons: okay-mlx depends on mlx-scala's `Port` trait (already does).
+- **Option B**: in mlx-scala (`llm/src/main/scala/mlx/llm/LessonPort.scala`). Pros: reusable by other projects.
+  Cons: mlx-scala should not know about lessons (it is a general LLM library).
+
+**Decision**: Option A (okay-mlx). Lessons are okay-mlx's concern; mlx-scala stays general.
+
+### 2. Constraint types
+
+A lesson's constraint is a rule that restricts generation. Start with the simplest:
+
+**Forbidden tokens**: a set of token ids that cannot be generated.
+```scala
+case class ForbiddenTokens(lessonId: String, tokenIds: Set[Int])
+```
+
+**Why tokens, not text**: the model generates tokens, not text. A text constraint ("forbid 'class'") must be
+converted to token ids via the tokenizer. This is done once when the lesson is created (or when the port is built).
+
+**How to get token ids from text**:
+- tokenize the forbidden text (e.g. "class" → `[1234, 5678]`);
+- forbid the **first token** of the sequence (1234), or the whole sequence (complex, needs state).
+- **Start with first-token forbidding**: if the model tries to start "class", it cannot. This is a simple mask.
+
+**Limitation**: forbidding the first token of "class" also forbids other words starting with that token. This is
+acceptable for a start; a more precise approach (forbid the whole sequence) needs `took` state tracking.
+
+### 3. Building the port from lessons
+
+When a request arrives:
+1. Read the lessons store (`Lessons.applicable` — only `Active` lessons).
+2. For each lesson with a constraint, parse the constraint and build a `ForbiddenTokens` (or other constraint type).
+3. If there are constraints, create a `LessonPort` with them.
+4. Pass the port to `Session` in `Mlx.scala`.
+
+**Where to parse constraints**: 
+- Lessons today have `rule` (text) and `signals` (text). No structured constraint field.
+- **Option A**: add a `constraints` field to `Lesson` (JSON: `[{"kind": "forbidden_tokens", "tokens": [1234]}]`).
+- **Option B**: parse the `rule` text (e.g. "forbid class" → extract "class" → tokenize).
+- **Option C**: hardcode a few constraints for testing (e.g. lesson L3 "use hooks not class" → forbid "class").
+
+**Decision**: Option A (structured `constraints` field). The agent adds constraints when creating the lesson
+(`lessons_add` with a `constraints` field). The store stores them; the port reads them.
+
+### 4. Wiring in Mlx.scala
+
+In `Mlx.scala`, where `Session` is created (line 165):
+```scala
+private val session = Session(model, tokens, ask.maxTokens, chat.stops, prefixes, chat.marks(tokens),
+  sampling(ask), if alone then guesses else 0, port = quote, anchors = chat.anchors,
+  drafts = if alone then drafts else 0, batch = batch)
+```
+
+Change to:
+```scala
+val lessonPort = if constraints.nonEmpty then Some(LessonPort(constraints, chat.tokenizer)) else None
+val port = lessonPort.orElse(quote)  // lesson port takes precedence over quote? or combine?
+private val session = Session(model, tokens, ask.maxTokens, chat.stops, prefixes, chat.marks(tokens),
+  sampling(ask), if alone then guesses else 0, port = port.orNull, anchors = chat.anchors,
+  drafts = if alone then drafts else 0, batch = batch)
+```
+
+**Question**: what if both a lesson port and a quote port are wanted? 
+- **Answer**: combine them (intersection of allowed tokens). Or: lesson port only when no quote. Start with
+  "lesson port only when no quote" (simpler).
+
+### 5. Adding constraints to lessons
+
+Update `lessons_add` MCP tool and `POST /admin/lessons` to accept a `constraints` field:
+```json
+{
+  "rule": "Use hooks, not class components",
+  "scope": "project",
+  "signals": ["user_correction"],
+  "source": {...},
+  "constraints": [
+    {"kind": "forbidden_tokens", "text": "class", "scope": "first_token"}
+  ]
+}
+```
+
+The store stores the constraints. The port reads them and builds the mask.
+
+**Backward compatibility**: lessons without `constraints` have no decode constraint (they are just text rules).
+
+### 6. Testing
+
+**Unit test** (no model):
+- `LessonPort` with a `ForbiddenTokens` constraint;
+- `allowed` returns the tokens not forbidden;
+- `took` updates the state.
+
+**Integration test** (with a model):
+- a request with a lesson that forbids a token;
+- the model cannot generate that token;
+- the generation does not break (other tokens are allowed).
+
+**Measurement**:
+- does the constraint actually prevent the mistake?
+- does it break generation (e.g. too many tokens forbidden)?
+- what is the effect on speed (masking is cheap, but building the mask from lessons is not)?
+
+## Stages (smallest first)
+
+### Stage D1 — LessonPort class (no wiring yet)
+
+- `LessonPort` in okay-mlx (`app/src/main/scala/okay/mlx/LessonPort.scala`).
+- Takes a list of `ForbiddenTokens` constraints.
+- `allowed` returns the intersection of allowed tokens.
+- Unit test: a port with one constraint, `allowed` is correct.
+
+Done when: a suite (no model) covers the port's logic.
+
+### Stage D2 — constraints field in lessons
+
+- `Lesson` gains a `constraints: Vector[LessonConstraint]` field.
+- `LessonConstraint` is a sealed trait: `ForbiddenTokens(lessonId, tokenIds)`.
+- `lessons_add` accepts a `constraints` field (JSON).
+- Backward compatible: lessons without constraints have empty `constraints`.
+
+Done when: a suite covers adding a lesson with constraints, reading it back.
+
+### Stage D3 — wiring in Mlx.scala
+
+- When a request arrives, read `Lessons.applicable`, build constraints, create `LessonPort`.
+- Pass the port to `Session`.
+- Integration test: a request with a forbidden token, the model cannot generate it.
+
+Done when: a live test on Qwen4 shows the constraint works (the forbidden token is not generated).
+
+### Stage D4 — measurement and refinement
+
+- Measure: does the constraint prevent the mistake? Does it break generation? Speed?
+- Refine: if forbidding the first token is too broad, implement whole-sequence forbidding (needs `took` state).
+- Document: how to add constraints to lessons (the agent's workflow).
+
+Done when: a measurement report and a refined implementation.
+
+## What this stage does NOT do
+
+- No bias (only masks). Bias needs a different `Port` design (not just `allowed`, but a probability shift).
+- No whole-sequence forbidding (only first-token). Whole-sequence needs state tracking in `took`.
+- No automatic constraint extraction (the agent adds constraints manually when creating the lesson).
+- No combination with quote port (lesson port only when no quote, for now).
+
+## Gotchas
+
+- **Tokenizer**: forbidding a text like "class" requires tokenizing it. The tokenizer is per model (`chat.tokenizer`).
+  The port must be built with the right tokenizer.
+- **Token ids**: a text may tokenize to multiple tokens. Forbidding the first token also forbids other words starting
+  with that token. This is acceptable for a start; refine later if needed.
+- **Performance**: building the mask from lessons is O(constraints × vocab). For a few constraints, this is cheap.
+  For many, cache the mask.
+- **Scala Native**: no `java.time`. Use `Events.iso()` for dates (as today).
+- **Concurrency**: the lessons store is read under a lock; the port is built per request (no shared state).
+
+## Connection to lesson revision
+
+When a lesson is `Superseded` or `Retired`, its constraint is no longer applied (only `Active` lessons are in
+`Lessons.applicable`). The port is built per request, so a retired lesson's constraint disappears on the next request.
+
+When a lesson is `refined` (wording changed), its constraint may change (if the agent updated it). The port is
+rebuilt per request, so the change takes effect immediately.
+
+This is the closed loop: lesson → constraint → generation → outcome → lesson revised → constraint updated.
