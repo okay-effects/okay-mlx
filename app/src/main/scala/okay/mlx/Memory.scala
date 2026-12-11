@@ -103,6 +103,11 @@ object Memory:
   /** a request heavy enough to wait for the room: OKAY_MLX_GATE_TOKENS (8000) — under it never (a title, a summary
    * while an agent works: it runs between the steps of the one there, its prefill a second) */
   def heavy(ask: Ask): Boolean = estimated(ask) >= gateTokens
+
+  /** what the request's own context will hold beside the weights: its KV (OKAY_MLX_KV_BYTES_PER_TOKEN, 24 KB: Qwen4
+   * 3.6 GB at 150k) and the prefix snapshot of it (the same again, shared in part) */
+  def contextBytes(ask: Ask): Long =
+    estimated(ask).toLong * sys.env.get("OKAY_MLX_KV_BYTES_PER_TOKEN").flatMap(_.toLongOption).getOrElse(24000L)
   def gateTokens: Int = sys.env.get("OKAY_MLX_GATE_TOKENS").flatMap(_.toIntOption).getOrElse(8000)
 
   /** whether a hot set is too big to keep: more than half the room the model found — the rest is what its own

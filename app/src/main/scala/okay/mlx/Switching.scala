@@ -257,7 +257,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           // a heavy request waits only while the room for another generation is short, rather than page
           // with those running (two 117k-token streams on Qwen4 without the room: 0.3 tok/s each; one: 31)
           awaitRoom(client, key, current.nn, heavy)
-          if running.isEmpty then fitMemory()
+          if running.isEmpty then fitMemory(Memory.contextBytes(ask))
           used = System.nanoTime(); trimmed = false
           Option(Switching.token.get).foreach(t => t.attach(() => r.cancel()))
           running += r
@@ -506,7 +506,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
    * hot, and memory easy again for ten minutes, whole again — IN PLACE (mlx-scala's reslot: no reload, the prefixes
    * kept), a reload only for a model that cannot — unless the owner set its hot experts. A dense model under
    * pressure: a warning (nothing to keep apart) */
-  private def fitMemory(): Unit =
+  private def fitMemory(extra: Long = 0L): Unit =
     val c = current.nn
     val p = Memory.pressure
     // the model's own memory counted as its room (a reload frees it first)
@@ -528,7 +528,9 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       // same measurement must not walk the ladder down again at the next tick
       val judged = lastTiming.filter((t, at) => at > judgedAt && t.tokens >= 8)
       val speed = judged.map(_._1.decodePerSecond).getOrElse(0.0)
-      val seen = if c.slots == 0 then room else realRoom
+      // minus what the request about to run will hold itself: a 150k-token agent on a whole model paged (the weights
+      // and 3.6 GB of KV did not fit beside the apps), the ladder is walked with that room, not the idle machine's
+      val seen = math.max(0L, (if c.slots == 0 then room else realRoom) - extra)
       val want = Memory.slotsWanted(c.slots, c.bytes, seen, p, System.nanoTime() - changed, speed)
       // used once, moved or not: a middling decode (squeezed by a neighbour) must not hold the model from growing back
       // when the room returns — it only said "not slow, not fast"
