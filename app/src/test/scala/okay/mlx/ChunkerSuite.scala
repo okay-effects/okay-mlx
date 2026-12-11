@@ -27,3 +27,9 @@ class ChunkerSuite extends munit.FunSuite:
   test("bounded by min and max"):
     assertEquals(settle(0, 100.0, 10, min = 64), 64)
     assertEquals(settle(0, 0.001, 5000, max = 2048), 2048)
+
+  test("others decoding beside (latency): the floor of the weights' read is dropped, the chunk is as small as it can"):
+    val c = Chunker(64, 2048)
+    var n = c.size
+    for _ <- 1 to 40 do n = c.took(n, 1200 + 1.0 * n, 250, latency = true)
+    assertEquals(n, 64)

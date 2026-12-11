@@ -42,3 +42,17 @@ class LanesSuite extends munit.FunSuite:
     assertEquals(b, "mlx")
     intercept[IllegalStateException](mlx(throw IllegalStateException("x")))
     assertEquals(mlx(1 + 1), 2)
+
+  test("the bulk lane takes the prompt with the fewest tokens left first, not the oldest"):
+    val mlx = MlxBackend.OnThread(share = 1.0, graceMs = 0.0)
+    val gate = java.util.concurrent.CountDownLatch(1)
+    val order = java.util.concurrent.ConcurrentLinkedQueue[String]()
+    val busy = Thread(() => { mlx.bulk(gate.await()); () })
+    busy.start(); Thread.sleep(100)
+    val long = Thread(() => { mlx.bulk(order.add("long"), 150_000); () })
+    long.start(); Thread.sleep(100)
+    val short = Thread(() => { mlx.bulk(order.add("short"), 190); () })
+    short.start(); Thread.sleep(100)
+    gate.countDown()
+    Seq(busy, long, short).foreach(_.join())
+    assertEquals(order.toArray.toSeq, Seq("short", "long"))

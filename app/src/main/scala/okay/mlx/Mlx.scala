@@ -201,11 +201,12 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
           // the chunk's own run time, measured inside its task: the wall time of the call includes the steps that ran
           // first (the bulk lane's wait), and read as the chunk's cost it shrank every chunk to the floor. Alone too:
           // at 150k depth a 2048-token chunk is seconds, and a request arriving then waited for all of them
-          val (m, nanos) = mlx.bulk { val t = System.nanoTime(); val r = session.prefillStep(use); (r, System.nanoTime() - t) }
+          val (m, nanos) = mlx.bulk({ val t = System.nanoTime(); val r = session.prefillStep(use); (r, System.nanoTime() - t) },
+            math.max(0, session.promptLength - session.prefillAt))
           more = m
           val ms = math.max(1.0, nanos / 1e6)
           if MlxBackend.trace then System.err.println(f"[Trace] chunk $use tokens: $ms%.0f ms (at ${session.prefillAt})")
-          if more then chunker.took(use, ms, target)
+          if more then chunker.took(use, ms, target, latency = shared)
         prefilled = true
         if !cancelled then deciding = mlx.decoders.incrementAndGet() > 0
       if cancelled then return None
@@ -353,7 +354,12 @@ object MlxBackend:
     private val lock = java.util.concurrent.locks.ReentrantLock()
     private val wake = lock.newCondition()
     private val steps = java.util.ArrayDeque[Runnable]()
-    private val bulks = java.util.ArrayDeque[Runnable]()
+    // the bulk lane: the SHORTEST prompt first (by the tokens it has left), arrival order among equals — in arrival order
+    // four 190-token prompts each waited behind a 150k-token one's chunk (6 s) and took a minute to start
+    private final class Bulk(val left: Int, val seq: Long, val task: Runnable)
+    private val bulkSeq = java.util.concurrent.atomic.AtomicLong()
+    private val bulks = java.util.PriorityQueue[Bulk](11, (a: Bulk, b: Bulk) =>
+      if a.left != b.left then Integer.compare(a.left, b.left) else java.lang.Long.compare(a.seq, b.seq))
     private var bulkAfter = 0L      // nanoTime before which a bulk task waits while steps do
     private var lastStep = 0L       // nanoTime the step lane last ran
     private var stepBusy = 0L; private var bulkBusy = 0L; private var traceAt = System.nanoTime()   // OKAY_MLX_TRACE
@@ -373,7 +379,7 @@ object MlxBackend:
             val now = System.nanoTime()
             val idle = decoders.get == 0 || now - lastStep > graceMs * 1e6
             if !bulks.isEmpty && (steps.isEmpty && idle || now >= bulkAfter) then
-              task = bulks.poll(); isBulk = true
+              task = bulks.poll().task; isBulk = true
             else if !steps.isEmpty then task = steps.poll()
             else if !bulks.isEmpty then
               // a session decoding is about to come back for its step: wait for it (or the share's end, or the grace's)
@@ -396,18 +402,21 @@ object MlxBackend:
           if isBulk then bulkAfter = t1 + ((t1 - t0) * owed).toLong
           else lastStep = t1
         finally lock.unlock()
-    private def run[A](lane: java.util.ArrayDeque[Runnable], f: => A): A =
+    private def run[A](lane: java.util.ArrayDeque[Runnable], f: => A): A = submit(lane.add(_), f)
+    private def submit[A](add: Runnable => Unit, f: => A): A =
       val done = java.util.concurrent.CompletableFuture[A]()
       val r: Runnable = () => try done.complete(f) catch case e: Throwable => done.completeExceptionally(e)
       lock.lock()
-      try { lane.add(r); wake.signal() } finally lock.unlock()
+      try { add(r); wake.signal() } finally lock.unlock()
       try done.get()
       catch case e: ExecutionException => throw e.getCause
     def apply[A](f: => A): A =
       if Thread.currentThread() eq thread then f else run(steps, f)
     /** a long task (a prompt's chunk) in the bulk lane: waits for the steps' turns */
-    def bulk[A](f: => A): A =
-      if Thread.currentThread() eq thread then f else if OnThread.lanes then run(bulks, f) else run(steps, f)
+    def bulk[A](f: => A, left: Int = Int.MaxValue): A =
+      if Thread.currentThread() eq thread then f
+      else if OnThread.lanes then submit(r => bulks.add(Bulk(left, bulkSeq.getAndIncrement(), r)), f)
+      else run(steps, f)
 
   /** OKAY_MLX_DUMP=<dir>: each rendered prompt written there (where two turns' prompts part, a cache misses) */
   private val dumped = java.util.concurrent.atomic.AtomicInteger()
