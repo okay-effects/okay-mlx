@@ -98,8 +98,9 @@ read (ours ~350 MB: ~70 misses x 5 MB). Order: the cheap lever first, then the q
 - [x] **shipping chain** (DONE 2026-12-11): `POST /admin/favour {"favour":0.2}`, `expert_favour` in `/admin/status` and
   metric `okay_mlx_expert_favour` (Qwen4 only; others answer "not Qwen4"); mlx-scala 0.1.0 and weft 0.1.0 republished
   on Pages (tags moved, native asset re-uploaded); okay-mlx built against the releases (`channels.sh build`), NEXT 8091
-  = 20261210-234021-93ff9c2, healthy; stable 8090 untouched (promote only on the owner's word). Caveat: native test
-  link of `EventsSuite` fails on unreachable symbols (older, unrelated). The measurements above wait for swap < 2 GB
+  = 20261210-234021-93ff9c2, healthy; stable 8090 untouched (promote only on the owner's word). Native test link
+  was broken by `EventsSuite` using java.time (fixed, ee40e8d); `appNative` tests pass, weft `appNative` relinked
+  2026-12-11. The measurements above wait for swap < 2 GB
   (`mlx-scala/scripts/lean-ab.sh` refuses otherwise; retried, swap 11 GB at 2026-12-11).
 - [ ] **Not now**: their runtime as a weft child (Python, unpinned git main, a binary .ptx in the package: read first,
   isolated environment); their 52 MB drafter (we have the MTP head; measure after the above).
