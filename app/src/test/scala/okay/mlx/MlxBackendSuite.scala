@@ -248,6 +248,8 @@ class ResidentSuite extends munit.FunSuite:
   test("Qwen4 by its resident bytes goes whole with room, hot without"):
     val q4 = Memory.resident(352L * gb / 10, 128L * gb / 10)
     assertEquals(Memory.slotsFor(q4, 26 * gb, 1), 0)
+    assertEquals(Memory.slotsFor(q4, 26 * gb, 1, 5 * gb), 64)   // loading: the weights fit, a long context beside them does not
+    assertEquals(Memory.slotsFor(q4, 32 * gb, 1, 5 * gb), 0)
     assertEquals(Memory.slotsFor(q4, 20 * gb, 1), 64)
     assertEquals(Memory.slotsFor(q4, 10 * gb, 1), 32)
     assertEquals(Memory.slotsFor(q4, 4 * gb, 1), 16)

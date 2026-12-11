@@ -293,7 +293,7 @@ object MlxBackend:
       val slots =
         if !mapped || !mixture then 0
         else hot.orElse(Settings.expertSlotsSet(name))
-          .getOrElse(Memory.slotsFor(Memory.bytes(dir), Memory.room, Memory.pressure))
+          .getOrElse(Memory.slotsFor(Memory.bytes(dir), Memory.room, Memory.pressure, Memory.contextReserve))
       if slots > 0 then System.err.println(f"[Info] $name: $slots hot experts a layer (room ${Memory.room / 1e9}%.1f GB " +
         f"for ${Memory.bytes(dir) / 1e9}%.1f, pressure ${Memory.pressure})")
       val model = Model.load(dir, mapped, inPlace = !sys.env.get("OKAY_MLX_ALIGN").contains("copy"),
