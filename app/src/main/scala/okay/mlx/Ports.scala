@@ -2,10 +2,14 @@ package okay.mlx
 
 import mlx.llm.Port
 
+/** A PORT THAT ENDS: its text is complete (a grammar at its end), so `Ports.andThen` may move to the next one. A mask
+ * that never ends (forbidden tokens) is no Phase: it stays for the whole answer. */
+trait Phase extends Port:
+  def done: Boolean
+
 /** PORTS COMPOSED: one step of a model may be held to several constraints at once - the plan's grammar AND the
  * lessons' forbidden tokens AND an exact quote. Each is a state machine; the model only chooses among the transitions
- * they allow, and every port is told the token taken so each keeps its own state. The seam to grow: `then` (one
- * grammar until it completes, the next after it) for a session that moves through phases.
+ * they allow, and every port is told the token taken so each keeps its own state.
  */
 object Ports:
   /** both at once: a token only if each allows it (`None`: that one allows any), both told what was taken */
@@ -19,3 +23,16 @@ object Ports:
 
     def took(token: Int): Unit =
       a.took(token); b.took(token)
+
+  /** `first` until its text is complete, `next` after it (the token that completed it is the first's last): a session
+   * that moves through phases - a plan's grammar, then the answer's */
+  def andThen(first: Phase, next: Port): Port = new Port:
+    private var moved = false
+    private def after: Boolean = moved || first.done
+    def allowed: Option[Array[Int]] = if after then next.allowed else first.allowed
+    def took(token: Int): Unit =
+      if after then next.took(token)
+      else
+        first.took(token)
+        if first.done then moved = true
+

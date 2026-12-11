@@ -24,3 +24,25 @@ class PortsSuite extends munit.FunSuite:
     assertEquals(Ports.both(any, a).allowed.map(_.toSet), Some(Set(1, 2)))
     assertEquals(Ports.both(any, any).allowed, None)
   }
+
+  /** a phase that ends after `n` tokens */
+  private final class Countdown(n: Int) extends Phase:
+    private var left = n
+    val taken = scala.collection.mutable.ArrayBuffer.empty[Int]
+    def done: Boolean = left <= 0
+    def allowed: Option[Array[Int]] = Some(Array(left))
+    def took(token: Int): Unit = { taken += token; left -= 1 }
+
+  test("andThen: the first phase until it is done, the next after it") {
+    val first = Countdown(2); val next = Fixed(Some(Set(9)))
+    val p = Ports.andThen(first, next)
+    assertEquals(p.allowed.map(_.toSet), Some(Set(2)))
+    p.took(5)
+    assertEquals(first.taken.toList, List(5))
+    assertEquals(p.allowed.map(_.toSet), Some(Set(1)))
+    p.took(5)
+    assertEquals(p.allowed.map(_.toSet), Some(Set(9)))
+    p.took(9)
+    assertEquals(next.taken.toList, List(9))
+    assertEquals(first.taken.toList, List(5, 5))
+  }

@@ -13,11 +13,13 @@ class PlanPortSuite extends munit.FunSuite:
   test("only the next characters of a plan are allowed, and a stop token only at its end") {
     val port = new PlanPort(text, chars.size, Set(stop))
     assertEquals(port.allowed.map(_.toSet), Some(Set(id('{'))))
+    assert(!port.done)
     for (c, i) <- plan.zipWithIndex do
       val ok = port.allowed.get.toSet
       assert(ok.contains(id(c)), s"at $i ('$c'): allowed ${ok.map(chars).mkString}")
       assert(!ok.contains(stop), s"a stop token at $i")
       port.took(id(c))
+    assert(port.done)
     assertEquals(port.allowed.map(_.toSet), Some(Set(stop)))
   }
 
