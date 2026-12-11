@@ -201,4 +201,4 @@ Lifetime: lease renewed by use (any request through the child) or `POST /v1/spaw
 after `OKAY_MLX_SPAWN_IDLE_SECONDS` without requests and the parent reaps dead ones (heartbeat files in `Peers` already
 list live gateways). Parent exit → children exit (watch parent pid). `channels.sh promote` restarts children too.
 The decision "do I need another model" stays the orchestra's (a Solver step / config), not the gateway's.
-Slices: A spawn+release+idle-exit; B admission + sharing; C orchestra asks (role→model map in env); D tests.
+Slices: A spawn+release+idle-exit (DONE, tested 2026-12-11: spawn, share, release, idle exit, parent death); B admission + sharing (in the same code, 507 untested); C orchestra asks (role→model map in env); D tests.
