@@ -390,3 +390,6 @@ decoders (156-439-token prompts) got ~1 tok/s each; swap full; 64 hot experts. I
 - [ ] **Paged KV and the context log** (specs/context-log.md): the block table in KvCache, the simulator's
   invariants as tests on 4B. Done when: BatchSuite/PrefixCacheSuite/PrefixLawSuite green and a long prompt's
   snapshots share blocks.
+- [ ] **Live activity** (specs/live-activity.md): `generation.progress` on /mcp, `GET /admin/live`, then request
+  metadata (`Ask.meta`: role, task, node) echoed by the gateway. Done when: a 4B request on :8091 is watched in
+  /admin/live with its meta, and the events are covered by a suite without a model.
