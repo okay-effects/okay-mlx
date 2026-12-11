@@ -66,6 +66,15 @@ shapes and values; another model cannot read it).
   several KV sets, summed under the gateway's ceiling.
 - Faster attention: the per-token cost is the model's, not the store's.
 
+## Subagents and compaction are one operation
+
+A context is a prefix (text and KV) with a parent. Forking it - a subagent - shares the prefix's blocks, writes its
+own tail and returns a summary appended to the parent as a message. Compacting - the context grew past what is
+reasonable - forks a summary of the prefix as a new root and retires the old one. Both are: share the blocks, keep
+the text and the KV in step, move the pointer. The block store serves both; what differs is only the summary's
+purpose and who reads it.
+
+
 ## Tests (no model needed)
 
 A simulator over a fake small KV (arrays of ints, a block of 4 positions): append turns; snapshot; fork; reopen after
