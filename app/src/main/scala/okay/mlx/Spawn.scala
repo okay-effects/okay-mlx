@@ -111,7 +111,7 @@ object Spawn:
 
   def json: Json = synchronized {
     reap()
-    Json.obj("children" -> Json.Arr(children.values.toList.map(c => Json.obj("model" -> Json.Str(c.model),
+    Json.obj("children" -> Json.Arr(children.values.toVector.map(c => Json.obj("model" -> Json.Str(c.model),
       "port" -> Json.num(c.port.toLong), "users" -> Json.num(c.users.toLong),
       "seconds" -> Json.num((System.currentTimeMillis() - c.started) / 1000)))))
   }
