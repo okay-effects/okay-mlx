@@ -29,12 +29,13 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   // THE ROUTER LEANT ON THE HOT CACHE now (Qwen4: mlx-scala's `favourLive`; 0 off, and for a model that cannot)
   @volatile private var favourNow = 0f
   def favour: Float = favourNow
-  /** the lean set (read by every following decode step; no generation need stop). False: the model has no such router */
-  def setFavour(alpha: Float): Boolean = mlx {
+  /** the lean set (read by every following decode step; no generation need stop). False: the model has no such router.
+   * NOT on the MLX thread: it is one volatile number, and that thread is the one a 150k-token prefill occupies (the
+   * call waited behind it for minutes) */
+  def setFavour(alpha: Float): Boolean =
     model match
       case q: _root_.mlx.llm.Qwen4 => q.favourLive = alpha; favourNow = alpha; true
       case _ => false
-  }
 
   /** its hot experts changed in place (mlx-scala's `Model.reslot`): `n` a layer, 0 all of them — the weights, the
    * prefix cache, the adapter kept; no generation may be running (the caller waits for them). False: the model
