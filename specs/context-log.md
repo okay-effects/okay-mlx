@@ -71,3 +71,17 @@ shapes and values; another model cannot read it).
 A simulator over a fake small KV (arrays of ints, a block of 4 positions): append turns; snapshot; fork; reopen after
 a simulated crash (a snapshot written but `current` not switched; `current` switched but a block missing is impossible
 by the order); refcounts after GC equal a scan of the tables; a compacted snapshot's offset and text agree.
+
+## The retrieval index, written as it is saved
+
+Each text entry kept beside its snapshot carries what an index needs: `{snapshot, role, text, entities, files, tool
+links}`. The index is written at save time, not rebuilt later. A query scores an entry by the words it shares (1
+each) and the names it shares (an entity, or a token of a file path: 2 each); newer entries first on a tie. The top
+entries say how far back a question reaches, and their snapshots are where to fork from.
+
+It answers "what is missing?" for the TEXT (not for the KV): an answer that needs an old fact has no entry in the
+loaded window whose index score covers the question, while an older one does - then that part is loaded (or
+summarized into the prompt), never the KV alone.
+
+Simulated in mlx-scala's `ContextLogSuite`: entries noted with their snapshot, a query finding the beam by a word, the
+resistors by an entity, a file by its path, and the newest of two sharing a word.
