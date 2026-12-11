@@ -111,7 +111,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       if !asGuest then
         last = (repo, b.adapter)
         snapshot = Switching.Loaded(repo, b.adapter, b.bytes, b.mixture, b.slots, System.currentTimeMillis(), b.favour)
-        BigLock.own(dir.toString, b.bytes)
+        BigLock.own(dir.toString, b.bytes, mlx(_root_.mlx.Mlx.activeMemory))
       b
     finally loading = None
 

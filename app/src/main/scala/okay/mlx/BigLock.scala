@@ -97,16 +97,17 @@ object BigLock:
   def publish(held: Long): Unit =
     val w = ownWeights
     if w > 0 then
-      ownNonWeight = math.max(0L, held - w)
+      ownNonWeight = math.max(0L, held - ownBase)
       try
         Files.createDirectories(lockFile.getParent)
         Files.writeString(activeFile(pid), s"${System.currentTimeMillis()} ${if low then "low" else "normal"} $ownNonWeight $w $ownLabel")
       catch case _: Exception => ()
   @volatile private var ownWeights = 0L
+  @volatile private var ownBase = 0L   // what MLX held right after the load: the weights as it counts them (mapped pages partly resident)
   @volatile private var ownLabel = ""
   @volatile var ownNonWeight = 0L
   /** a model of `label` (`weights` bytes) is in this process / gone */
-  def own(label: String, weights: Long): Unit = { ownLabel = label; ownWeights = weights; activeAt = 0L }
+  def own(label: String, weights: Long, base: Long): Unit = { ownLabel = label; ownWeights = weights; ownBase = math.min(base, weights); activeAt = 0L }
   def disown(): Unit =
     ownWeights = 0L; ownNonWeight = 0L
     try Files.deleteIfExists(activeFile(pid)) catch case _: Exception => ()
