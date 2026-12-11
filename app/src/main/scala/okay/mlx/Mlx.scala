@@ -193,17 +193,21 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
         var more = true
         while more && !cancelled do
           BigLock.yieldToPeer()
-          if live > 1 then
-            // the chunk's own run time, measured inside its task: the wall time of the call includes the steps that ran
-            // first (the bulk lane's wait), and read as the chunk's cost it shrank every chunk to the floor
-            val (m, nanos) = mlx.bulk { val t = System.nanoTime(); val r = session.prefillStep(chunkNow); (r, System.nanoTime() - t) }
-            more = m
-            val ms = math.max(1.0, nanos / 1e6)
-            if MlxBackend.trace then System.err.println(f"[Trace] chunk $chunkNow tokens: $ms%.0f ms (at ${session.prefillAt})")
-            if more then
-              val want = math.round(chunkNow * MlxBackend.chunkTargetMs / ms).toInt
-              chunkNow = math.max(128, math.min(MlxBackend.sharedChunk, want))
-          else more = mlx.bulk(session.prefillStep(Session.chunk))
+          // others on ANY model of this process (a guest's steps wait on this thread too: `live` is this model's)
+          val shared = live > 1 || mlx.decoders.get > 0
+          val cap = if shared then MlxBackend.sharedChunk else Session.chunk
+          val target = if shared then MlxBackend.chunkTargetMs else MlxBackend.aloneChunkMs
+          val use = math.min(chunkNow, cap)
+          // the chunk's own run time, measured inside its task: the wall time of the call includes the steps that ran
+          // first (the bulk lane's wait), and read as the chunk's cost it shrank every chunk to the floor. Alone too:
+          // at 150k depth a 2048-token chunk is seconds, and a request arriving then waited for all of them
+          val (m, nanos) = mlx.bulk { val t = System.nanoTime(); val r = session.prefillStep(use); (r, System.nanoTime() - t) }
+          more = m
+          val ms = math.max(1.0, nanos / 1e6)
+          if MlxBackend.trace then System.err.println(f"[Trace] chunk $use tokens: $ms%.0f ms (at ${session.prefillAt})")
+          if more then
+            val want = math.round(use * target / ms).toInt
+            chunkNow = math.max(MlxBackend.minChunk, math.min(Session.chunk, want))
         prefilled = true
         if !cancelled then deciding = mlx.decoders.incrementAndGet() > 0
       if cancelled then return None
@@ -260,7 +264,11 @@ object MlxBackend:
   val sharedChunk: Int = sys.env.get("OKAY_MLX_SHARED_CHUNK").flatMap(_.toIntOption).getOrElse(1024)
   /** how long a prefill chunk may hold the MLX thread while others are going (ms): the steps wait for at most that */
   val trace: Boolean = sys.env.contains("OKAY_MLX_TRACE")
-  val chunkTargetMs: Double = sys.env.get("OKAY_MLX_CHUNK_MS").flatMap(_.toDoubleOption).getOrElse(600.0)
+  val chunkTargetMs: Double = sys.env.get("OKAY_MLX_CHUNK_MS").flatMap(_.toDoubleOption).getOrElse(250.0)
+  /** the least a shared chunk shrinks to (tokens): at depth even this is a long pass */
+  /** how long a chunk may take while the prompt is read alone (ms): the next request waits for at most that */
+  val aloneChunkMs: Double = sys.env.get("OKAY_MLX_ALONE_CHUNK_MS").flatMap(_.toDoubleOption).getOrElse(1500.0)
+  val minChunk: Int = sys.env.get("OKAY_MLX_MIN_CHUNK").flatMap(_.toIntOption).getOrElse(64)
 
   /** MLX's memory after a request: what its arrays hold, what it keeps for reuse, the most it held */
   def memory(): Unit =
