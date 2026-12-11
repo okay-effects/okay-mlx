@@ -1,7 +1,6 @@
 package okay.mlx
 
-import java.net.{InetAddress, ServerSocket, URI}
-import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.net.{InetAddress, InetSocketAddress, ServerSocket, Socket}
 import java.nio.file.Path
 import mlx.llm.Models
 import okay.effects.json.Json
@@ -32,15 +31,19 @@ object Spawn:
   /** a request came in (the child's idle clock) */
   def touch(): Unit = lastRequest = System.currentTimeMillis()
 
+  private def sh(cmd: String): String =
+    val p = ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true).start()
+    val out = scala.io.Source.fromInputStream(p.getInputStream, "UTF-8").mkString.trim
+    p.waitFor(); out
+
   /** in a child: leave when the parent dies or when idle too long */
   def watchSelf(): Unit =
     sys.env.get("OKAY_MLX_PARENT").flatMap(_.toLongOption).foreach { pid =>
-      ProcessHandle.of(pid).ifPresentOrElse(
-        p => p.onExit().thenRun(() => { System.err.println("[Info] parent gone: leaving"); Runtime.getRuntime.halt(0) }),
-        () => Runtime.getRuntime.halt(0))
       val t = Thread(() =>
         while true do
           try Thread.sleep(10000L) catch case _: InterruptedException => ()
+          if sh(s"kill -0 $pid 2>/dev/null && echo up") != "up" then
+            System.err.println("[Info] parent gone: leaving"); Runtime.getRuntime.halt(0)
           if System.currentTimeMillis() - lastRequest > idleSeconds * 1000L then
             System.err.println(s"[Info] idle ${idleSeconds}s: leaving"); Runtime.getRuntime.halt(0))
       t.setDaemon(true); t.setName("spawn-idle"); t.start()
@@ -52,10 +55,12 @@ object Spawn:
 
   private def answers(port: Int): Boolean =
     try
-      val r = HttpClient.newHttpClient().send(
-        HttpRequest.newBuilder(URI.create(s"http://127.0.0.1:$port/admin/status")).timeout(java.time.Duration.ofSeconds(2)).build(),
-        HttpResponse.BodyHandlers.discarding())
-      r.statusCode == 200
+      val s = Socket()
+      try
+        s.connect(InetSocketAddress("127.0.0.1", port), 2000); s.setSoTimeout(2000)
+        s.getOutputStream.write("GET /admin/status HTTP/1.0\r\n\r\n".getBytes("UTF-8")); s.getOutputStream.flush()
+        scala.io.Source.fromInputStream(s.getInputStream, "UTF-8").take(12).mkString.contains(" 200")
+      finally s.close()
     catch case _: Exception => false
 
   private def reap(): Unit = children.filterInPlace((_, c) => c.proc.isAlive)
@@ -74,11 +79,11 @@ object Spawn:
             s"pressure ${Memory.pressure}"))
         else
           val port = freePort()
-          val me = ProcessHandle.current().info().command().orElse("okay-mlx")
+          val me = sh("ps -o comm= -p $PPID").takeWhile(_ != '\n')
           val pb = ProcessBuilder(me, "serve", port.toString)
           val env = pb.environment()
           env.put("MLX_MODEL", model); env.put("OKAY_MLX_GUESTS", "0"); env.put("OKAY_MLX_PREFIXES", "off")
-          env.put("OKAY_MLX_PARENT", ProcessHandle.current().pid().toString)
+          env.put("OKAY_MLX_PARENT", sh("echo $PPID"))
           env.put("OKAY_MLX_SPAWN_IDLE_SECONDS", idleSeconds.toString)
           env.remove("OKAY_MLX_MONITOR_PORT"); env.remove("OKAY_MLX_UNLOAD_AFTER")
           val log = Path.of(sys.props("user.home"), ".okay-mlx", s"serve-spawn-$port.log").toFile
