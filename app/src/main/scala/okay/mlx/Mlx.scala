@@ -3,7 +3,7 @@ package okay.mlx
 import java.nio.file.Path
 import java.util.concurrent.ExecutionException
 import okay.llm.{Ask, Llm, Timing}
-import mlx.llm.{Adaptable, Batch, Chat, Lora, Model, PrefixCache, PrefixStore, Quote, Sampling, Session}
+import mlx.llm.{Adaptable, Batch, Chat, Lora, Model, Port, PrefixCache, PrefixStore, Quote, Sampling, Session}
 
 /** okay-llm's model on Apple's MLX (mlx-scala): the conversation through the model's own chat template — a
  * `Llm.Backend`; `Llm.on(backend)` handles the `Llm` effect. The messages pass as they are: okay-llm and mlx-scala
@@ -155,9 +155,12 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     _root_.mlx.Mlx.clearCache()
   }
 
-  def start(ask: Ask): Llm.Generation = startWith(ask, prompt(ask))
+  def start(ask: Ask): Llm.Generation =
+    val tokens = prompt(ask)
+    val marks = tokenizing.synchronized(chat.marks(tokens))
+    startWith(ask, tokens, marks)
 
-  private def startWith(ask: Ask, tokens: Array[Int]): Llm.Generation = mlx(new MlxBackend.Cancellable:
+  private def startWith(ask: Ask, tokens: Array[Int], marks: Seq[Int]): Llm.Generation = mlx(new MlxBackend.Cancellable:
     private val prefixes = caches.getOrElseUpdate(adapterNow, PrefixCache(cache.budget))
     // a prompt's prefixes kept across requests: an agent's system prompt, tools and the conversation so far
     // kept too: the state after the answer and after a tool call's opener (the next turn begins there); the model's
@@ -165,16 +168,43 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     // EXACT QUOTES when asked (okay_quote, okay-inlay specs/quotes.md): between the markers every token continues
     // a span of the sources given — each tokenized alone, a blank line between — or of the prompt
     private val quote: Quote | Null = ask.quote.fold(null) { q =>
-      val source = if q.sources.isEmpty then tokens else tokenizing.synchronized(
-        q.sources.map(chat.tokenizer.encode).reduce((a, b) => a ++ chat.tokenizer.encode("\n\n") ++ b))
-      Quote(chat.tokenizer, source, q.open, q.close)
+      tokenizing.synchronized {
+        val source = if q.sources.isEmpty then tokens
+          else q.sources.map(chat.tokenizer.encode).reduce((a, b) => a ++ chat.tokenizer.encode("\n\n") ++ b)
+        Quote(chat.tokenizer, source, q.open, q.close)
+      }
     }
+    // THE GRAMMAR when asked (`response_format: {"type": "weft_grammar", "name": "plan" | "prog"}`): a decode port, as
+    // Weft's own engine has - a model that plans can only write a valid plan, one that writes a program a valid one
+    private val grammar: Port | Null = ask.format.filter(f => f.field("type").exists(_.string == "weft_grammar"))
+      .flatMap(f => PlanPort(chat.tokenizer, chat.stops, f.field("name").map(_.string).getOrElse(""),
+        f.field("kind").map(_.string).getOrElse(""))).orNull
+    // THE LESSON CONSTRAINTS when there are any (specs/decode-port-lessons.md): the Active lessons' constraints as a
+    // mask over the next token — the model cannot write what the lessons forbid. Read per request: a retired or
+    // superseded lesson's constraint disappears on the next request. Composes with a grammar or a quote (Ports.both):
+    // a token is allowed only if every port allows it.
+    private val lessonPort: Port | Null =
+      if !Settings.lessonConstraints then null
+      else
+        val vocab = Vocab(chat.tokenizer)
+        val constraints = try Lessons.decodeConstraints(vocab)
+        catch case e: Exception =>
+          System.err.println(s"[Warn] lessons not read: ${e.getMessage}"); Vector.empty
+        if constraints.isEmpty then null
+        else
+          val port: Port = LessonPort(constraints, vocab)
+          System.err.println(s"[Info] $name: ${constraints.size} lesson constraint(s) mask the next token")
+          port
+    // THE PORTS COMPOSED: the plan's grammar, an exact quote, the lessons' masks - each keeps its own state, and a
+    // token is allowed only if all of them allow it (one alone: exactly its own rule)
+    private val ports: Vector[Port] = Vector(grammar, quote, lessonPort).flatMap(p => Option(p))
+    private val port: Port | Null = ports.reduceOption(Ports.both).orNull
     // BATCHED when not alone: a request that starts while another runs decodes plainly (no guesses, no drafts: a
     // pass of one sequence each) and joins the model's batch — a round steps every such request at once, the
     // weights read once for all (mlx-scala's `Batch`); alone it keeps its guesses or drafts, the single user's speed
     private val alone = { val a = live == 0; live += 1; a }
-    private val session = Session(model, tokens, ask.maxTokens, chat.stops, prefixes, chat.marks(tokens),
-      sampling(ask), if alone then guesses else 0, port = quote, anchors = chat.anchors,
+    private val session = Session(model, tokens, ask.maxTokens, chat.stops, prefixes, marks,
+      sampling(ask), if alone then guesses else 0, port = port, anchors = chat.anchors,
       drafts = if alone then drafts else 0, batch = batch)
     private val stream = chat.tokenizer.Stream()
     private val sb = new StringBuilder

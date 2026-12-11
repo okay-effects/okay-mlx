@@ -61,6 +61,13 @@ object Settings:
     Seq(name, "*").flatMap(k => settings.flatMap(_.field(k)).flatMap(_.field("drafts"))).headOption.map(_.int)
       .orElse(sys.env.get("OKAY_MLX_DRAFTS").flatMap(_.toIntOption)).getOrElse(2)
 
+  /** THE LESSON CONSTRAINTS mask the next token (specs/decode-port-lessons.md): the Active lessons' `constraints`
+   * as a decode port — `"lesson_constraints"` in `"*"` (or by model), else OKAY_MLX_LESSON_CONSTRAINTS, else true
+   * (on: the constraints only bite when a lesson explicitly carries them). A plan grammar or a quote wins over it. */
+  def lessonConstraints: Boolean =
+    val env = sys.env.get("OKAY_MLX_LESSON_CONSTRAINTS").map(v => v == "1" || v == "true" || v == "on")
+    read().flatMap(_.field("*")).flatMap(_.field("lesson_constraints")).map(_.boolean).orElse(env).getOrElse(true)
+
   /** HIDDEN from the clients: `"hidden": true` by model — not in /v1/models (a model asked by name still loads); a
    * model built here (`local/…`: research derivatives, cut or pruned) hidden unless `"hidden": false` */
   def hidden(name: String, settings: Option[Json] = read()): Boolean =
