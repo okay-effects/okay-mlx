@@ -215,3 +215,4 @@ Slices: A spawn+release+idle-exit (DONE, tested 2026-12-11: spawn, share, releas
   mid-prefill already, 2fcc4dc).
 - **The orchestrator's exact subsystems**: calc from okay-teach's Rational/units/Expr (another agent did it), prog for
   simulations; the planner's routing measured (okay-orchestra/RESULTS.md).
+- **PlanPort's mask cache**: `allowed` for one grammar state may be asked twice before `took`; keep the last array.
