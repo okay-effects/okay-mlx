@@ -176,12 +176,15 @@ object Mcp:
     "inputSchema" -> Json.obj("type" -> s("object"), "properties" -> Json.obj()))
 
   val lessonsAddTool: Json = Json.obj("name" -> s("lessons_add"),
-    "description" -> s("Add a lesson to the store"),
+    "description" -> s("Add a lesson to the store. `constraints` (optional): decode constraints — " +
+      "[{\"kind\": \"forbidden_text\", \"text\": \"...\"}] — the model cannot generate them while the lesson is Active"),
     "inputSchema" -> Json.obj("type" -> s("object"), "properties" -> Json.obj(
       "rule" -> Json.obj("type" -> s("string"), "description" -> s("The lesson rule")),
       "scope" -> Json.obj("type" -> s("string"), "description" -> s("project or global")),
       "signals" -> Json.obj("type" -> s("array"), "items" -> Json.obj("type" -> s("string"))),
-      "source" -> Json.obj("type" -> s("object")))))
+      "source" -> Json.obj("type" -> s("object")),
+      "constraints" -> Json.obj("type" -> s("array"), "items" -> Json.obj("type" -> s("object")),
+        "description" -> s("Decode constraints: forbidden_text {text} or forbidden_tokens {tokens: [ids]}")))))
 
   val lessonsConfirmTool: Json = Json.obj("name" -> s("lessons_confirm"),
     "description" -> s("Confirm or deny a lesson (updates hits, helpful, confidence)"),
@@ -280,7 +283,8 @@ object Mcp:
                 scope <- args.field("scope").map(_.string)
                 signals <- args.field("signals").map(_.list.map(_.string))
                 source <- args.field("source")
-              yield Lessons.add(rule, scope, signals, source)) match
+              yield Lessons.add(rule, scope, signals, source,
+                args.field("constraints").map(_.list.toVector).getOrElse(Vector.empty))) match
                 case Some(lesson) => Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
                   "type" -> s("text"), "text" -> s(Lessons.Lesson.json(lesson).render))))))
                 case None => Http.json[R](200, failure(id, -32602, "rule, scope, signals, source are required"))

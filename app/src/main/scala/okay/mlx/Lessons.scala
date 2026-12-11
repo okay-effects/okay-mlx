@@ -63,7 +63,8 @@ object Lessons:
     confidence: Double,
     status: LessonStatus,
     events: Vector[LessonEvent],
-    replacedBy: Option[String]
+    replacedBy: Option[String],
+    constraints: Vector[Json]  // decode constraints (specs/decode-port-lessons.md)
   )
 
   object Lesson:
@@ -79,11 +80,12 @@ object Lessons:
         helpful <- j.field("helpful").map(_.int)
         confidence <- j.field("confidence").map(_.double)
       yield
-        // backward compatible: old files have no status/events/replacedBy → Active, empty, null
+        // backward compatible: old files have no status/events/replacedBy/constraints → Active, empty, null, empty
         val status = j.field("status").map(_.string).flatMap(LessonStatus.of).getOrElse(LessonStatus.Active)
         val events = j.field("events").map(_.list.flatMap(LessonEvent.of)).getOrElse(Vector.empty)
         val replacedBy = j.field("replacedBy").map(_.string).filter(_.nonEmpty)
-        Lesson(id, scope, rule, signals, source, added, hits, helpful, confidence, status, events, replacedBy)
+        val constraints = j.field("constraints").map(_.list.toVector).getOrElse(Vector.empty)
+        Lesson(id, scope, rule, signals, source, added, hits, helpful, confidence, status, events, replacedBy, constraints)
 
     def json(l: Lesson): Json = Json.obj(
       "id" -> Json.Str(l.id),
@@ -97,7 +99,8 @@ object Lessons:
       "confidence" -> Json.num(l.confidence),
       "status" -> Json.Str(LessonStatus.name(l.status)),
       "events" -> Json.Arr(l.events.map(LessonEvent.json(_))),
-      "replacedBy" -> l.replacedBy.fold(Json.Null: Json)(Json.Str(_))
+      "replacedBy" -> l.replacedBy.fold(Json.Null: Json)(Json.Str(_)),
+      "constraints" -> Json.Arr(l.constraints)
     )
 
   def file: Path = sys.env.get("OKAY_MLX_LESSONS").map(Path.of(_))
@@ -134,7 +137,8 @@ object Lessons:
     val highest = lessons.flatMap(l => l.id.stripPrefix("L").toIntOption).maxOption.getOrElse(0)
     s"L${highest + 1}"
 
-  def add(rule: String, scope: String, signals: Vector[String], source: Json): Lesson = lock.synchronized {
+  def add(rule: String, scope: String, signals: Vector[String], source: Json,
+      constraints: Vector[Json] = Vector.empty): Lesson = lock.synchronized {
     val lessons = read()
     // dedupe: if a lesson with the same rule text exists, update its signals and source instead of adding a duplicate
     lessons.find(_.rule == rule) match
@@ -142,7 +146,9 @@ object Lessons:
         val updated = existing.copy(
           signals = (existing.signals ++ signals).distinct,
           source = source,  // latest source wins
-          hits = existing.hits + 1  // it was "used" again
+          hits = existing.hits + 1,  // it was "used" again
+          // constraints: given ones win, absent keeps the old (an add without constraints does not erase them)
+          constraints = if constraints.nonEmpty then constraints else existing.constraints
         )
         val updatedLessons = lessons.map(l => if l.id == existing.id then updated else l)
         write(updatedLessons)
@@ -151,7 +157,7 @@ object Lessons:
         val id = nextId(lessons)
         val now = System.currentTimeMillis()
         val lesson = Lesson(id, scope, rule, signals, source, Events.iso(now), 1, 0, 0.5,
-          LessonStatus.Active, Vector.empty, None)  // hits starts at 1
+          LessonStatus.Active, Vector.empty, None, constraints)  // hits starts at 1
         write(lessons :+ lesson)
         lesson
   }
@@ -216,8 +222,9 @@ object Lessons:
       case None => None
       case Some(old) =>
         val newId = nextId(lessons)
+        // the new lesson starts from the old one's constraints (the owner refines them via refine/add if needed)
         val newLesson = Lesson(newId, newScope, newRule, old.signals, old.source, now, 1, 0, 0.5,
-          LessonStatus.Active, Vector.empty, None)
+          LessonStatus.Active, Vector.empty, None, old.constraints)
         val event = LessonEvent("Replaced", s"replaced by $newId — $reason", now)
         val superseded = old.copy(status = LessonStatus.Superseded, replacedBy = Some(newId),
           events = old.events :+ event)
@@ -249,9 +256,11 @@ object Lessons:
     if existing.isEmpty then None
     else
       val newId = nextId(lessons)
+      // the merged lesson's constraints: the union of the inputs' (deduped by their JSON)
+      val mergedConstraints = existing.flatMap(_.constraints).distinct
       val newLesson = Lesson(newId, newScope, newRule,
         existing.flatMap(_.signals).distinct, existing.head.source, now, 1, 0, 0.5,
-        LessonStatus.Active, Vector.empty, None)
+        LessonStatus.Active, Vector.empty, None, mergedConstraints)
       val event = LessonEvent("Replaced", s"merged into $newId — $reason", now)
       val superseded = existing.map(l => l.copy(status = LessonStatus.Superseded, replacedBy = Some(newId),
         events = l.events :+ event))
@@ -273,5 +282,13 @@ object Lessons:
 
   /** the lessons that are applied: only `Active`. The decode port, the prompt, the skill's context use this. */
   def applicable: Vector[Lesson] = read().filter(_.status == LessonStatus.Active)
+
+  /** the decode constraints of the applied lessons, parsed with a vocab (specs/decode-port-lessons.md):
+   * only `Active` lessons' constraints, in lesson order. The lesson's id is injected into each constraint
+   * (the stored JSON does not repeat it). */
+  def decodeConstraints(vocab: Vocab): Vector[LessonConstraint] =
+    applicable.flatMap { l =>
+      l.constraints.flatMap(c => LessonConstraint.of(c, vocab, l.id))
+    }
 
   def json(lessons: Vector[Lesson]): Json = Json.obj("lessons" -> Json.Arr(lessons.map(Lesson.json(_))))

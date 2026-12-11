@@ -55,25 +55,26 @@ sealed trait LessonConstraint:
 final case class ForbiddenTokens(lessonId: String, tokenIds: Set[Int]) extends LessonConstraint
 
 object LessonConstraint:
-  /** parse a constraint from JSON (the `constraints` field of a lesson) */
-  def of(j: okay.effects.json.Json, vocab: Vocab): Option[LessonConstraint] =
-    for
-      kind <- j.field("kind").map(_.string)
-      lessonId <- j.field("lessonId").map(_.string)
+  /** parse a constraint from JSON (the `constraints` field of a lesson). `lessonId`: the lesson's id, injected by
+   * the caller (the stored JSON does not repeat it); when absent from the JSON, this one is used. */
+  def of(j: okay.effects.json.Json, vocab: Vocab, lessonId: String = ""): Option[LessonConstraint] =
+    val id = j.field("lessonId").map(_.string).filter(_.nonEmpty).getOrElse(lessonId)
+    for kind <- j.field("kind").map(_.string)
     yield kind match
       case "forbidden_tokens" =>
         val tokenIds = j.field("tokens").map(_.list.map(_.int).toSet).getOrElse(Set.empty[Int])
-        ForbiddenTokens(lessonId, tokenIds)
+        ForbiddenTokens(id, tokenIds)
       case "forbidden_text" =>
         // tokenize the text, forbid the first token
         val text = j.field("text").map(_.string).getOrElse("")
         val tokens = vocab.encode(text)
         val firstToken = if tokens.nonEmpty then Set(tokens.head) else Set.empty[Int]
-        ForbiddenTokens(lessonId, firstToken)
+        ForbiddenTokens(id, firstToken)
       case _ =>
         // unknown kind: no constraint
-        ForbiddenTokens(lessonId, Set.empty[Int])
+        ForbiddenTokens(id, Set.empty[Int])
 
   /** build constraints from a lesson's JSON (the `constraints` field) */
   def fromLesson(lessonJson: okay.effects.json.Json, vocab: Vocab): Vector[LessonConstraint] =
-    lessonJson.field("constraints").map(_.list.flatMap(of(_, vocab))).getOrElse(Vector.empty)
+    val id = lessonJson.field("id").map(_.string).getOrElse("")
+    lessonJson.field("constraints").map(_.list.flatMap(of(_, vocab, id))).getOrElse(Vector.empty)

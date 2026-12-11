@@ -104,7 +104,8 @@ object Admin:
               scope <- body.field("scope").map(_.string)
               signals <- body.field("signals").map(_.list.map(_.string))
               source <- body.field("source")
-            yield Lessons.add(rule, scope, signals, source)) match
+            yield Lessons.add(rule, scope, signals, source,
+              body.field("constraints").map(_.list.toVector).getOrElse(Vector.empty))) match
               case Some(lesson) => Http.json(200, Json.obj("lesson" -> Lessons.Lesson.json(lesson)))
               case None => error(400, "{\"rule\", \"scope\", \"signals\", \"source\"} are wanted")
           case "remove" =>

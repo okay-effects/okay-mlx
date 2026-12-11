@@ -114,9 +114,9 @@ class LessonsSuite extends munit.FunSuite:
   test("json: the lessons render as the file's shape"):
     val lessons = Vector(
       Lesson("L1", "project", "Rule 1", Vector("sig1"), Json.obj("session" -> Json.Str("abc")), "2026-12-08", 5, 3, 0.6,
-        LessonStatus.Active, Vector.empty, None),
+        LessonStatus.Active, Vector.empty, None, Vector.empty),
       Lesson("L2", "global", "Rule 2", Vector("sig2"), Json.obj("session" -> Json.Str("def")), "2026-12-09", 2, 2, 1.0,
-        LessonStatus.Active, Vector.empty, None)
+        LessonStatus.Active, Vector.empty, None, Vector.empty)
     )
     val rendered = json(lessons)
     val parsed = Json.fromText(rendered.render)
@@ -259,3 +259,48 @@ class LessonsSuite extends munit.FunSuite:
     val applicable = Lessons.applicable
     assertEquals(applicable.map(_.id), Vector("L1"))
     assert(!applicable.exists(_.id == "L2"))
+
+  test("constraints: a lesson with decode constraints stores and reads them"):
+    val source = Json.obj("session" -> Json.Str("constraints"))
+    val constraints = Vector(Json.obj(
+      "kind" -> Json.Str("forbidden_text"),
+      "text" -> Json.Str("class")
+    ))
+    val lesson = add("Use hooks, not class components", "project", Vector("user_correction"), source, constraints)
+    assertEquals(lesson.constraints, constraints)
+    val reread = read().find(_.id == lesson.id)
+    assert(reread.nonEmpty)
+    assertEquals(reread.get.constraints, constraints)
+
+  test("constraints: backward compatible — a lesson without constraints reads as empty"):
+    val oldJson = """{"lessons": [
+      |  {"id": "L1", "scope": "project", "rule": "Old rule", "signals": ["sig"],
+      |   "source": {"session": "abc"}, "added": "2026-12-08", "hits": 5, "helpful": 3, "confidence": 0.6}
+      |]}""".stripMargin
+    java.nio.file.Files.writeString(testFile, oldJson)
+    val lessons = read()
+    assertEquals(lessons.head.constraints, Vector.empty)
+
+  test("constraints: dedupe — an add without constraints does not erase the old ones"):
+    val source = Json.obj("session" -> Json.Str("dedupe"))
+    val constraints = Vector(Json.obj("kind" -> Json.Str("forbidden_text"), "text" -> Json.Str("class")))
+    add("Same rule", "project", Vector("sig1"), source, constraints)
+    // add again without constraints: the old ones stay
+    val again = add("Same rule", "project", Vector("sig2"), source)
+    assertEquals(again.constraints, constraints)
+
+  test("decodeConstraints: parses the Active lessons' constraints with a vocab"):
+    val source = Json.obj("session" -> Json.Str("decode"))
+    add("Use hooks", "project", Vector("sig"), source,
+      Vector(Json.obj("kind" -> Json.Str("forbidden_text"), "text" -> Json.Str("class"))))
+    add("Another", "project", Vector("sig"), source,
+      Vector(Json.obj("kind" -> Json.Str("forbidden_tokens"), "tokens" -> Json.Arr(Vector(Json.num(7))))))
+    retire("L2", "not needed")  // its constraint must not appear
+    val vocab = new Vocab:
+      def size: Int = 10
+      def encode(text: String): Array[Int] = if text == "class" then Array(5) else Array.empty
+    val cs = Lessons.decodeConstraints(vocab)
+    assertEquals(cs.length, 1)  // only L1's
+    cs.head match
+      case ForbiddenTokens("L1", ids) => assertEquals(ids, Set(5))
+      case other => fail(s"expected ForbiddenTokens, got $other")
