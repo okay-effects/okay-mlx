@@ -193,6 +193,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
         var more = true
         while more && !cancelled do
           BigLock.yieldToPeer()
+          BigLock.admit()
           // others on ANY model of this process (a guest's steps wait on this thread too: `live` is this model's)
           val shared = live > 1 || mlx.decoders.get > 0
           val cap = if shared then MlxBackend.sharedChunk else Session.chunk
@@ -390,7 +391,7 @@ object MlxBackend:
         val t0 = System.nanoTime()
         try task.nn.run() catch case _: Throwable => ()   // a task reports its own failure to its caller
         val t1 = System.nanoTime()
-        BigLock.active()   // this gateway is working: a low-priority peer holds its prompt chunks back
+        BigLock.active(_root_.mlx.Mlx.activeMemory)   // this gateway is working: a low-priority peer holds its prompt chunks back
         if MlxBackend.trace then
           if isBulk then bulkBusy += t1 - t0 else stepBusy += t1 - t0
           if t1 - traceAt > 5_000_000_000L then

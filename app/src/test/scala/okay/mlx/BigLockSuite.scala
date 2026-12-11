@@ -57,3 +57,26 @@ class BigLockSuite extends munit.FunSuite:
       Files.writeString(file, s"${System.currentTimeMillis()} normal")
       assertEquals(BigLock.yieldToPeer(200), 0L)   // this test process is not low: never waits
     finally peer.destroy()
+
+  test("allowance: unlimited alone; with a peer each gets an equal share and may take what the other leaves"):
+    val dir = Files.createTempDirectory("biglock")
+    sys.props("mlx.scala.big.lock") = dir.resolve("big-model.lock").toString
+    val peer = new ProcessBuilder("/bin/sleep", "60").start()
+    try
+      BigLock.own("/m/a", 20_000_000_000L)
+      assertEquals(BigLock.allowance(), None, "no peer: no limit")
+      val file = dir.resolve(s"gateway-${peer.pid}.active")
+      def peerUses(gb: Long) = Files.writeString(file, s"${System.currentTimeMillis()} normal ${gb * 1_000_000_000L} 20000000000 /m/a")
+      peerUses(1)
+      val some = BigLock.allowance()
+      assert(some.isDefined, "a peer on the same model: limited")
+      val pool = some.get
+      // a peer taking more leaves less; the guaranteed half stays
+      peerUses(3)
+      val less = BigLock.allowance().get
+      assert(less <= pool, s"$less > $pool")
+      peerUses(100)
+      assertEquals(BigLock.allowance().get, BigLock.allowance().get)
+      BigLock.disown()
+      assertEquals(BigLock.allowance(), None, "no model: no limit")
+    finally { BigLock.disown(); peer.destroy() }

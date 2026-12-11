@@ -87,14 +87,29 @@ object BigLock:
   private def activeFile(p: Long): Path = lockFile.resolveSibling(s"gateway-$p.active")
   private var activeAt = 0L
   /** this gateway is generating now (at most every second) */
-  def active(): Unit =
+  def active(held: => Long = 0L): Unit =
     val now = System.currentTimeMillis()
     if now - activeAt > 1000 then
       activeAt = now
+      publish(held)
+  /** this gateway's state for its peers: "time priority nonWeightBytes weightBytes label" (the model's own pages are
+   * shared with a peer on the same label; what is beyond them — KV caches, hot copies, buffers — is this process's) */
+  def publish(held: Long): Unit =
+    val w = ownWeights
+    if w > 0 then
+      ownNonWeight = math.max(0L, held - w)
       try
         Files.createDirectories(lockFile.getParent)
-        Files.writeString(activeFile(pid), s"$now ${if low then "low" else "normal"}")
+        Files.writeString(activeFile(pid), s"${System.currentTimeMillis()} ${if low then "low" else "normal"} $ownNonWeight $w $ownLabel")
       catch case _: Exception => ()
+  @volatile private var ownWeights = 0L
+  @volatile private var ownLabel = ""
+  @volatile var ownNonWeight = 0L
+  /** a model of `label` (`weights` bytes) is in this process / gone */
+  def own(label: String, weights: Long): Unit = { ownLabel = label; ownWeights = weights; activeAt = 0L }
+  def disown(): Unit =
+    ownWeights = 0L; ownNonWeight = 0L
+    try Files.deleteIfExists(activeFile(pid)) catch case _: Exception => ()
   /** another live gateway of NORMAL priority generated within `fresh` ms */
   def peerBusy(fresh: Long = 3000L): Boolean =
     try
@@ -105,8 +120,8 @@ object BigLock:
           val n = f.getFileName.toString
           n.startsWith("gateway-") && n.endsWith(".active") && {
             val p = n.stripPrefix("gateway-").stripSuffix(".active").toLongOption
-            val parts = try Files.readString(f).trim.split(" ") catch case _: Exception => Array.empty[String]
-            p.exists(_ != pid) && parts.length == 2 && parts(1) == "normal" &&
+            val parts = try Files.readString(f).trim.split(" ", 5) catch case _: Exception => Array.empty[String]
+            p.exists(_ != pid) && parts.length >= 2 && parts(1) == "normal" &&
               parts(0).toLongOption.exists(t => System.currentTimeMillis() - t < fresh) && p.exists(alive)
           }
         }
@@ -120,3 +135,52 @@ object BigLock:
       val t = System.nanoTime()
       while peerBusy() && (System.nanoTime() - t) / 1_000_000L < maxWaitMs do Thread.sleep(50)
       (System.nanoTime() - t) / 1_000_000L
+
+  // THE MEMORY SHARED between gateways, cooperatively. The machine's memory beyond a reserve is a pool; weights are
+  // mapped pages (the same model counted once); what each process holds beyond them (KV caches, buffers, hot copies)
+  // draws on what is left. With no peer the process is not limited. With one, each is guaranteed an equal share and
+  // may take more while the other uses less. A process over its share holds its prompt's next chunk back (decode
+  // steps are never held); a normal-priority gateway waits briefly then goes on, a low-priority one gives up with an
+  // error saying why.
+  final case class Peer(pid: Long, low: Boolean, nonWeight: Long, weights: Long, label: String)
+  def peers(): Vector[Peer] =
+    try
+      val files = java.nio.file.Files.list(lockFile.getParent)
+      try
+        files.iterator.asScala.flatMap { f =>
+          val n = f.getFileName.toString
+          if !(n.startsWith("gateway-") && n.endsWith(".active")) then None
+          else
+            val p = n.stripPrefix("gateway-").stripSuffix(".active").toLongOption
+            val parts = try Files.readString(f).trim.split(" ", 5) catch case _: Exception => Array.empty[String]
+            if p.exists(q => q != pid && alive(q)) && parts.length == 5 then
+              Some(Peer(p.get, parts(1) == "low", parts(2).toLongOption.getOrElse(0L), parts(3).toLongOption.getOrElse(0L), parts(4)))
+            else None
+        }.toVector
+      finally files.close()
+    catch case _: Exception => Vector.empty
+
+  private lazy val physical: Long = run("/usr/sbin/sysctl", "-n", "hw.memsize").toLongOption.getOrElse(0L)
+  def reserve: Long = (sys.env.get("OKAY_MLX_RESERVE_GB").flatMap(_.toDoubleOption).getOrElse(6.0) * 1e9).toLong
+
+  /** this process's allowance beyond its weights: None while nothing limits it (no peer, no model, no memory size) */
+  def allowance(ps: Vector[Peer] = peers()): Option[Long] =
+    if ownWeights <= 0 || physical <= 0 || ps.isEmpty then None
+    else
+      val others = ps.filter(_.label != ownLabel).map(p => p.label -> p.weights).toMap   // another model: its own weights
+      val pool = math.max(0L, physical - reserve - ownWeights - others.values.sum)
+      val peerUse = ps.map(_.nonWeight).sum
+      Some(math.max(pool / (1 + ps.length), pool - peerUse))
+
+  /** before a prompt's chunk: waits while this process is over its allowance (up to `maxWaitMs`); a low-priority one
+   * still over then fails */
+  def admit(): Unit =
+    if sys.env.get("OKAY_MLX_SHARE").contains("off") then return
+    val limit = if low then 20_000L else 5_000L
+    val t = System.nanoTime()
+    def over = allowance().exists(a => ownNonWeight > a)
+    while over && (System.nanoTime() - t) / 1_000_000L < limit do Thread.sleep(250)
+    if over then
+      val a = allowance().getOrElse(0L)
+      val msg = f"memory is shared with another gateway: this one holds ${ownNonWeight / 1e9}%.1f GB beyond its weights, its allowance now ${a / 1e9}%.1f GB"
+      if low then throw IllegalStateException(msg + " (retry later)") else System.err.println("[Warn] " + msg + ": going on")

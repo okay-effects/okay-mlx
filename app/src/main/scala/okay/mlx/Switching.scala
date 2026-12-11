@@ -111,6 +111,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       if !asGuest then
         last = (repo, b.adapter)
         snapshot = Switching.Loaded(repo, b.adapter, b.bytes, b.mixture, b.slots, System.currentTimeMillis(), b.favour)
+        BigLock.own(dir.toString, b.bytes)
       b
     finally loading = None
 
@@ -121,6 +122,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       // the state first: a close that throws must not leave a closed model as the one in memory
       current = null
       snapshot = null
+      BigLock.disown()
       try c.close()
       finally
         try System.err.println(f"[Info] ${c.name} closed: MLX holds ${mlx(_root_.mlx.Mlx.activeMemory) / 1e9}%.1f GB")
@@ -437,6 +439,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       }
       // a generation running beats the heartbeat that tells a batch process a gateway is in use (BigLock)
       if running.nonEmpty then BigLock.beat()
+      if current != null then try BigLock.publish(mlx(_root_.mlx.Mlx.activeMemory)) catch case _: Exception => ()
       // the room shrank while requests ran (fitMemory runs only when a request arrives and nothing runs): fitted at
       // the first quiet second, no request needed — 64 hot experts of a 35 GB model on a 36 GB machine leave the room
       // to nobody, and the next two requests page each other (2026-12-04)
