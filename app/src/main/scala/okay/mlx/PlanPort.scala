@@ -7,9 +7,9 @@ import weft.graph.PlanGrammar
  * token the ids whose text keeps the plan a valid prefix are allowed, and the token taken moves the grammar on. So a
  * model that plans cannot write broken JSON, an unknown dependency or a second answer; it chooses among the forms the
  * grammar allows. */
-final class PlanPort(text: Int => String, vocab: Int, stops: Set[Int]) extends Phase:
+final class PlanPort(text: Int => String, vocab: Int, stops: Set[Int], want: String = "") extends Phase:
   private val trie = new PlanPort.Trie(text, vocab, stops)
-  private var mode: PlanGrammar.Mode = PlanGrammar.start
+  private var mode: PlanGrammar.Mode = PlanGrammar.start(want)
 
   /** the plan is complete: only a stop token may follow */
   def done: Boolean = mode.done
@@ -28,8 +28,8 @@ final class PlanPort(text: Int => String, vocab: Int, stops: Set[Int]) extends P
       text(token).foldLeft(Option(mode))((m, c) => m.flatMap(_.next(c))).foreach(mode = _)
 
 object PlanPort:
-  def apply(tokenizer: Tokenizer, stops: Set[Int]): PlanPort =
-    new PlanPort(t => tokenizer.decode(Vector(t)), tokenizer.size, stops)
+  def apply(tokenizer: Tokenizer, stops: Set[Int], want: String = ""): PlanPort =
+    new PlanPort(t => tokenizer.decode(Vector(t)), tokenizer.size, stops, want)
 
   /** THE VOCABULARY AS A PREFIX TREE: a step follows only the prefixes the grammar allows, so it costs what the valid
    * continuations cost, not the whole vocabulary. Edges and terminal token ids are flat arrays, sorted by node. */
