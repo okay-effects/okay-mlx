@@ -1,5 +1,5 @@
 #!/bin/bash
-# Two gateways side by side from versioned binaries: STABLE (port 8090, the service clients use) and NEXT (port 8091,
+# Gateways side by side from versioned binaries (a third, SMALL, below): STABLE (port 8090, the service clients use) and NEXT (port 8091,
 # rebuilt from the sources often). Promotion next -> stable is rare and can be undone.
 #
 #   channels.sh setup      once: adopt the installed binary as the first stable version, make the service run from
@@ -9,6 +9,7 @@
 #                          if the new stable does not answer, the old one is put back at once
 #   channels.sh rollback   stable := previous (they swap, so a second rollback undoes the first), restart, check
 #   channels.sh status     versions, what each channel points at, whether each port answers
+#   channels.sh small      once: the SMALL service (8092): a small model that stays loaded, never switched, on the stable binary
 #   channels.sh prune [N]  delete all but the newest N (default 5) versions no channel points at
 #
 # Layout (~/.okay-mlx): versions/<id>/{bin/okay-mlx, lib -> ../../lib}   channels/{stable,next,previous} -> ../versions/<id>
@@ -23,6 +24,8 @@ LABEL_STABLE="io.github.okay-effects.okay-mlx"
 LABEL_NEXT="io.github.okay-effects.okay-mlx-next"
 PORT_STABLE="${PORT:-8090}"
 PORT_NEXT="${PORT_NEXT:-8091}"
+LABEL_SMALL="io.github.okay-effects.okay-mlx-small"
+PORT_SMALL="${PORT_SMALL:-8092}"
 PLIST_DIR="$HOME/Library/LaunchAgents"
 PB=/usr/libexec/PlistBuddy
 
@@ -68,6 +71,34 @@ setup() {
   health "$PORT_NEXT" 60 && echo "next answers on $PORT_NEXT" || die "next does not answer"
 }
 
+# THE SMALL SERVICE (8092): the roles of a pipeline that run on a small model (a controller that steers, a programmer that writes
+# code, a title, a summary) beside a big model on the stable service. ONE gateway holds ONE model: with both on 8090 the
+# small one is a guest only while the room allows (under memory pressure it takes the big model's place and every request
+# for one waits for the other to unload, minutes a time); here the small model has a gateway of its own that never switches
+# and never unloads, runs the stable binary (promote and rollback restart it too), and loads in seconds when it is restarted.
+small() {
+  local plist="$PLIST_DIR/$LABEL_STABLE.plist" n="$PLIST_DIR/$LABEL_SMALL.plist"
+  [ -f "$plist" ] || die "no $plist: run setup first"
+  cp "$plist" "$n"
+  $PB -c "Set :Label $LABEL_SMALL" -c "Set :ProgramArguments:0 $C/stable/bin/okay-mlx" -c "Set :ProgramArguments:2 $PORT_SMALL" \
+      -c "Set :StandardOutPath $HOME_DIR/serve-small.log" -c "Set :StandardErrorPath $HOME_DIR/serve-small.log" \
+      -c "Set :EnvironmentVariables:MLX_MODEL ${OKAY_MLX_SMALL_MODEL:-mlx-community/Qwen3.5-4B-MLX-4bit}" \
+      -c "Delete :EnvironmentVariables:OKAY_MLX_UNLOAD_AFTER" "$n" 2>/dev/null || true
+  $PB -c "Add :EnvironmentVariables:OKAY_MLX_GUESTS string 0" "$n" 2>/dev/null || true
+  $PB -c "Add :EnvironmentVariables:OKAY_MLX_PREFIXES string $HOME/.cache/okay-mlx/prefixes-small" "$n" 2>/dev/null || true
+  launchctl bootout "gui/$UID_/$LABEL_SMALL" 2>/dev/null || true
+  for _ in $(seq 1 40); do launchctl print "gui/$UID_/$LABEL_SMALL" >/dev/null 2>&1 || break; sleep 0.25; done
+  launchctl bootstrap "gui/$UID_" "$n"
+  health "$PORT_SMALL" 90 && echo "small answers on $PORT_SMALL" || die "small does not answer on $PORT_SMALL"
+}
+
+# the small service follows stable (a new binary): restarted when the plist is there; a failure is said, not fatal
+restart_small() {
+  [ -f "$PLIST_DIR/$LABEL_SMALL.plist" ] || return 0
+  restart "$LABEL_SMALL"
+  health "$PORT_SMALL" 90 && echo "small restarted on $PORT_SMALL" || echo "channels: small does not answer on $PORT_SMALL" >&2
+}
+
 build() {
   [ -L "$C/stable" ] || die "run setup first"
   export MLX_SCALA_LIB="${MLX_SCALA_LIB:-$ROOT/../mlx-scala/native-lib/out/lib}"
@@ -97,7 +128,7 @@ promote() {
   health "$PORT_NEXT" 5 || die "next does not answer on $PORT_NEXT: nothing promoted"
   point previous "$s"; point stable "$n"
   restart "$LABEL_STABLE"
-  if health "$PORT_STABLE" 60; then echo "stable := $n (was $s; channels.sh rollback undoes it)"
+  if health "$PORT_STABLE" 60; then echo "stable := $n (was $s; channels.sh rollback undoes it)"; restart_small
   else
     echo "stable $n does not answer: putting $s back" >&2
     point stable "$s"; restart "$LABEL_STABLE"; health "$PORT_STABLE" 60 || die "stable $s does not answer either"
@@ -111,7 +142,7 @@ rollback() {
   point previous "$s"; point stable "$p"
   restart "$LABEL_STABLE"
   health "$PORT_STABLE" 60 || die "stable $p does not answer on $PORT_STABLE"
-  echo "stable := $p (was $s)"
+  echo "stable := $p (was $s)"; restart_small
 }
 
 status() {
@@ -121,6 +152,7 @@ status() {
     [ -n "$port" ] && { health "$port" 1 && ok="answers on $port" || ok="DOWN on $port"; }
     printf '%-9s %-34s %s\n' "$c" "$(target $c)" "$ok"
   done
+  [ -f "$PLIST_DIR/$LABEL_SMALL.plist" ] && { health "$PORT_SMALL" 1 && ok="answers on $PORT_SMALL" || ok="DOWN on $PORT_SMALL"; printf '%-9s %-34s %s\n' small "$(target stable)" "$ok"; }
   echo "versions:"; ls -1 "$V" 2>/dev/null | sed 's/^/  /'
 }
 
@@ -134,6 +166,6 @@ prune() {
 }
 
 case "${1:-}" in
-  setup) setup;; build) build;; promote) promote;; rollback) rollback;; status) status;; prune) prune "${2:-5}";;
+  setup) setup;; build) build;; promote) promote;; rollback) rollback;; status) status;; small) small;; prune) prune "${2:-5}";;
   *) sed -n '2,15p' "$0"; exit 1;;
 esac
