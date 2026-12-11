@@ -99,6 +99,11 @@ object Spawn:
           env.put("OKAY_MLX_PARENT", sh("echo $PPID"))
           env.put("OKAY_MLX_SPAWN_IDLE_SECONDS", ttl.filter(_ > 0).getOrElse(idleSeconds).toString)
           env.remove("OKAY_MLX_MONITOR_PORT"); env.remove("OKAY_MLX_UNLOAD_AFTER")
+          // a child never unloads by itself (its own idle exit gives the memory back): the owner's settings, none of them unloading
+          val cfg = Path.of(sys.props("user.home"), ".okay-mlx", "spawn-models.json")
+          val text = if java.nio.file.Files.exists(Settings.file) then java.nio.file.Files.readString(Settings.file) else "{}"
+          java.nio.file.Files.writeString(cfg, text.replaceAll("\"unload_after_minutes\"\\s*:\\s*[0-9]+", "\"unload_after_minutes\": 0"))
+          env.put("OKAY_MLX_MODELS", cfg.toString)
           val log = Path.of(sys.props("user.home"), ".okay-mlx", s"serve-spawn-$port.log").toFile
           pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log))
           val proc = pb.start()
