@@ -64,7 +64,7 @@ object Admin:
       case ("POST", "/admin/spawn") =>
         body.field("model").collect { case Json.Str(m) => m } match
           case None => error(400, "a model is wanted: {\"model\": \"<repo>\"}")
-          case Some(m) => Spawn.spawn(m) match
+          case Some(m) => Spawn.spawn(m, body.field("ttl").collect { case Json.Num(v) => v.toLong }) match
             case Right((c, shared)) =>
               Http.json(200, Json.obj("port" -> n(c.port.toLong), "model" -> s(c.model), "shared" -> Json.Bool(shared)))
             case Left((status, why)) => error(status, why)

@@ -6,11 +6,11 @@ import mlx.llm.Models
 import okay.effects.json.Json
 
 /** MORE MODELS ON DEMAND, each in a gateway of its own: the one stable gateway forks a child (`okay-mlx serve <free
- * port>`, the same binary, `MLX_MODEL` the model asked, no guests) when a client needs one more model beside the one
+ * port>`, the same binary, `MLX_MODEL` the model asked, no guests; its prefixes kept on disk per model like the parent's) when a client needs one more model beside the one
  * it holds, and the child goes away when nobody needs it — so two roles on two models never make one gateway swap
  * models back and forth.
  *
- *  - `POST /admin/spawn {"model": "<repo>"}` → `{"port": n, "model": …, "shared": bool}`: a child serving that model
+ *  - `POST /admin/spawn {"model": "<repo>"}` (+ `"ttl"`: its idle seconds) → `{"port": n, "model": …, "shared": bool}`: a child serving that model
  *    (the same model asked again shares the child: its count of users goes up); refused (507) when the machine has no
  *    room for it (the model's bytes + `OKAY_MLX_GUEST_MARGIN_GB`, memory pressure under 2) — the model held is never
  *    evicted — or `OKAY_MLX_SPAWN_MAX` (2) children live;
@@ -63,10 +63,23 @@ object Spawn:
       finally s.close()
     catch case _: Exception => false
 
+  /** the child loads its model now (the first request would pay for it): true when it answered 200 */
+  private def load(port: Int, model: String): Boolean =
+    try
+      val s = Socket()
+      try
+        s.connect(InetSocketAddress("127.0.0.1", port), 2000); s.setSoTimeout(300000)
+        val body = "{\"model\":\"" + model + "\"}"
+        s.getOutputStream.write(("POST /admin/load HTTP/1.0\r\nContent-Length: " + body.length + "\r\n\r\n" + body).getBytes("UTF-8"))
+        s.getOutputStream.flush()
+        scala.io.Source.fromInputStream(s.getInputStream, "UTF-8").take(12).mkString.contains(" 200")
+      finally s.close()
+    catch case _: Exception => false
+
   private def reap(): Unit = children.filterInPlace((_, c) => c.proc.isAlive)
 
   /** (status, message) on refusal */
-  def spawn(model: String): Either[(Int, String), (Child, Boolean)] = synchronized {
+  def spawn(model: String, ttl: Option[Long] = None): Either[(Int, String), (Child, Boolean)] = synchronized {
     reap()
     children.values.find(_.model == model) match
       case Some(c) => c.users += 1; Right((c, true))
@@ -82,16 +95,16 @@ object Spawn:
           val me = sh("ps -o comm= -p $PPID").takeWhile(_ != '\n')
           val pb = ProcessBuilder(me, "serve", port.toString)
           val env = pb.environment()
-          env.put("MLX_MODEL", model); env.put("OKAY_MLX_GUESTS", "0"); env.put("OKAY_MLX_PREFIXES", "off")
+          env.put("MLX_MODEL", model); env.put("OKAY_MLX_GUESTS", "0")
           env.put("OKAY_MLX_PARENT", sh("echo $PPID"))
-          env.put("OKAY_MLX_SPAWN_IDLE_SECONDS", idleSeconds.toString)
+          env.put("OKAY_MLX_SPAWN_IDLE_SECONDS", ttl.filter(_ > 0).getOrElse(idleSeconds).toString)
           env.remove("OKAY_MLX_MONITOR_PORT"); env.remove("OKAY_MLX_UNLOAD_AFTER")
           val log = Path.of(sys.props("user.home"), ".okay-mlx", s"serve-spawn-$port.log").toFile
           pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log))
           val proc = pb.start()
           val deadline = System.currentTimeMillis() + 120000L
           while proc.isAlive && !answers(port) && System.currentTimeMillis() < deadline do Thread.sleep(300)
-          if !proc.isAlive || !answers(port) then
+          if !proc.isAlive || !answers(port) || !load(port, model) then
             proc.destroyForcibly()
             Left((502, s"the child for $model did not start (see ${log.getName})"))
           else
