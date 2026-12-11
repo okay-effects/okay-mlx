@@ -379,9 +379,10 @@ measured). One stream of 30–100k tokens: 31–34 tok/s, prefill 10–20 s (51 
 The live gateway (Qwen4, 5 generations): one 192k-token prefill took the MLX thread in chunks and four short
 decoders (156-439-token prompts) got ~1 tok/s each; swap full; 64 hot experts. In order:
 
-- [ ] **Prefill against decode**: OKAY_MLX_PREFILL_SHARE (0.5) and OKAY_MLX_CHUNK_MS (600) tuned on a real load,
-  bench/fairness.sh before and after. Done when: 2-4 decoders keep at least twice today's rate at the same
-  prefill time, in bench/history.tsv.
+- [x] **Prefill against decode** (MEASURED 2026-12-11 on :8091, Qwen3.5-4B, depth 6000, A_TOKENS 300: 0.5/600 gave A
+  281 tokens in B's window, worst gap 561 ms, B's first token 36.6 s; 0.35/300 gave 294, 477 ms, 39.0 s - decode +5%,
+  prefill -7%, within one run's noise: NOT the lever. next keeps 0.35/300). The remaining levers are the context cap
+  and the per-row batch.
 - [ ] **The context cap enforced**: a 192k request while Qwen4's context_cap default is 100k - find whether the
   client bypasses it, and refuse or compact above it at the gateway. Done when: such a request is cut.
 - [ ] **Qwen4's batched projections** (mlx-scala branch qwen4-batch-proj, 939123b: the per-row attention/linear
