@@ -108,16 +108,13 @@ dominates); prefill 700-1000 tok/s; KV 24 KB a token live, 12.5 KB in a snapshot
 ## Parallel agents on one gateway (2026-12-09)
 
 Found while looking at several agents' requests at once on Qwen4 (one model, one MLX thread, a batched decode):
-- **`Settings.hidden` re-reads `models.json` per model**: `Switching.models` and `Weft.models` call it in a loop, and each
-  call parses the file (`Settings.hidden(name)` defaults to `read()`). Pass one `read()` through the loop; also in
-  `/v1/models`-heavy clients.
-- **`Models.cached()` on every request**: `Switching.wanted` scans the HuggingFace cache to decide whether a named model
-  loads. Cache the list, invalidate on a load or a workshop job.
+- **`Settings.hidden` re-read per model, `Models.cached()` per request**: DONE (the settings are read once for a list; the model list is kept a few seconds, `Switching.modelsCached`).
 - **A guest request skips the room gate**: `awaitRoom` is not called for a guest generation, so a heavy prompt on a guest
   model runs beside the main one with no reservation. Give a guest a smaller reserve, not none.
 - **The one-heavy-at-a-time gate**: `awaitRoom.blocked` is `running.exists(_.heavy)` OR the room test, so a second heavy
   request waits even when memory is plentiful. That was right before batched decode (two 117k streams paged each
   other); re-measure now that two rows share a round, and let the room test alone decide if it holds.
+- **FIXED 2026-12-11 (mlx-scala 88fcfbb, republished 0.1.0)**: a prefix file another gateway evicted made MLX END THE PROCESS (its C++ error handler, not an exception) when `PrefixStore.load` opened it; the file is looked at first, a vanished one is a miss, and eviction ignores files already gone. A per-channel directory is still cleaner.
 - **The prefix store shared by two gateways**: :8090 and :8091 both write `~/.cache/okay-mlx/prefixes/<model>` with their
   own `OKAY_MLX_PREFIX_DISK_GB`, and each evicts by oldest mtime: they can evict each other's snapshots. A per-channel
   directory (or one shared budget) is worth checking against mlx-scala's `PrefixStore`. OBSERVED 2026-12-09: a test
@@ -150,3 +147,14 @@ Started: mlx-scala branch `qwen4-batch-proj` (worktree, commit 939123b): `Qwen4.
 rows in one pass, as `Qwen35` does, the sequence's own part row by row. Compiles on JVM and Native; NOT measured yet —
 the Qwen4 A/B needs the machine free of the serving gateway (big-model lock, RAM). Merge after `qwen4Peak` shows the
 gain.
+
+## Weft models and concurrency (2026-12-11)
+
+- A `weft/<repo>` model answers one request at a time: `WeftBackend` runs each generation on its one MLX thread, and
+  Weft's `Qwen4.stepMany` is a loop of single steps. The native model (`<repo>` without `weft/`) is batched
+  (`Qwen4.stepMany` in mlx-scala: two 300-token requests in 11 s against 10 s alone) and has MTP drafts and the prefix
+  cache. Clients that send several requests at once (the orchestra's solver, `ORCH_PAR`) should name the native model and
+  use `weft/…` only where Weft's own features are needed (the plan grammar, patches). The gateway shows seven
+  `running` weft requests queued behind each other when it is not so.
+- The machine is shared by several sessions' benchmarks (load 5–10, a 200-token request took 111 s on :8090 at 1:00):
+  speed numbers need the quiet-machine script (refuse under load) — not measured today.
