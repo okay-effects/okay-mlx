@@ -39,6 +39,23 @@ Neurosymbolic self-learning: the agent extracts lessons from its own work, okay-
   (the full cycle tested). The skill says: confirm a lesson when it works. The deeper loop (lessons changing the
   prompt itself: grammar masks, few-shot) is the BACKLOG's decode port — when it asks.
 
+## Now: decode port for lessons (opened 2026-12-11, the owner: "decode port / grammar masks")
+
+Lessons affect generation: a lesson becomes a constraint on the model's output (mask forbidden tokens). mlx-scala
+already has the infrastructure (`Port` trait, `masked` logits); what is missing is a `Port` implementation from
+lessons and the wiring in okay-mlx. Spec: `specs/decode-port-lessons.md`. Stages, smallest first:
+
+- [x] **D1 — LessonPort class** (no wiring yet): `LessonPort` in okay-mlx, takes constraints (ForbiddenTokens),
+  `allowed` returns the tokens not forbidden. `Vocab` trait abstracts the tokenizer for testing. Done when: a suite
+  (no model) covers the port's logic.
+  OUTCOME 2026-12-11: LessonPortSuite 8/8. Committed bf1e5c4.
+- [ ] **D2 — constraints field in lessons**: `Lesson` gains a `constraints: Vector[LessonConstraint]` field;
+  `lessons_add` accepts a `constraints` field (JSON). Backward compatible. Done when: a suite covers adding a lesson
+  with constraints, reading it back.
+- [ ] **D3 — wiring in Mlx.scala**: when a request arrives, read `Lessons.applicable`, build constraints, create
+  `LessonPort`, pass to `Session`. Done when: a live test on Qwen4 shows the constraint works.
+- [ ] **D4 — measurement and refinement**: measure effect, refine if needed, document the workflow.
+
 ## Now: lesson revision (opened 2026-12-10, the owner: "lessons must be revisable by results too")
 
 A lesson must not be frozen: it is refined, replaced, retired by its results. Spec: `specs/lesson-revision.md`.
