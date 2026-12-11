@@ -153,7 +153,11 @@ object BigLock:
           else
             val p = n.stripPrefix("gateway-").stripSuffix(".active").toLongOption
             val parts = try Files.readString(f).trim.split(" ", 5) catch case _: Exception => Array.empty[String]
-            if p.exists(q => q != pid && alive(q)) && parts.length == 5 then
+            // a file of a process that is gone (or older than a day: a reused pid) is removed, not left to pile up
+            if p.exists(q => q != pid && !alive(q)) || Files.getLastModifiedTime(f).toMillis < System.currentTimeMillis() - 86_400_000L then
+              try Files.deleteIfExists(f) catch case _: Exception => ()
+              None
+            else if p.exists(q => q != pid && alive(q)) && parts.length == 5 then
               Some(Peer(p.get, parts(1) == "low", parts(2).toLongOption.getOrElse(0L), parts(3).toLongOption.getOrElse(0L), parts(4)))
             else None
         }.toVector
