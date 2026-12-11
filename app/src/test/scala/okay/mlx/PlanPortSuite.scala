@@ -28,3 +28,11 @@ class PlanPortSuite extends munit.FunSuite:
     port.took(id('{'))
     assert(!port.allowed.get.toSet.contains(id('x')))   // the grammar expects `"` after `{`
   }
+
+  test("the prefix tree follows only the valid prefixes of a token") {
+    val vocab = Vector("{", "{\"", "{\"n", "{\"x", "n", "x")
+    val port = new PlanPort(i => vocab(i), vocab.size, Set(99))
+    assertEquals(port.allowed.map(_.toSet), Some(Set(0, 1, 2)))
+    port.took(1)   // `{"` read: a token must continue it, so `{"n` is no longer valid, `n` is
+    assertEquals(port.allowed.map(_.toSet), Some(Set(4)))
+  }
