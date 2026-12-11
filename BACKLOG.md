@@ -163,3 +163,19 @@ gain.
 - [x] `WEFT_BATCH=1` in both service plists: weft/ models (not Qwen4) run through `BatchEngine`: 4 requests together 2.5x
   one by one; chunked prefill and prefix reuse in the batch. Reload a plist with bootout+bootstrap (kickstart keeps the old env).
 - [ ] Qwen4 batched `stepMany` on the real model, then `WEFT_BATCH=all`.
+
+## Qwen4 in service: what was found and done (2026-12-11)
+Live: 5 requests on Qwen4 beside a 170k-token prefill, the short ones at 3.5-5 tok/s (a 4B alone: ~140).
+- [x] Prefill chunks are now ALWAYS capped by time (okay-mlx 3c15cde): shared (`live > 1` OR any model's decoders on the
+  one MLX thread — `live` was this model's only, so a guest's steps waited for 2048-token chunks) 250 ms, floor 64 tokens
+  (`OKAY_MLX_CHUNK_MS`, `OKAY_MLX_MIN_CHUNK`); alone 1500 ms (`OKAY_MLX_ALONE_CHUNK_MS`: at 150k depth a 2048 chunk was
+  seconds and the next request waited for it). NOT MEASURED (the machine is the owner's): A/B with a 100k prefill + a 4B
+  guest, the guest's tok/s and the prefill's tok/s before/after, `OKAY_MLX_TRACE=1` prints each chunk.
+- [x] `setFavour` off the MLX thread (a1ea6f3); next has its own prefix store (`prefixes-next`, e2fe372).
+- [x] Checked, nothing to fix: `/metrics` is `/admin/metrics`; the one-heavy gate is already the room test alone
+  (`blocked = running.nonEmpty && !roomFor`); a guest is small by construction (<= half and 8 GB), no reserve needed.
+- [ ] MTP drafts stay off after any overlap (`Session.goPlain`/`goSpec`: guesses come back alone, the draft layer does
+  not — its state fell behind the tokens fed plainly). Needs the plain step to keep the hidden state, or a re-sync pass
+  of the draft layer; then drafts return when the session is alone (54 vs 45 tok/s, 138 on copies).
+- [ ] More than one MLX thread: MLX streams belong to the thread that started MLX; one GPU, and decode is bound by
+  weight reads, so a second thread gives fairness, not throughput. The lanes + time-capped chunks give the fairness.
