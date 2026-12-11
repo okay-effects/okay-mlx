@@ -1,0 +1,117 @@
+package okay.mlx
+
+import java.net.{InetAddress, ServerSocket, URI}
+import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.nio.file.Path
+import mlx.llm.Models
+import okay.effects.json.Json
+
+/** MORE MODELS ON DEMAND, each in a gateway of its own: the one stable gateway forks a child (`okay-mlx serve <free
+ * port>`, the same binary, `MLX_MODEL` the model asked, no guests) when a client needs one more model beside the one
+ * it holds, and the child goes away when nobody needs it — so two roles on two models never make one gateway swap
+ * models back and forth.
+ *
+ *  - `POST /admin/spawn {"model": "<repo>"}` → `{"port": n, "model": …, "shared": bool}`: a child serving that model
+ *    (the same model asked again shares the child: its count of users goes up); refused (507) when the machine has no
+ *    room for it (the model's bytes + `OKAY_MLX_GUEST_MARGIN_GB`, memory pressure under 2) — the model held is never
+ *    evicted — or `OKAY_MLX_SPAWN_MAX` (2) children live;
+ *  - `POST /admin/spawn/release {"port": n}`: one user fewer; the last one's release stops the child;
+ *  - `GET /admin/spawn`: the children (model, port, users, idle seconds).
+ *
+ * A child leaves by itself after `OKAY_MLX_SPAWN_IDLE_SECONDS` (600) without a request (a client that died without
+ * releasing), and when its parent dies (`OKAY_MLX_PARENT`). */
+object Spawn:
+  final case class Child(model: String, port: Int, proc: Process, var users: Int, started: Long)
+
+  private val children = scala.collection.mutable.LinkedHashMap.empty[Int, Child]
+  @volatile private var lastRequest = System.currentTimeMillis()
+
+  def max: Int = sys.env.get("OKAY_MLX_SPAWN_MAX").flatMap(_.toIntOption).getOrElse(2)
+  def idleSeconds: Long = sys.env.get("OKAY_MLX_SPAWN_IDLE_SECONDS").flatMap(_.toLongOption).getOrElse(600L)
+
+  /** a request came in (the child's idle clock) */
+  def touch(): Unit = lastRequest = System.currentTimeMillis()
+
+  /** in a child: leave when the parent dies or when idle too long */
+  def watchSelf(): Unit =
+    sys.env.get("OKAY_MLX_PARENT").flatMap(_.toLongOption).foreach { pid =>
+      ProcessHandle.of(pid).ifPresentOrElse(
+        p => p.onExit().thenRun(() => { System.err.println("[Info] parent gone: leaving"); Runtime.getRuntime.halt(0) }),
+        () => Runtime.getRuntime.halt(0))
+      val t = Thread(() =>
+        while true do
+          try Thread.sleep(10000L) catch case _: InterruptedException => ()
+          if System.currentTimeMillis() - lastRequest > idleSeconds * 1000L then
+            System.err.println(s"[Info] idle ${idleSeconds}s: leaving"); Runtime.getRuntime.halt(0))
+      t.setDaemon(true); t.setName("spawn-idle"); t.start()
+    }
+
+  private def freePort(): Int =
+    val s = ServerSocket(0, 1, InetAddress.getLoopbackAddress)
+    try s.getLocalPort finally s.close()
+
+  private def answers(port: Int): Boolean =
+    try
+      val r = HttpClient.newHttpClient().send(
+        HttpRequest.newBuilder(URI.create(s"http://127.0.0.1:$port/admin/status")).timeout(java.time.Duration.ofSeconds(2)).build(),
+        HttpResponse.BodyHandlers.discarding())
+      r.statusCode == 200
+    catch case _: Exception => false
+
+  private def reap(): Unit = children.filterInPlace((_, c) => c.proc.isAlive)
+
+  /** (status, message) on refusal */
+  def spawn(model: String): Either[(Int, String), (Child, Boolean)] = synchronized {
+    reap()
+    children.values.find(_.model == model) match
+      case Some(c) => c.users += 1; Right((c, true))
+      case None =>
+        val bytes = Models.snapshot(model).map(Memory.bytes).getOrElse(Long.MaxValue)
+        val room = Memory.room
+        if children.size >= max then Left((507, s"$max children live already"))
+        else if Memory.pressure >= 2 || room < bytes + Switching.guestMargin then
+          Left((507, f"no room for $model: needs ${bytes / 1e9}%.1f GB + margin, the machine has ${room / 1e9}%.1f GB, " +
+            s"pressure ${Memory.pressure}"))
+        else
+          val port = freePort()
+          val me = ProcessHandle.current().info().command().orElse("okay-mlx")
+          val pb = ProcessBuilder(me, "serve", port.toString)
+          val env = pb.environment()
+          env.put("MLX_MODEL", model); env.put("OKAY_MLX_GUESTS", "0"); env.put("OKAY_MLX_PREFIXES", "off")
+          env.put("OKAY_MLX_PARENT", ProcessHandle.current().pid().toString)
+          env.put("OKAY_MLX_SPAWN_IDLE_SECONDS", idleSeconds.toString)
+          env.remove("OKAY_MLX_MONITOR_PORT"); env.remove("OKAY_MLX_UNLOAD_AFTER")
+          val log = Path.of(sys.props("user.home"), ".okay-mlx", s"serve-spawn-$port.log").toFile
+          pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log))
+          val proc = pb.start()
+          val deadline = System.currentTimeMillis() + 120000L
+          while proc.isAlive && !answers(port) && System.currentTimeMillis() < deadline do Thread.sleep(300)
+          if !proc.isAlive || !answers(port) then
+            proc.destroyForcibly()
+            Left((502, s"the child for $model did not start (see ${log.getName})"))
+          else
+            val c = Child(model, port, proc, 1, System.currentTimeMillis())
+            children(port) = c
+            System.err.println(s"[Info] spawned $model on $port")
+            Right((c, false))
+  }
+
+  def release(port: Int): Either[String, Int] = synchronized {
+    children.get(port) match
+      case None => Left(s"no child on $port")
+      case Some(c) =>
+        c.users -= 1
+        if c.users <= 0 then
+          children.remove(port); c.proc.destroy()
+          System.err.println(s"[Info] released ${c.model} on $port: stopped")
+        Right(math.max(0, c.users))
+  }
+
+  def stopAll(): Unit = synchronized { children.values.foreach(_.proc.destroy()); children.clear() }
+
+  def json: Json = synchronized {
+    reap()
+    Json.obj("children" -> Json.Arr(children.values.toList.map(c => Json.obj("model" -> Json.Str(c.model),
+      "port" -> Json.num(c.port.toLong), "users" -> Json.num(c.users.toLong),
+      "seconds" -> Json.num((System.currentTimeMillis() - c.started) / 1000)))))
+  }

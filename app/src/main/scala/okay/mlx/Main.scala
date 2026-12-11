@@ -39,6 +39,7 @@ import mlx.llm.Models
       Weft.models   // asked now (the JVM takes seconds): the list of /v1/models has the weft/ models at the first look
       val port = rest.headOption.flatMap(_.toIntOption).getOrElse(8090)
       Peers.join(port)   // the gateways alive share the machine's KV budget (the heartbeat this process leaves)
+      Spawn.watchSelf()  // a forked child (OKAY_MLX_PARENT) leaves with its parent or when idle
       Sampler.start(() => Admin.status(switching))
       type Gw[X] = (Llm + Http + Clock + Fresh + Log)[X]
       // THE READ-ONLY DOOR (OKAY_MLX_MONITOR_PORT): the monitor page and its two reads on every address of the machine (a
@@ -53,6 +54,7 @@ import mlx.llm.Models
         door.setDaemon(true); door.setName("monitor-door"); door.start()
       }
       Server.run(port) { (req, out) =>
+        if !req.path.startsWith("/admin/") then Spawn.touch()   // the idle clock of a forked child
         // the gateway managed (Admin): the model loaded, unloaded, the state read
         if Admin.handles(req) then run(Http.socket(out)(Admin.route[Http](req, switching)))
         // MCP (Events): an agent, okay-loop, the desktop app sleep on the gateway's changes

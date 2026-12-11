@@ -60,6 +60,20 @@ object Admin:
         sw.unload(body.field("force").contains(Json.Bool(true))) match
           case Right(()) => Http.json(200, Json.obj("unloaded" -> Json.Bool(true)))
           case Left(why) => error(409, why)
+      case ("GET", "/admin/spawn") => Http.json(200, Spawn.json)
+      case ("POST", "/admin/spawn") =>
+        body.field("model").collect { case Json.Str(m) => m } match
+          case None => error(400, "a model is wanted: {\"model\": \"<repo>\"}")
+          case Some(m) => Spawn.spawn(m) match
+            case Right((c, shared)) =>
+              Http.json(200, Json.obj("port" -> n(c.port.toLong), "model" -> s(c.model), "shared" -> Json.Bool(shared)))
+            case Left((status, why)) => error(status, why)
+      case ("POST", "/admin/spawn/release") =>
+        body.field("port").collect { case Json.Num(v) => v.toInt } match
+          case None => error(400, "a port is wanted: {\"port\": n}")
+          case Some(p) => Spawn.release(p) match
+            case Right(users) => Http.json(200, Json.obj("users" -> n(users.toLong)))
+            case Left(why) => error(404, why)
       case ("GET", "/admin/metrics") => Http.respond(200, "text/plain; version=0.0.4", metrics(sw))
       case ("POST", "/admin/cancel") => Http.json(200, Json.obj("stopped" -> n(sw.cancelAll())))
       case ("POST", "/admin/session") =>
