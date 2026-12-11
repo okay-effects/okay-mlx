@@ -179,3 +179,15 @@ Live: 5 requests on Qwen4 beside a 170k-token prefill, the short ones at 3.5-5 t
   of the draft layer; then drafts return when the session is alone (54 vs 45 tok/s, 138 on copies).
 - [ ] More than one MLX thread: MLX streams belong to the thread that started MLX; one GPU, and decode is bound by
   weight reads, so a second thread gives fairness, not throughput. The lanes + time-capped chunks give the fairness.
+
+### Done on the live load (2026-12-11, stable bf2fc8e)
+Measured on the owner's real load (7 requests beside a 170k-token prefill; the machine is one, quiet runs hide this):
+before: every request 0.1-0.2 tok/s; after: guests 5-7 tok/s beside the prefill, 13-14 each (4 at once, ~53 total) without it.
+- Chunker (fixed + per-token line), shortest-prompt-first bulk lane, chunks minimal while others decode (3c15cde,
+  ea47856, 1ca981d); the load rule's context reserve and the 14 GB headroom (8b0e19d, c98adcc: no-op on a 36 GB Mac,
+  16.2 GB left beside 22.4); `fitMemory(extra)` counts the request's own KV (24 KB a token) before it starts (bf2fc8e).
+- Found: a 150k-token prefill runs 70-100 tok/s whatever the mode (the depth, not memory); whole beside a 150k session
+  pages (swap 3.5-5 GB); the room at a load right after a restart lies (everything is free), so the load rule alone
+  cannot be trusted — the ladder (fitMemory, walks one rung a request, only when nothing runs) is what adapts.
+- Open: the ladder cannot move while a generation runs; a long request arriving beside others on a whole model still
+  pages. Needs a reslot between steps (the mixture's slots changed with a generation in flight) — a project.
