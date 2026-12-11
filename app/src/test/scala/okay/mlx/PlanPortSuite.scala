@@ -1,7 +1,9 @@
 package okay.mlx
 
-/** THE PLAN GRAMMAR AS A DECODE PORT, without a model: a vocabulary of single characters, a valid plan walked
- * character by character - each must be allowed, and only a stop token may end it. */
+import weft.graph.ProgGrammar
+
+/** THE GRAMMARS AS DECODE PORTS, without a model: a vocabulary of single characters, a valid text walked character
+ * by character - each must be allowed, and only a stop token may end it. */
 class PlanPortSuite extends munit.FunSuite:
   private val plan = """{"nodes":[{"id":"a","kind":"derive","how":"model","deps":[],"schema":"text","goal":"abc"},""" +
     """{"id":"b","kind":"answer","how":"pick","deps":["a"],"schema":"text","goal":""}]}"""
@@ -11,7 +13,7 @@ class PlanPortSuite extends munit.FunSuite:
   private def id(c: Char): Int = chars.indexOf(c)
 
   test("only the next characters of a plan are allowed, and a stop token only at its end") {
-    val port = new PlanPort(text, chars.size, Set(stop))
+    val port = new PlanPort(text, chars.size, Set(stop), weft.graph.PlanGrammar.start())
     assertEquals(port.allowed.map(_.toSet), Some(Set(id('{'))))
     assert(!port.done)
     for (c, i) <- plan.zipWithIndex do
@@ -24,15 +26,51 @@ class PlanPortSuite extends munit.FunSuite:
   }
 
   test("a token that would break the plan is not allowed") {
-    val port = new PlanPort(text, chars.size, Set(stop))
+    val port = new PlanPort(text, chars.size, Set(stop), weft.graph.PlanGrammar.start())
     port.took(id('{'))
     assert(!port.allowed.get.toSet.contains(id('x')))   // the grammar expects `"` after `{`
   }
 
   test("the prefix tree follows only the valid prefixes of a token") {
     val vocab = Vector("{", "{\"", "{\"n", "{\"x", "n", "x")
-    val port = new PlanPort(i => vocab(i), vocab.size, Set(99))
+    val port = new PlanPort(i => vocab(i), vocab.size, Set(99), weft.graph.PlanGrammar.start())
     assertEquals(port.allowed.map(_.toSet), Some(Set(0, 1, 2)))
     port.took(1)   // `{"` read: a token must continue it, so `{"n` is no longer valid, `n` is
     assertEquals(port.allowed.map(_.toSet), Some(Set(4)))
+  }
+
+  test("a program walks to its end, a stop allowed at a line's end beside the next line") {
+    val program = "x = 6 * 7\nif x > 40:\n    answer = x\n"
+    val cs = (program.distinct.sorted.toVector ++ Vector('q')).distinct
+    val end = cs.size + 7
+    val t: Int => String = i => if i < cs.size then cs(i).toString else "<stop>"
+    def ix(c: Char): Int = cs.indexOf(c)
+    val port = new PlanPort(t, cs.size, Set(end), ProgGrammar.start)
+    assert(port.allowed.get.toSet.contains(ix('x')))
+    assert(port.done)  // an empty program is a program: a stop is allowed at once, and lines may follow
+    for (c, i) <- program.zipWithIndex do
+      val ok = port.allowed.get.toSet
+      assert(ok.contains(ix(c)), s"at $i ('${c}'): allowed ${ok.map(cs).mkString}")
+      // inside a line no stop; a line's start is where the program may end
+      if i > 0 && program(i - 1) != '\n' then assert(!ok.contains(end), s"a stop token at $i")
+      port.took(ix(c))
+    assert(port.done)
+    assert(port.allowed.get.toSet.contains(end))
+  }
+
+  test("a program's port refuses what would not parse") {
+    val program = "x = (\n"
+    val cs = program.distinct.sorted.toVector
+    val t: Int => String = i => cs(i).toString
+    def ix(c: Char): Int = cs.indexOf(c)
+    val port = new PlanPort(t, cs.size, Set(999), ProgGrammar.start)
+    for c <- "x = (" do { assert(port.allowed.get.toSet.contains(ix(c)), s"refused `$c`"); port.took(ix(c)) }
+    // an open bracket is no place for a line end
+    assert(!port.allowed.get.toSet.contains(ix('\n')))
+  }
+
+  test("the name selects the grammar, and an unknown name none") {
+    assert(PlanPort.start("plan").isDefined)
+    assert(PlanPort.start("prog").isDefined)
+    assert(PlanPort.start("rules").isEmpty)
   }
