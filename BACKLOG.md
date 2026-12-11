@@ -191,3 +191,14 @@ before: every request 0.1-0.2 tok/s; after: guests 5-7 tok/s beside the prefill,
   cannot be trusted — the ladder (fitMemory, walks one rung a request, only when nothing runs) is what adapts.
 - Open: the ladder cannot move while a generation runs; a long request arriving beside others on a whole model still
   pages. Needs a reslot between steps (the mixture's slots changed with a generation in flight) — a project.
+
+## Forked model gateways on demand (user idea 2026-12-11)
+One stable gateway (:8090). A client (the orchestra) that needs one more model asks it: `POST /v1/spawn {model, ttl}`.
+The stable gateway (1) admits by memory (`Memory` room ≥ model bytes + margin, pressure < 2, else 507 — never evicts
+the big model), (2) starts a child `okay-mlx serve <free port>` of the SAME channel binary with `MLX_MODEL`, guests off,
+own prefix dir, (3) returns `{port, lease}`; same model already forked → shared, refcount+1.
+Lifetime: lease renewed by use (any request through the child) or `POST /v1/spawn/<port>/release`; child exits itself
+after `OKAY_MLX_SPAWN_IDLE_SECONDS` without requests and the parent reaps dead ones (heartbeat files in `Peers` already
+list live gateways). Parent exit → children exit (watch parent pid). `channels.sh promote` restarts children too.
+The decision "do I need another model" stays the orchestra's (a Solver step / config), not the gateway's.
+Slices: A spawn+release+idle-exit; B admission + sharing; C orchestra asks (role→model map in env); D tests.
