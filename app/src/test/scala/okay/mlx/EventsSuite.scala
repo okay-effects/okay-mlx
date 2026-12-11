@@ -59,9 +59,11 @@ class EventsSuite extends munit.FunSuite:
     assertEquals(diff(before, after, Sub("generation.done", 0)).length, 1)
     assertEquals(diff(before, before, Sub("generation.done", 0)).length, 0)
 
-  test("iso: epoch milliseconds as the same instant java.time gives"):
-    for ms <- Vector(0L, 951782400000L, 1795429647060L, 4102444799000L, 1709164800000L) do
-      assertEquals(iso(ms), java.time.Instant.ofEpochSecond(ms / 1000).toString)
+  test("iso: epoch milliseconds as ISO 8601 UTC (leap days, the far end; java.time is not on Native)"):
+    val known = Vector(
+      0L -> "1970-01-01T00:00:00Z", 951782400000L -> "2000-02-29T00:00:00Z", 1795429647060L -> "2026-11-23T10:27:27Z",
+      4102444799000L -> "2099-12-31T23:59:59Z", 1709164800000L -> "2024-02-29T00:00:00Z")
+    for (ms, text) <- known do assertEquals(iso(ms), text)
 
   test("silence: a heartbeat every 20 s, none while events come"):
     val fs = frames(Sub("model.loaded", 0), Vector.fill(45)(idle))   // 44 s of polls at 1 s
