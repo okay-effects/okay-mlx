@@ -158,3 +158,8 @@ gain.
   `running` weft requests queued behind each other when it is not so.
 - The machine is shared by several sessions' benchmarks (load 5–10, a 200-token request took 111 s on :8090 at 1:00):
   speed numbers need the quiet-machine script (refuse under load) — not measured today.
+
+## Weft batching on (2026-12-11)
+- [x] `WEFT_BATCH=1` in both service plists: weft/ models (not Qwen4) run through `BatchEngine`: 4 requests together 2.5x
+  one by one; chunked prefill and prefix reuse in the batch. Reload a plist with bootout+bootstrap (kickstart keeps the old env).
+- [ ] Qwen4 batched `stepMany` on the real model, then `WEFT_BATCH=all`.
