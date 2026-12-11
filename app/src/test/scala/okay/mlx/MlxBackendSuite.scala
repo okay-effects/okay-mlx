@@ -250,6 +250,8 @@ class ResidentSuite extends munit.FunSuite:
     assertEquals(Memory.slotsFor(q4, 26 * gb, 1), 0)
     assertEquals(Memory.slotsFor(q4, 26 * gb, 1, 5 * gb), 64)   // loading: the weights fit, a long context beside them does not
     assertEquals(Memory.slotsFor(q4, 32 * gb, 1, 5 * gb), 0)
+    assertEquals(Memory.slotsFor(q4, 32 * gb, 1, 5 * gb, 36 * gb), 64)   // 36 GB: 13.6 left beside the weights, under 14
+    assertEquals(Memory.slotsFor(q4, 40 * gb, 1, 5 * gb, 64 * gb), 0)
     assertEquals(Memory.slotsFor(q4, 20 * gb, 1), 64)
     assertEquals(Memory.slotsFor(q4, 10 * gb, 1), 32)
     assertEquals(Memory.slotsFor(q4, 4 * gb, 1), 16)

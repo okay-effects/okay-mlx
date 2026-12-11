@@ -18,6 +18,8 @@ object Ceiling:
     catch case _: Exception => 0L
 
   private lazy val ram = physical
+  /** the machine's memory, bytes (0: unknown) */
+  def physicalBytes: Long = ram
 
   def limit: Long =
     sys.env.get("OKAY_MLX_MEMORY_GB").flatMap(_.toDoubleOption).map(g => (g * 1e9).toLong)

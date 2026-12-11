@@ -38,15 +38,21 @@ object Memory:
    * it fits — with a tenth to spare, no pressure; 64 a layer when it does not; 32 when not half of it does; 16 when
    * not a quarter, or the pressure is critical. (The pressure alone said normal while others' compressed memory left
    * 16.7 GB of 38 for a model of 19.5: it paged, 0.2 tok/s) */
-  def slotsFor(bytes: Long, room: Long, pressure: Int, spare: Long = 0L): Int =
+  def slotsFor(bytes: Long, room: Long, pressure: Int, spare: Long = 0L, ram: Long = 0L): Int =
     if pressure >= 4 || room < bytes / 4 then 16
     else if pressure >= 2 || room < bytes / 2 then 32
     else if room < bytes + bytes / 10 + spare then 64
+    // the room at a load is the moment's (right after a restart everything is free): a machine where the weights leave
+    // less than the headroom of memory for the system, the apps and a long context never keeps them whole — a 36 GB Mac
+    // with a 22.4 GB model paged at 5-10 s a 64-token chunk
+    else if ram > 0 && ram - bytes < wholeHeadroom then 64
     else 0
 
   /** what a long context needs beside the weights, asked of a model being LOADED: its KV (24 KB a token: 3.6 GB at
    * 150k), the prefixes in memory, a prompt's buffers. Whole went by the weights alone, and a 150k-token agent on a
    * model loaded into a quiet machine paged (swap 4 GB, 15 ms a token of prefill, decode 0.1-0.5 tok/s) */
+  def wholeHeadroom: Long = gigabytes("OKAY_MLX_WHOLE_HEADROOM_GB", 14.0)
+
   def contextReserve: Long = gigabytes("OKAY_MLX_CONTEXT_RESERVE_GB", 5.0)
 
   /** ten easy minutes before a hot model grows again (a change each quiet second kept Qwen4 paging) */
