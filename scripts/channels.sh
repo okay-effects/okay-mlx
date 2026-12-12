@@ -9,7 +9,7 @@
 #                          if the new stable does not answer, the old one is put back at once
 #   channels.sh rollback   stable := previous (they swap, so a second rollback undoes the first), restart, check
 #   channels.sh status     versions, what each channel points at, whether each port answers
-#   channels.sh small      once: the SMALL service (8092): a small model that stays loaded, never switched, on the stable binary
+#   channels.sh small      once: the SMALL service (8093): a small model that stays loaded, never switched, on the stable binary
 #   channels.sh prune [N]  delete all but the newest N (default 5) versions no channel points at
 #
 # Layout (~/.okay-mlx): versions/<id>/{bin/okay-mlx, lib -> ../../lib}   channels/{stable,next,previous} -> ../versions/<id>
@@ -25,7 +25,7 @@ LABEL_NEXT="io.github.okay-effects.okay-mlx-next"
 PORT_STABLE="${PORT:-8090}"
 PORT_NEXT="${PORT_NEXT:-8091}"
 LABEL_SMALL="io.github.okay-effects.okay-mlx-small"
-PORT_SMALL="${PORT_SMALL:-8092}"
+PORT_SMALL="${PORT_SMALL:-8093}"
 PLIST_DIR="$HOME/Library/LaunchAgents"
 PB=/usr/libexec/PlistBuddy
 
@@ -37,7 +37,15 @@ health() {   # health <port> [seconds]
   for _ in $(seq 1 "${2:-40}"); do curl -sf -m 2 "http://127.0.0.1:$1/health" >/dev/null && return 0; sleep 1; done
   return 1
 }
-restart() { launchctl kickstart -k "gui/$UID_/$1"; }   # restart <label>
+# restart <label>. AbandonProcessGroup: launchd leaves the processes the service started (the forked model gateways of
+# /admin/spawn) running when the service restarts — a promotion does not kill the children, the next gateway adopts them
+restart() {
+  local pl="$PLIST_DIR/$1.plist"
+  if [ -f "$pl" ] && ! $PB -c "Print :AbandonProcessGroup" "$pl" >/dev/null 2>&1; then
+    $PB -c "Add :AbandonProcessGroup bool true" "$pl"
+    launchctl bootout "gui/$UID_/$1" 2>/dev/null || true; launchctl bootstrap "gui/$UID_" "$pl"
+  else launchctl kickstart -k "gui/$UID_/$1"; fi
+}
 
 setup() {
   local plist="$PLIST_DIR/$LABEL_STABLE.plist" bin="$HOME_DIR/bin/okay-mlx"
@@ -71,11 +79,12 @@ setup() {
   health "$PORT_NEXT" 60 && echo "next answers on $PORT_NEXT" || die "next does not answer"
 }
 
-# THE SMALL SERVICE (8092): the roles of a pipeline that run on a small model (a controller that steers, a programmer that writes
+# THE SMALL SERVICE (8093): the roles of a pipeline that run on a small model (a controller that steers, a programmer that writes
 # code, a title, a summary) beside a big model on the stable service. ONE gateway holds ONE model: with both on 8090 the
 # small one is a guest only while the room allows (under memory pressure it takes the big model's place and every request
 # for one waits for the other to unload, minutes a time); here the small model has a gateway of its own that never switches
-# and never unloads, runs the stable binary (promote and rollback restart it too), and loads in seconds when it is restarted.
+      -c "Delete :EnvironmentVariables:OKAY_MLX_UNLOAD_AFTER" "$n" 2>/dev/null || true
+  $PB -c "Delete :EnvironmentVariables:OKAY_MLX_MONITOR_PORT" "$n" 2>/dev/null || true
 small() {
   local plist="$PLIST_DIR/$LABEL_STABLE.plist" n="$PLIST_DIR/$LABEL_SMALL.plist"
   [ -f "$plist" ] || die "no $plist: run setup first"
@@ -83,7 +92,7 @@ small() {
   $PB -c "Set :Label $LABEL_SMALL" -c "Set :ProgramArguments:0 $C/stable/bin/okay-mlx" -c "Set :ProgramArguments:2 $PORT_SMALL" \
       -c "Set :StandardOutPath $HOME_DIR/serve-small.log" -c "Set :StandardErrorPath $HOME_DIR/serve-small.log" \
       -c "Set :EnvironmentVariables:MLX_MODEL ${OKAY_MLX_SMALL_MODEL:-mlx-community/Qwen3.5-4B-MLX-4bit}" \
-      -c "Delete :EnvironmentVariables:OKAY_MLX_UNLOAD_AFTER" "$n" 2>/dev/null || true
+      -c "Delete :EnvironmentVariables:OKAY_MLX_UNLOAD_AFTER" -c "Delete :EnvironmentVariables:OKAY_MLX_MONITOR_PORT" "$n" 2>/dev/null || true
   $PB -c "Add :EnvironmentVariables:OKAY_MLX_GUESTS string 0" "$n" 2>/dev/null || true
   $PB -c "Add :EnvironmentVariables:OKAY_MLX_PREFIXES string $HOME/.cache/okay-mlx/prefixes-small" "$n" 2>/dev/null || true
   launchctl bootout "gui/$UID_/$LABEL_SMALL" 2>/dev/null || true
