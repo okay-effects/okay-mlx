@@ -1,8 +1,8 @@
 # Decode port for lessons — spec (okay-mlx, 2026-12-11)
 
-Status: specification, nothing implemented yet. The owner chose "decode port / grammar masks" as the direction for
-lessons affecting generation (2026-12-10). This spec is the plan for connecting lessons to mlx-scala's existing
-`Port` trait; the code follows after approval.
+Status: D1-D3 implemented and committed (bf1e5c4, cb73cfe, f01d148); D4 measured live (see below). The owner chose
+"decode port / grammar masks" as the direction for lessons affecting generation (2026-12-10). This spec is the plan
+for connecting lessons to mlx-scala's existing `Port` trait; the code follows after approval.
 
 ## Why
 
@@ -203,3 +203,35 @@ ports it builds (the plan's grammar, an exact quote, the lessons' mask) instead 
 `Phase` is a port that ends (the plan grammar reaches its end), and `Ports.andThen` moves from it to the next port: a
 session through phases. `PlanPort` is Weft's plan grammar (`PlanConstraint`) as a port, so a planning model can only
 write a plan that passes the rules - not a form refused afterwards.
+
+## D4 measured live (2026-12-12, Qwen3-4B-4bit on a test gateway :8095)
+
+**The mask works.** A lesson's `forbidden_tokens` constraint reaches generation and blocks the token:
+
+- Baseline (no constraint), "Describe a banana in one sentence": `A banana is a long, curved fruit with a yellow skin
+  that turns brown as it ripens, ...`
+- With lesson L6 forbidding token 264 (`Ġa`): `A banana isa long, curved fruit with yellow skin and soft, creamy
+  flesh inside.` — every `Ġa` gone ("isa" for "is a", "with yellow skin" for "with a yellow skin"), the sentence
+  still coherent, generation not broken.
+- The gateway log shows the port is built per request (`1 lesson constraint(s) mask the next token`), and the port's
+  `allowed` is called at each step (debug print confirmed: vocab 151669, forbidden {43096, 67342, 75824, 87747},
+  allowed 151665).
+
+**The limitation found**: forbidding the *first token* of a word does not block the word when the model can spell it
+via sub-tokens. "Banana" in Qwen3's vocab is token 75824 (`ĠBanana`), but the model writes "Banana" as `Ban` (50241)
++ `ana` (3362) — two tokens, neither forbidden. So a `forbidden_text` constraint on "banana" did NOT stop the model
+from writing "Banana." First-token forbidding blocks the single-token path only.
+
+**What this means for the spec**:
+- `forbidden_tokens` with explicit ids works and is the reliable form (the agent must know the ids, or use
+  `forbidden_text` knowing it only blocks the first-token path).
+- Whole-sequence forbidding (forbid `Ban`+`ana` as a sequence, via `took` state) is the refinement that would close
+  this gap — it is the natural next step (D4 refine), not a bug in the wiring.
+- A constraint that forbids a token the model *must* produce to answer (e.g. a stop token) would break generation;
+  the measured case shows a common word forbidden does not break it (the model reroutes).
+
+**Speed**: the mask is built per request (O(constraints × vocab) for the complement array, ~151k ints for one model);
+`masked` runs per step (a `where` over the logits). No measurable slowdown in the test (the port path also disables
+guess overlap, as mlx-scala does for any port — that is the mlx-scala side's cost, not the lessons').
+
+**Cleanup**: test lesson L6 (the banana/`Ġa` experiments) retired; the test gateway on :8095 stopped.
