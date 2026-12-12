@@ -13,6 +13,12 @@ converted to mlx-scala's), and `Main` (ask, bench, serve). One crossProject `app
   and after `<tool_call>` (`Chat.anchors`).
 - Exact quotes (2026-11-07): a request's `okay_quote` (okay-llm `Ask.quote`: markers, sources) → mlx-scala's `Quote`
   port on the `Session` — between ⟦ ⟧ only a span of the sources (each tokenized alone; none given: the prompt).
+- Lesson constraints (2026-12-12, specs/decode-port-lessons.md): an `Active` lesson's `constraints` become a decode
+  port — `LessonPort` (okay-mlx) masks the forbidden tokens (`forbidden_tokens`: ids; `forbidden_text`: the first
+  token of the text) so the model cannot write them; composed with a grammar or a quote via `Ports.both`. Read per
+  request, so a retired lesson's constraint disappears at once. `Settings.lessonConstraints`
+  (`OKAY_MLX_LESSON_CONSTRAINTS`, on). Measured: forbidding a token works; first-token forbidding does not block a
+  word the model spells via sub-tokens ("Banana" = `Ban`+`ana`).
 - `MlxBackend` keeps one `PrefixCache` for all requests; `OKAY_MLX_DUMP=<dir>` writes each rendered prompt (a cache
   miss is where two prompts part — Claude Code's billing header and its mid-conversation system messages were two).
 - The effects, the gateway, the server, the programs are okay-llm's; nothing here but the hardware and the wiring.
