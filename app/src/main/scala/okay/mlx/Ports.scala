@@ -21,6 +21,8 @@ object Ports:
         val keep = y.toSet
         Some(x.filter(keep.contains))
 
+    override def check: Option[Int => Boolean] = for ca <- a.check; cb <- b.check yield (t: Int) => ca(t) && cb(t)
+
     def took(token: Int): Unit =
       a.took(token); b.took(token)
 
@@ -30,6 +32,7 @@ object Ports:
     private var moved = false
     private def after: Boolean = moved || first.done
     def allowed: Option[Array[Int]] = if after then next.allowed else first.allowed
+    override def check: Option[Int => Boolean] = if after then next.check else first.check
     def took(token: Int): Unit =
       if after then next.took(token)
       else

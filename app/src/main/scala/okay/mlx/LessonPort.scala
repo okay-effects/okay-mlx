@@ -40,6 +40,9 @@ final class LessonPort(constraints: Vector[LessonConstraint], vocab: Vocab) exte
       val allowed = (0 until vocabSize).filterNot(forbidden).toArray
       Some(allowed)
 
+  /** a token's yes/no without listing the vocabulary (a list of 150k ids a token) */
+  override def check: Option[Int => Boolean] = Some(t => !forbidden.contains(t))
+
   def took(token: Int): Unit =
     // for now: no state tracking (single-token constraints). Future: sequential constraints.
     ()

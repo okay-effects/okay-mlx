@@ -23,6 +23,14 @@ final class PlanPort(text: Int => String, vocab: Int, stops: Set[Int], start: Gr
     if out.isEmpty then throw new IllegalStateException("the grammar allows no token")
     Some(out.toArray)
 
+  /** a token's yes/no from its own text: the grammar fed its characters (no walk of the vocabulary) */
+  override def check: Option[Int => Boolean] = Some { t =>
+    if stops.contains(t) then mode.done
+    else
+      val s = trie.tokenText(t)
+      s.nonEmpty && s.foldLeft(Option(mode))((m, c) => m.flatMap(_.next(c))).isDefined
+  }
+
   def took(token: Int): Unit =
     if !stops.contains(token) then
       text(token).foldLeft(Option(mode))((m, c) => m.flatMap(_.next(c))).foreach(mode = _)
@@ -58,8 +66,12 @@ object PlanPort:
     private val children = scala.collection.mutable.LongMap.empty[Int]
     private var nodes = 1
     private val terminal = scala.collection.mutable.ArrayBuffer.empty[(Int, Int)]
+    private val texts = new Array[String](vocab)
+    /** the text of a token (decoded once, with the trie) */
+    def tokenText(t: Int): String = if t >= 0 && t < vocab then texts(t) else ""
     for t <- 0 until vocab do
       val s = text(t)
+      texts(t) = s
       if s.nonEmpty && !stops.contains(t) then
         var node = 0
         for c <- s do
