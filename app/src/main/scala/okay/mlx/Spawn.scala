@@ -18,9 +18,10 @@ import okay.effects.json.Json
  *  - `GET /admin/spawn`: the children (model, port, users, idle seconds).
  *
  * A child leaves by itself after `OKAY_MLX_SPAWN_IDLE_SECONDS` (600) without a request (a client that died without
- * releasing), and when its parent dies (`OKAY_MLX_PARENT`). */
+ * releasing), and NOT when its parent dies: it runs detached, a restarted gateway adopts the children still alive (`adopt`, the registry
+ * ~/.okay-mlx/spawn) — a promotion of the stable gateway leaves the clients' ports as they are. */
 object Spawn:
-  final case class Child(model: String, port: Int, proc: Process, var users: Int, started: Long)
+  final case class Child(model: String, port: Int, pid: String, var users: Int, started: Long)
 
   private val children = scala.collection.mutable.LinkedHashMap.empty[Int, Child]
   @volatile private var lastRequest = System.currentTimeMillis()
@@ -36,18 +37,33 @@ object Spawn:
     val out = scala.io.Source.fromInputStream(p.getInputStream, "UTF-8").mkString.trim
     p.waitFor(); out
 
-  /** in a child: leave when the parent dies or when idle too long */
+  /** in a child: leave when idle too long (the parent may restart, a promotion: the child stays, the next parent adopts it) */
   def watchSelf(): Unit =
-    sys.env.get("OKAY_MLX_PARENT").flatMap(_.toLongOption).foreach { pid =>
+    if sys.env.contains("OKAY_MLX_PARENT") then
       val t = Thread(() =>
         while true do
           try Thread.sleep(10000L) catch case _: InterruptedException => ()
-          if sh(s"kill -0 $pid 2>/dev/null && echo up") != "up" then
-            System.err.println("[Info] parent gone: leaving"); Runtime.getRuntime.halt(0)
           if System.currentTimeMillis() - lastRequest > idleSeconds * 1000L then
             System.err.println(s"[Info] idle ${idleSeconds}s: leaving"); Runtime.getRuntime.halt(0))
       t.setDaemon(true); t.setName("spawn-idle"); t.start()
-    }
+
+  private def registry: Path = Path.of(sys.props("user.home"), ".okay-mlx", "spawn")
+  private def alive(pid: String): Boolean = sh(s"kill -0 $pid 2>/dev/null && echo up") == "up"
+
+  /** a gateway starting: the children a gateway before it left running (one registry file each: pid, model, start) */
+  def adopt(): Unit = if !sys.env.contains("OKAY_MLX_PARENT") then synchronized {
+    try
+      if java.nio.file.Files.isDirectory(registry) then
+        java.nio.file.Files.list(registry).forEach { f =>
+          val port = f.getFileName.toString.toIntOption
+          val parts = java.nio.file.Files.readString(f).trim.split('\t')
+          if port.isEmpty || parts.length < 3 || !alive(parts(0)) || !answers(port.get) then java.nio.file.Files.deleteIfExists(f)
+          else
+            children(port.get) = Child(parts(1), port.get, parts(0), 1, parts(2).toLong)
+            System.err.println(s"[Info] adopted ${parts(1)} on ${port.get}")
+        }
+    catch case e: Exception => System.err.println(s"[Warn] adopting children: ${e.getMessage}")
+  }
 
   private def freePort(): Int =
     val s = ServerSocket(0, 1, InetAddress.getLoopbackAddress)
@@ -76,7 +92,11 @@ object Spawn:
       finally s.close()
     catch case _: Exception => false
 
-  private def reap(): Unit = children.filterInPlace((_, c) => c.proc.isAlive)
+  private def reap(): Unit = children.filterInPlace { (port, c) =>
+    val up = alive(c.pid)
+    if !up then java.nio.file.Files.deleteIfExists(registry.resolve(port.toString))
+    up
+  }
 
   /** (status, message) on refusal */
   def spawn(model: String, ttl: Option[Long] = None): Either[(Int, String), (Child, Boolean)] = synchronized {
@@ -93,7 +113,9 @@ object Spawn:
         else
           val port = freePort()
           val me = sh("ps -o comm= -p $PPID").takeWhile(_ != '\n')
-          val pb = ProcessBuilder(me, "serve", port.toString)
+          val log = Path.of(sys.props("user.home"), ".okay-mlx", s"serve-spawn-$port.log").toFile
+          // detached (nohup, in the background of a shell that exits): a promotion of this gateway does not take it along
+          val pb = ProcessBuilder("sh", "-c", s"nohup '$me' serve $port >> '${log.getPath}' 2>&1 < /dev/null & echo $$!")
           val env = pb.environment()
           env.put("MLX_MODEL", model); env.put("OKAY_MLX_GUESTS", "0")
           env.put("OKAY_MLX_PARENT", sh("echo $PPID"))
@@ -104,17 +126,20 @@ object Spawn:
           val text = if java.nio.file.Files.exists(Settings.file) then java.nio.file.Files.readString(Settings.file) else "{}"
           java.nio.file.Files.writeString(cfg, text.replaceAll("\"unload_after_minutes\"\\s*:\\s*[0-9]+", "\"unload_after_minutes\": 0"))
           env.put("OKAY_MLX_MODELS", cfg.toString)
-          val log = Path.of(sys.props("user.home"), ".okay-mlx", s"serve-spawn-$port.log").toFile
-          pb.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log))
-          val proc = pb.start()
+          pb.redirectErrorStream(true)
+          val launcher = pb.start()
+          val pid = scala.io.Source.fromInputStream(launcher.getInputStream, "UTF-8").mkString.trim
+          launcher.waitFor()
           val deadline = System.currentTimeMillis() + 120000L
-          while proc.isAlive && !answers(port) && System.currentTimeMillis() < deadline do Thread.sleep(300)
-          if !proc.isAlive || !answers(port) || !load(port, model) then
-            proc.destroyForcibly()
+          while alive(pid) && !answers(port) && System.currentTimeMillis() < deadline do Thread.sleep(300)
+          if !alive(pid) || !answers(port) || !load(port, model) then
+            sh(s"kill $pid")
             Left((502, s"the child for $model did not start (see ${log.getName})"))
           else
-            val c = Child(model, port, proc, 1, System.currentTimeMillis())
+            val c = Child(model, port, pid, 1, System.currentTimeMillis())
             children(port) = c
+            java.nio.file.Files.createDirectories(registry)
+            java.nio.file.Files.writeString(registry.resolve(port.toString), s"$pid\t$model\t${c.started}")
             System.err.println(s"[Info] spawned $model on $port")
             Right((c, false))
   }
@@ -125,12 +150,10 @@ object Spawn:
       case Some(c) =>
         c.users -= 1
         if c.users <= 0 then
-          children.remove(port); c.proc.destroy()
+          children.remove(port); sh(s"kill ${c.pid}"); java.nio.file.Files.deleteIfExists(registry.resolve(port.toString))
           System.err.println(s"[Info] released ${c.model} on $port: stopped")
         Right(math.max(0, c.users))
   }
-
-  def stopAll(): Unit = synchronized { children.values.foreach(_.proc.destroy()); children.clear() }
 
   def json: Json = synchronized {
     reap()
