@@ -216,3 +216,145 @@ Slices: A spawn+release+idle-exit (DONE, tested 2026-12-11: spawn, share, releas
 - **The orchestrator's exact subsystems**: calc from okay-teach's Rational/units/Expr (another agent did it), prog for
   simulations; the planner's routing measured (okay-orchestra/RESULTS.md).
 - **PlanPort's mask cache**: `allowed` for one grammar state may be asked twice before `took`; keep the last array.
+
+## Qwen4 parallel-request bottlenecks — full intake
+
+Canonical full recommendations + verified current state + measurement protocol + acceptance + rejected alternatives:
+`specs/qwen4-parallel-bottlenecks.md`. SPRINT has promoted ready slices + complete recommendation index. Items here
+are not claimed or measured merely because recorded. Existing overlapping entries above/below should be reconciled,
+not duplicated.
+
+### Scheduling / rendered / cancellation
+
+- [ ] **qwen4-lanes-repro** — isolate `LanesSuite` test vs `OnThread` share shortfall on a quiet machine; trace
+  `steps`,`bulk`,`idle`,`bulkAfter`,`lastStep`, queue lengths. Recorded `BUGS`.
+- [ ] **qwen4-prefill-decode** — tune `OKAY_MLX_PREFILL_SHARE`, `OKAY_MLX_CHUNK_MS`, `OKAY_MLX_MIN_CHUNK`,
+  `OKAY_MLX_ALONE_CHUNK_MS`, `OKAY_MLX_SHARED_CHUNK`, `OKAY_MLX_GRACE_MS`; Qwen4 `bench/fairness.sh`; per + total.
+- [ ] **qwen4-render-port** — construct `Quote`,`PlanPort`,`LessonPort`,`Ports`,`marks`, rendered/port prep on request
+  threads; cache immutable `PlanPort.Trie`, `Quote.prefixes`, `Vocab`, `LessonPort.allowed`, forbidden IDs; no shared
+  mutable port state.
+- [ ] **qwen4-rendered-retokenize** — rendered + tokenized prefix reuse, not only model `PrefixCache`; key full messages,
+  tools, kwargs, model/adapter, `ChatTemplate`, `Chat.marks`, `Chat.anchors`, format/quote/thinking; suffix rendering.
+- [ ] **qwen4-tokenizer** — `tokenizing`; `Tokenizer.cache`; per-render tokenizer; concurrent merge; bounded LRU;
+  `rendered` output equality + memory.
+- [ ] **qwen4-chunk** — `Chunker`,`Session.chunk`, `checkpoint`,`marks`, checkpoint boundaries, target/floor/cap,
+  `Qwen4.chunk`, Qwen4 actual prefill per chunk; no simple longer chunks without Qwen4 measurement.
+- [ ] **qwen4-shortest** — `Bulk` shortest-left vs FIFO + aging + per-client caps + `Switching` priority/FIFO +
+  `controls`,`paused`,`priority`,`cancelClient`,`superseded`,`sessionKey`.
+- [ ] **qwen4-prefill-share** — verify `OnThread` share vs caller-sleep scenario; `decoders`; `graceMs`;
+  `stepBusy`,`bulkBusy`,`idle`; `bulkAfter`,`owed`.
+- [ ] **qwen4-onemlx** — second MLX thread only after measured idle + memory + correctness + fairness; separate disk
+  rendered workers first; no assumption second GPU thread adds total throughput.
+- [ ] **qwen4-context-cap** — accurate rendered `count`; enforce per-model `context_cap`, `Memory.contextBytes`,
+  `Memory.heavy`, Qwen4 `max_position_embeddings`, `memory`, `Ceiling`; refuse or compact, don't silently truncate;
+  live `prefill_total=192643`. Existing `Context cap`.
+- [ ] **qwen4-rendered-progress** — rendered + tokenization + marks + port + queue + prefill + decode + cache +
+  `Qwen4.spent`, `Batch.rounds`,`Batch.stepped`, hot misses, `Memory`, `Switching.fitMemory`, `Metrics`,`Admin`,`Events`.
+- [ ] **qwen4-non-streaming-gone** — non-streaming client-gone; `Early`,`Token`, `abandoned`,`inside`,`last`,
+  `Running.abandon`,`release`,`Once`, `Session` cancel inside native eval; no output to gone client; `SOAK`.
+- [ ] **qwen4-same-session** — verified `x-okay-session`, `X-Session-Id`, `X-Conversation-Id`, `X-Claude-Code-Session-Id`,
+  `X-OpenCode-Session-Id`, `X-OpenChamber-Session-Id`, `X-Client-Request-Id`, `X-Request-Id`, `X-Agent-Id`,
+  `X-Parallel-Agent-Id`, `X-Session`; `sessionKey`, `client`, `rendered`; retry id vs session id; no cancel on `count`.
+- [ ] **qwen4-count-selection** — `Switching.count(reserve=false)` still `wanted`,`guestFor`,`ensure`,`drain`,`free`,
+  `load`,`freeGuest`,`use`,`adapter`, `lightStays`, `rendered`, `model`. Render-only currently loaded; separate
+  lightweight tokenizer; no switch for count.
+- [ ] **qwen4-guest-room** — `guestFor` `awaitRoom`; `Memory.roomFor`,`Memory.contextBytes`,`reserve`,`rendered`,
+  `maxTokens`, `cached`, `Guest`; `OKAY_MLX_GUEST_RESERVE_GB`; don't require full reserve; measure.
+- [ ] **qwen4-guest-replace** — don't `freeGuest` active `onGuest`; wait/notify `rendered`; `session`; recheck
+  `guest`,`room`,`pressure`,`Ceiling`,`switching`; or serve `lightStays`/current; or refuse; Qwen4 + two guests.
+- [ ] **qwen4-model-switch** — rendered `tokened` cache keyed model + adapter + kwargs + content/identity + rendered
+  cache bound; `Chat`,`caches`,`adapter`,`adapterNow`,`adapterScope`,`rendered`,`sessionKey`,`rendered`.
+- [ ] **qwen4-lightstays-count** — `Memory.heavy`,`lightStays`,`recent`,`used`,`rendered`, `format`,`quote`, title,
+  summary, `Workshop.made`, `rendered`.
+
+### Qwen4 `Batch` + `stepMany`
+
+- [ ] **qwen4-stepmany-projections** — currently `linearRows`,`attentionRows`; hoist remaining projections; no restart
+  batched q/k/v + `rendered`; output + Qwen4 A/B. `Qwen4.batch-proj`, `Qwen35`.
+- [ ] **qwen4-recurrence** — B-row `Qwen35.deltaRulePacked`, `LinearState`; per-row + batched conv; `n=1`; `st.keep`;
+  checkpoint/rewind; `rendered`.
+- [ ] **qwen4-ple** — batch `Ple`; `NGram`, `ngramShards`, `picked`, `emb`, `window`, `st.tokens`, `st.scope`;
+  per-row + per-token + per-layer; **48 tiny file reads per PLE row per token in this model**; `read`,`scales`,`biases`;
+  sharded grouped reads; `pread`/read-ahead; `rendered`.
+- [ ] **qwen4-indexer** — `blockScores`,`decodePositions`,`sparseMask`,`sparseGather`,`IndexState`,`raw`,`rendered`;
+  batched `raw`, `query`,`keys`, `argpartition`,`takeAlong`,`take`, `decodePositions`, `blockScores`; `gatherSelected`;
+  per-session keys; short + sparse; `rendered`.
+- [ ] **qwen4-kv-read** — `KvCache.update` `gathered(full)` + `take`; `updateSelected`, `readSelected`, `gatheredSelected`;
+  no full read when selected reads suffice; per-row full-depth KV read remaining after block-copy fix; `rendered`.
+- [ ] **qwen4-kv-donation** — MLX `SliceUpdate` `copy_gpu`,`copy_shared_buffer`,`in.is_donatable`, `rendered`;
+  currently **block** copy, not whole-cache; rebuild native; no claim; `rendered`.
+- [ ] **qwen4-paged-kv** — paged attention over `KvCache` blocks + `rendered`, not block table only; selected + dense
+  reads; `okm_kernel_*`; `rendered`.
+- [ ] **qwen4-kv8** — live `KV8`, not snapshot `kvSnapBits=8`; quantized attention; `rendered`.
+- [ ] **qwen4-kv-shared** — share immutable blocks + `PrefixCache` + in-flight; shared system + tools; copy-on-write;
+  per-session output; eviction + `rendered`.
+- [ ] **qwen4-moe** — `Qwen4.moe`, `n*k`, B=1/2/4/8; **B=8 `n*k=64` uses mapped sorted, not `hot`**; `picks.distinct`;
+  `hot.slots`,`slotsOf`,`rendered`; **40 `readInts`**; misses; `prefetch`,`favour`; `rendered`. B=8 `hot` sorted
+  remap if union fits; retain mapped fallback; no unmeasured `prune`, `favour`, `hot policy`.
+- [ ] **qwen4-hot-experts** — `Memory.slotsWanted`, `speed` per-session vs aggregate; `Batch`; `grown`,`room`,`pressure`;
+  `reslot`, `fitMemory`, `rendered`; no `concurrent` currently; no `reslot` while `running`; `rendered`. **reslot
+  between steps**; `Memory.contextBytes` for all + incoming; aggregate total throughput; shrink + grow; `rendered`.
+- [ ] **qwen4-drafts** — `Batch.goPlain`, `goSpec`, `wasChecking`; `checking` returns, `drafting` not; `pendingH`,
+  `pendingT`, `last`, `rendered`, `fed`, `rewind`, `checkpoint`, `Qwen4Draft`, `mtp`; restore vs replay vs checkpoint;
+  `rendered`.
+- [ ] **qwen4-port-batch** — `port`, `Quote`,`PlanPort`,`LessonPort`,`Ports`,`masked`,`rendered`,`took`,`choices`,
+  `rendered`. Port-aware `Batch`, per-row `[B,V]`, `rendered`, `format`,`quote`, penalties; correctness fallback.
+- [ ] **qwen4-heterogeneous** — test `checking`,`drafting`,`port`,`penalties`, first + second outputs vs separate;
+  `ready`,`fed`,`rewind`,`draft`, `rendered`.
+- [ ] **qwen4-sampling** — per-session RNG; `Mlx.randomSeed`, `Sampling`, `Batch`, `rendered`, `counts`,`ids`; seeded
+  outputs + per-row penalties; don't trade correctness.
+
+### Memory / PrefixCache / PrefixStore
+
+- [ ] **qwen4-memory-admission** — `Running`, `rendered`, `prompt`,`cached`,`tokens`,`maxTokens`, actual per-session
+  context + `maxTokens`; `Memory.roomFor`, `Memory.contextBytes`, `Memory.estimated`, `Memory.heavy`, `Memory.reserve`,
+  `Memory.room`, `Ceiling`, `rendered`. Context + `maxTokens` + snapshot + prefill peak - shared/cached; don't flat3
+  undercount; light/guest.
+- [ ] **qwen4-memory-room** — `Memory.room`, `Ceiling`, `Memory.pressure`, `memory_ceiling`, `BigLock`,`Peers`, swap,
+  external `okm.lib`, `okay-desk`, `weft`, `scala-cli`, sibling builds, `rendered`. Room calibration; smoothed
+  actual + inactive + purgeable + free - model + external; `Memory.roomWith`, `Memory.bytes`, `Ceiling`; quiet test.
+- [ ] **qwen4-prefix-inflight** — `inflight`, `rendered`, `marks`, `checkpoint`, `sessionKey`, `Chat.anchors`, `Session`,
+  `PrefixCache`, `PrefixStore`, `KvCache`, `rendered`. Share computed + in-flight prefix; rendered `marks`, `rendered`
+  + rendered-prefix checkpoint; safe `at`,`cached`,`fed`,`points`,`checkpoint`,`rendered`.
+- [ ] **qwen4-prefix-fairness** — `PrefixCache`, `rendered`, `LRU`, `rendered`. Per-session share + reserve + pin
+  `marks` + `Chat.anchors`,`rendered` + in-flight + recent per agent; evict checkpoint + superseded + rendered;
+  per-session + shared system; per-channel + disk + value; per-client `rendered`.
+- [ ] **qwen4-prefix-checkpoint** — `checkpointEvery`, `MLX_SCALA_CHECKPOINT`, `rendered`, `marks`, `rendered`.
+  Concurrent checkpoint scaling; no cross-session checkpoint removal; per session + B; `rendered`.
+- [ ] **qwen4-rendered-cache** — rendered + `PrefixCache`; rendered correctness; rendered `tokened`;
+  no truncation `sessionKey`; output + `marks` + rendered `Prefix` equality.
+- [ ] **qwen4-prefix-disk** — `PrefixStore`, `budget`, `minTokens`, `rendered`; `rendered`. Oldest mtime -> value;
+  protect `marks` + `system` + rendered + checkpoint; `rendered`. `PrefixCache.persist`.
+- [ ] **qwen4-prefix-disk-sync** — async safe `PrefixStore.load` + `save`, `rendered`, `Scope`, `Mlx.loadSafetensors`,
+  `snapshot`, `rendered`, `PrefixCache`, `rendered`; read-ahead + write-behind; `rendered`.
+- [ ] **qwen4-prefix-rendered** — rendered + tokenization vs `PrefixCache`; `prefill_ms`, `cached`, `prompt`.
+
+### Weft + rejected/alternative tracks
+
+- [ ] **qwen4-weft** — `weft/<repo>`, `Weft`, `WeftBackend`, `WeftBatch`, `WEFT_BATCH`, `WEFT_BATCH=all`, `rendered`;
+  implement Weft Qwen4 `Batch.stepMany`, chunked prefill + prefix + rendered + `format`,`quote`, penalties, `MTP`;
+  verify currently Weft Qwen4 limitations; name native `<repo>` if not needed.
+- [ ] **rejected-not-proof** — **No** blind “remove lock”; **no** second MLX thread without total throughput;
+  **no** `lastConcurrent` flag without aggregate; **no** `rendered` + `PrefixCache` conflation; **no** `KvCache`
+  block table called “paged attention”; **no** `kvSnapBits=8` called “live KV8”; **no** `Qwen4.stepMany` called
+  “fully batched”; **no** hot `favour`,`prune`,`MTP`, `LRU` replacement without output + speed + memory + Qwen4;
+  **no** `PrefixCache` budget raise without `Peers` + per-session + eviction; **no** context truncation; **no**
+  output approximation; **no** unmeasured `Qwen4` claims; **no** `rendered`.
+- [ ] **stale-corrected** — reconcile stale `BACKLOG` wording. Current corrections in canonical spec: `KvCache`
+  block + copy-on-write not whole-cache per token; `Qwen4` `linearRows`,`attentionRows`, not all per-row; `Qwen4.
+  stepMany` exists; rendered + `marks`, `count`, `hold`, `Memory`, `sessionKey`; `One-heavy` room only. **Do not**
+  implement already-done rendered/prompt work.
+- [ ] **machine-constraints** — one MLX + one GPU; per-session KV; shared `Batch`; shared `rendered`,`PrefixCache`;
+  machine `Memory`,`Ceiling`,`BigLock`,`Peers`, `rendered`. Recommendation isn't claim inherent cost removed; measure.
+- [ ] **measurement-requirements** — `bench/fairness.sh`, `bench/soak`, `bench/history`, `Qwen4`, `Qwen4Suite`,
+  `BatchSuite`, `Prefix`, `KvCache`, `rendered`, `appJVM/test`, `appNative/compile`, output equality + speed +
+  memory + `memory_pressure`, `swap`, `Batch`, `rendered`. **No Qwen4 A/B in this check**; shared saturated
+  machine; don't compare fresh vs stale; alternate BEFORE/AFTER 3x medians on quiet machine; record refutations.
+
+## Grammar masks in the batch are slow (2026-12-12)
+Found on the forked 4B child with 10 requests at once (orchestra, programs written under `prog` grammar): 0.4 tok/s each.
+Fixed: (1) `OnThread.submit` used CompletableFuture.get, which SPINS on Scala Native (1080% CPU) → CountDownLatch;
+(2) every grammar request built its own vocabulary Trie (150k decodes) → one per tokenizer (`PlanPort.trieOf`): 0.4 → ~2 tok/s.
+Left: the walk itself (`Trie.walk` → `ProgGrammar.feed`, immutable Lists/Sets, allocation + GC) ~0.5 s a round for 4-10
+sequences. Ideas: memoize the allowed set by grammar state (GrammarMode is immutable), walk only the first char's edges
+for a state's "next char" class, or let the grammar expose a compiled DFA over character classes.
