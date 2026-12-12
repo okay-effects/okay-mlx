@@ -223,7 +223,6 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
         var more = true
         while more && !cancelled do
           BigLock.yieldToPeer()
-          BigLock.admit()
           // others on ANY model of this process (a guest's steps wait on this thread too: `live` is this model's)
           val shared = live > 1 || mlx.decoders.get > 0
           val cap = if shared then MlxBackend.sharedChunk else Session.chunk
@@ -421,7 +420,7 @@ object MlxBackend:
         val t0 = System.nanoTime()
         try task.nn.run() catch case _: Throwable => ()   // a task reports its own failure to its caller
         val t1 = System.nanoTime()
-        BigLock.active(_root_.mlx.Mlx.activeMemory)   // this gateway is working: a low-priority peer holds its prompt chunks back
+        BigLock.active()   // this gateway is working: a low-priority peer holds its prompt chunks back
         if MlxBackend.trace then
           if isBulk then bulkBusy += t1 - t0 else stepBusy += t1 - t0
           if t1 - traceAt > 5_000_000_000L then
@@ -435,12 +434,19 @@ object MlxBackend:
         finally lock.unlock()
     private def run[A](lane: java.util.ArrayDeque[Runnable], f: => A): A = submit(lane.add(_), f)
     private def submit[A](add: Runnable => Unit, f: => A): A =
-      val done = java.util.concurrent.CompletableFuture[A]()
-      val r: Runnable = () => try done.complete(f) catch case e: Throwable => done.completeExceptionally(e)
+      // a latch, not a CompletableFuture: Scala Native's CompletableFuture.get SPINS (a thread of each waiting request at
+      // 100% CPU — ten requests starved the MLX thread: 0.1 tok/s, 2026-12-12); a latch parks
+      val done = java.util.concurrent.CountDownLatch(1)
+      val out = java.util.concurrent.atomic.AtomicReference[Either[Throwable, A] | Null](null)
+      val r: Runnable = () =>
+        try out.set(Right(f)) catch case e: Throwable => out.set(Left(e))
+        finally done.countDown()
       lock.lock()
       try { add(r); wake.signal() } finally lock.unlock()
-      try done.get()
-      catch case e: ExecutionException => throw e.getCause
+      done.await()
+      out.get().nn match
+        case Right(a) => a
+        case Left(e) => throw e
     def apply[A](f: => A): A =
       if Thread.currentThread() eq thread then f else run(steps, f)
     /** a long task (a prompt's chunk) in the bulk lane: waits for the steps' turns */
