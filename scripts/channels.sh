@@ -83,8 +83,7 @@ setup() {
 # code, a title, a summary) beside a big model on the stable service. ONE gateway holds ONE model: with both on 8090 the
 # small one is a guest only while the room allows (under memory pressure it takes the big model's place and every request
 # for one waits for the other to unload, minutes a time); here the small model has a gateway of its own that never switches
-      -c "Delete :EnvironmentVariables:OKAY_MLX_UNLOAD_AFTER" "$n" 2>/dev/null || true
-  $PB -c "Delete :EnvironmentVariables:OKAY_MLX_MONITOR_PORT" "$n" 2>/dev/null || true
+# and never unloads, runs the stable binary (promote and rollback restart it too), and loads in seconds when it is restarted.
 small() {
   local plist="$PLIST_DIR/$LABEL_STABLE.plist" n="$PLIST_DIR/$LABEL_SMALL.plist"
   [ -f "$plist" ] || die "no $plist: run setup first"
@@ -92,7 +91,8 @@ small() {
   $PB -c "Set :Label $LABEL_SMALL" -c "Set :ProgramArguments:0 $C/stable/bin/okay-mlx" -c "Set :ProgramArguments:2 $PORT_SMALL" \
       -c "Set :StandardOutPath $HOME_DIR/serve-small.log" -c "Set :StandardErrorPath $HOME_DIR/serve-small.log" \
       -c "Set :EnvironmentVariables:MLX_MODEL ${OKAY_MLX_SMALL_MODEL:-mlx-community/Qwen3.5-4B-MLX-4bit}" \
-      -c "Delete :EnvironmentVariables:OKAY_MLX_UNLOAD_AFTER" -c "Delete :EnvironmentVariables:OKAY_MLX_MONITOR_PORT" "$n" 2>/dev/null || true
+      -c "Delete :EnvironmentVariables:OKAY_MLX_UNLOAD_AFTER" "$n" 2>/dev/null || true
+  $PB -c "Delete :EnvironmentVariables:OKAY_MLX_MONITOR_PORT" "$n" 2>/dev/null || true
   $PB -c "Add :EnvironmentVariables:OKAY_MLX_GUESTS string 0" "$n" 2>/dev/null || true
   $PB -c "Add :EnvironmentVariables:OKAY_MLX_PREFIXES string $HOME/.cache/okay-mlx/prefixes-small" "$n" 2>/dev/null || true
   launchctl bootout "gui/$UID_/$LABEL_SMALL" 2>/dev/null || true
