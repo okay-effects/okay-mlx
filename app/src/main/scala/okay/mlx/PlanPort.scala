@@ -7,8 +7,9 @@ import weft.graph.{GrammarMode, PlanGrammar, ProgGrammar}
  * before each token the ids whose text keeps the answer a valid prefix are allowed, and the token taken moves the
  * grammar on. So a model that plans cannot write broken JSON, an unknown dependency or a second answer; one that
  * writes a program cannot write what `Prog.parse` would refuse. */
-final class PlanPort(text: Int => String, vocab: Int, stops: Set[Int], start: GrammarMode) extends Phase:
-  private val trie = new PlanPort.Trie(text, vocab, stops)
+final class PlanPort(text: Int => String, vocab: Int, stops: Set[Int], start: GrammarMode,
+    shared: Option[PlanPort.Trie] = None) extends Phase:
+  private val trie = shared.getOrElse(new PlanPort.Trie(text, vocab, stops))
   private var mode: GrammarMode = start
 
   /** the text may end here: a stop token may come, beside what may go on (a program goes on with another line) */
@@ -37,7 +38,19 @@ object PlanPort:
   /** the port of the grammar `name`, or none for a name this gateway does not know */
   def apply(tokenizer: Tokenizer, stops: Set[Int], name: String, kind: String = ""): Option[PlanPort] =
     val text = (t: Int) => tokenizer.decode(Vector(t))
-    start(name, kind).map(m => new PlanPort(text, tokenizer.size, stops, m))
+    start(name, kind).map(m => new PlanPort(text, tokenizer.size, stops, m, Some(trieOf(tokenizer, stops, text))))
+
+  /** the trie of a tokenizer, built ONCE (150k decodes: seconds and tens of MB — a port a request, ten requests a second
+   * each built its own, and a batch of ten spent its time there: 0.4 tok/s); read-only after, so shared by every request */
+  // by the tokenizer's identity (a few at most: the model and its guest)
+  private val tries = scala.collection.mutable.ArrayBuffer.empty[(Tokenizer, Set[Int], Trie)]
+  private def trieOf(tokenizer: Tokenizer, stops: Set[Int], text: Int => String): Trie = tries.synchronized {
+    tries.find(e => (e._1 eq tokenizer) && e._2 == stops).map(_._3).getOrElse {
+      val t = new Trie(text, tokenizer.size, stops)
+      if tries.size >= 4 then tries.remove(0)
+      tries += ((tokenizer, stops, t)); t
+    }
+  }
 
   /** THE VOCABULARY AS A PREFIX TREE: a step follows only the prefixes the grammar allows, so it costs what the valid
    * continuations cost, not the whole vocabulary. Edges and terminal token ids are flat arrays, sorted by node. */
