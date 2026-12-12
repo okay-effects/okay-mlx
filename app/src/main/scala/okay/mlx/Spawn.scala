@@ -114,8 +114,10 @@ object Spawn:
           val port = freePort()
           val me = sh("ps -o comm= -p $PPID").takeWhile(_ != '\n')
           val log = Path.of(sys.props("user.home"), ".okay-mlx", s"serve-spawn-$port.log").toFile
-          // detached (nohup, in the background of a shell that exits): a promotion of this gateway does not take it along
-          val pb = ProcessBuilder("sh", "-c", s"nohup '$me' serve $port >> '${log.getPath}' 2>&1 < /dev/null & echo $$!")
+          // detached (nohup, in the background of a shell that exits): a promotion of this gateway does not take it along;
+          // the descriptors above 2 are closed first — this gateway's listening socket must not stay open in the child
+          val closing = "i=3; while [ $i -lt 256 ]; do eval \"exec $i>&-\"; i=$((i+1)); done; "
+          val pb = ProcessBuilder("sh", "-c", closing + s"nohup '$me' serve $port >> '${log.getPath}' 2>&1 < /dev/null & echo $$!")
           val env = pb.environment()
           env.put("MLX_MODEL", model); env.put("OKAY_MLX_GUESTS", "0")
           env.put("OKAY_MLX_PARENT", sh("echo $PPID"))
