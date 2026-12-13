@@ -179,6 +179,12 @@ object Weft:
   private def unloadMinutes(repo: String): Long =
     Some(Settings.unloadAfter(prefix + repo)).filter(_ > 0).getOrElse(30).toLong
 
+  /** a Weft model generating, or asked within `within` nanoseconds: the process (it holds Weft's model in its own heap)
+   * must not be restarted to give memory back — the gateway's own idle clock does not see Weft's requests */
+  def busy(within: Long): Boolean = synchronized {
+    val now = System.nanoTime()
+    procs.values.exists(p => p.alive && (p.active > 0 || now - p.used < within)) }
+
   /** what runs, for /admin/status */
   def state: Vector[(String, Int, Int, Long)] = synchronized {
     procs.values.map(p => (p.repo, p.port, p.active, p.since)).toVector }

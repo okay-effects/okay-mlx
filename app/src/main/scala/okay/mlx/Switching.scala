@@ -63,8 +63,6 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   @volatile private var lastTiming: Option[(Timing, Long)] = None
   // when a generation's measurement was already acted on (epoch ms): one slow one walks the ladder down once
   @volatile private var judgedAt = 0L
-  // whether the last judged generation ran beside another (per-session speed then need not mean paging)
-  @volatile private var lastConcurrent = false
   @volatile private var snapshot: Switching.Loaded | Null = null
 
   // the first model: a model not there (deleted since) leaves the gateway up with none loaded; none after an idle
@@ -111,7 +109,6 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       if !asGuest then
         last = (repo, b.adapter)
         snapshot = Switching.Loaded(repo, b.adapter, b.bytes, b.mixture, b.slots, System.currentTimeMillis(), b.favour)
-        BigLock.own(dir.toString, b.bytes, mlx(_root_.mlx.Mlx.activeMemory))
       b
     finally loading = None
 
@@ -122,7 +119,6 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       // the state first: a close that throws must not leave a closed model as the one in memory
       current = null
       snapshot = null
-      BigLock.disown()
       try c.close()
       finally
         try System.err.println(f"[Info] ${c.name} closed: MLX holds ${mlx(_root_.mlx.Mlx.activeMemory) / 1e9}%.1f GB")
@@ -439,7 +435,6 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       }
       // a generation running beats the heartbeat that tells a batch process a gateway is in use (BigLock)
       if running.nonEmpty then BigLock.beat()
-      if current != null then try BigLock.publish(mlx(_root_.mlx.Mlx.activeMemory)) catch case _: Exception => ()
       // the room shrank while requests ran (fitMemory runs only when a request arrives and nothing runs): fitted at
       // the first quiet second, no request needed — 64 hot experts of a 35 GB model on a 36 GB machine leave the room
       // to nobody, and the next two requests page each other (2026-12-04)
@@ -464,11 +459,17 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
             free()
             // the heap given back too: Scala Native's GC never returns it (a model's load leaves ~0.5 GB), so the
             // service process exits and launchd starts it afresh (~10 MB), with no model — only under launchd
+            // — and not while Weft's models (in this process) are generating or were asked lately: the clock above is
+            // the gateway's own model's, and every request of a `weft/` model passes it by (2026-12-13: a restart
+            // killed four generations of the orchestra; its clients waited them out)
             if Switching.recycles then
-              Switching.markIdle(model)
-              System.err.println("[Info] restarting afresh to give the memory back")
-              System.err.flush()
-              System.exit(0)
+              if Weft.busy(after * 60L * 1000 * 1000 * 1000) then
+                System.err.println("[Info] not restarting: a Weft model is in use")
+              else
+                Switching.markIdle(model)
+                System.err.println("[Info] restarting afresh to give the memory back")
+                System.err.flush()
+                System.exit(0)
         }
   , "okay-mlx-idle")
   idle.setDaemon(true)
@@ -639,7 +640,7 @@ object Switching:
    * and the first message: an agent resends them, and no other session of the agent has the same) */
   def sessionKey(client: String, ask: Ask): String =
     // the whole head, not its 32-bit hash: a collision would cancel a live generation of another session
-    s"$client:${ask.messages.take(2).map(_.toString.take(4000)).mkString("\u0000")}"
+    s"$client:${ask.messages.take(2).map(_.toString).mkString("\u0000")}"
 
   /** OKAY_MLX_GUESTS=0: a request for another model always takes the place of the one loaded (no guest beside it) */
   def guestsOff: Boolean = sys.env.get("OKAY_MLX_GUESTS").contains("0")
