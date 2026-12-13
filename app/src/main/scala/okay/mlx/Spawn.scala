@@ -59,7 +59,7 @@ object Spawn:
           val parts = java.nio.file.Files.readString(f).trim.split('\t')
           if port.isEmpty || parts.length < 3 || !alive(parts(0)) || !answers(port.get) then java.nio.file.Files.deleteIfExists(f)
           else
-            children(port.get) = Child(parts(1), port.get, parts(0), 1, parts(2).toLong)
+            children(port.get) = Child(parts(1), port.get, parts(0), parts.lift(3).flatMap(_.toIntOption).filter(_ > 0).getOrElse(1), parts(2).toLong)
             System.err.println(s"[Info] adopted ${parts(1)} on ${port.get}")
         }
     catch case e: Exception => System.err.println(s"[Warn] adopting children: ${e.getMessage}")
@@ -92,6 +92,14 @@ object Spawn:
       finally s.close()
     catch case _: Exception => false
 
+  /** the registry file of a child: pid, model, start, users - a gateway that restarts adopts the children WITH their count (a count
+   * reset to one let the first of two clients to leave stop a child the other still used) */
+  private def save(c: Child): Unit =
+    try
+      java.nio.file.Files.createDirectories(registry)
+      java.nio.file.Files.writeString(registry.resolve(c.port.toString), s"${c.pid}\t${c.model}\t${c.started}\t${c.users}")
+    catch case e: Exception => System.err.println(s"[Warn] registry: ${e.getMessage}")
+
   private def reap(): Unit = children.filterInPlace { (port, c) =>
     val up = alive(c.pid)
     if !up then java.nio.file.Files.deleteIfExists(registry.resolve(port.toString))
@@ -102,7 +110,7 @@ object Spawn:
   def spawn(model: String, ttl: Option[Long] = None): Either[(Int, String), (Child, Boolean)] = synchronized {
     reap()
     children.values.find(_.model == model) match
-      case Some(c) => c.users += 1; Right((c, true))
+      case Some(c) => c.users += 1; save(c); Right((c, true))
       case None =>
         val bytes = Models.snapshot(model).map(Memory.bytes).getOrElse(Long.MaxValue)
         val room = Memory.room
@@ -140,8 +148,7 @@ object Spawn:
           else
             val c = Child(model, port, pid, 1, System.currentTimeMillis())
             children(port) = c
-            java.nio.file.Files.createDirectories(registry)
-            java.nio.file.Files.writeString(registry.resolve(port.toString), s"$pid\t$model\t${c.started}")
+            save(c)
             System.err.println(s"[Info] spawned $model on $port")
             Right((c, false))
   }
@@ -154,6 +161,7 @@ object Spawn:
         if c.users <= 0 then
           children.remove(port); sh(s"kill ${c.pid}"); java.nio.file.Files.deleteIfExists(registry.resolve(port.toString))
           System.err.println(s"[Info] released ${c.model} on $port: stopped")
+        else save(c)
         Right(math.max(0, c.users))
   }
 
