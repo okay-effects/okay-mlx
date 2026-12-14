@@ -5,8 +5,9 @@ import weft.graph.ProgGrammar
 /** THE GRAMMARS AS DECODE PORTS, without a model: a vocabulary of single characters, a valid text walked character
  * by character - each must be allowed, and only a stop token may end it. */
 class PlanPortSuite extends munit.FunSuite:
-  private val plan = """{"nodes":[{"id":"a","kind":"derive","how":"model","deps":[],"schema":"text","goal":"abc"},""" +
-    """{"id":"b","kind":"answer","how":"pick","deps":["a"],"schema":"text","goal":""}]}"""
+  private val plan = """{"nodes":[{"id":"r1","kind":"derive","how":"calc","deps":[],"schema":"number","goal":"1+2"},""" +
+    """{"id":"r2","kind":"derive","how":"calc","deps":[],"schema":"number","goal":"3*1"},""" +
+    """{"id":"ans","kind":"answer","how":"vote","deps":["r1","r2"],"schema":"number","goal":""}]}"""
   private val chars = plan.distinct.sorted.toVector
   private val stop = chars.size + 7
   private val text: Int => String = id => if id < chars.size then chars(id).toString else "<stop>"
@@ -72,5 +73,22 @@ class PlanPortSuite extends munit.FunSuite:
   test("the name selects the grammar, and an unknown name none") {
     assert(PlanPort.start("plan").isDefined)
     assert(PlanPort.start("prog").isDefined)
+    assert(PlanPort.start("options", "yes,no").isDefined)
+    assert(PlanPort.start("options", "").isEmpty, "no option, no grammar")
     assert(PlanPort.start("rules").isEmpty)
+  }
+
+  test("a reader's port allows only its options") {
+    val cs = "yesnoq".distinct.sorted.toVector
+    val end = cs.size + 3
+    val t: Int => String = i => if i < cs.size then cs(i).toString else "<stop>"
+    def ix(c: Char): Int = cs.indexOf(c)
+    val port = new PlanPort(t, cs.size, Set(end), PlanPort.start("options", "yes,no").get)
+    assert(!port.done, "an empty text is no option")
+    assert(!port.allowed.get.toSet.contains(end))
+    assert(!port.allowed.get.toSet.contains(ix('q')), "no token for a character no option has")
+    for c <- "yes" do { assert(port.allowed.get.toSet.contains(ix(c)), s"refused `$c`"); port.took(ix(c)) }
+    assert(port.done)
+    assert(port.allowed.get.toSet.contains(end))
+    assert(!port.allowed.get.toSet.contains(ix('n')), "yes is a whole option")
   }
