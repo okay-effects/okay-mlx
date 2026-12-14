@@ -302,5 +302,5 @@ class LessonsSuite extends munit.FunSuite:
     val cs = Lessons.decodeConstraints(vocab)
     assertEquals(cs.length, 1)  // only L1's
     cs.head match
-      case ForbiddenTokens("L1", ids) => assertEquals(ids, Set(5))
-      case other => fail(s"expected ForbiddenTokens, got $other")
+      case ForbiddenSequence("L1", ids) => assertEquals(ids, Vector(5))
+      case other => fail(s"expected ForbiddenSequence, got $other")

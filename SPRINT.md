@@ -49,12 +49,20 @@ lessons and the wiring in okay-mlx. Spec: `specs/decode-port-lessons.md`. Stages
   `allowed` returns the tokens not forbidden. `Vocab` trait abstracts the tokenizer for testing. Done when: a suite
   (no model) covers the port's logic.
   OUTCOME 2026-12-11: LessonPortSuite 8/8. Committed bf1e5c4.
-- [ ] **D2 — constraints field in lessons**: `Lesson` gains a `constraints: Vector[LessonConstraint]` field;
+- [x] **D2 — constraints field in lessons**: `Lesson` gains a `constraints` field;
   `lessons_add` accepts a `constraints` field (JSON). Backward compatible. Done when: a suite covers adding a lesson
   with constraints, reading it back.
-- [ ] **D3 — wiring in Mlx.scala**: when a request arrives, read `Lessons.applicable`, build constraints, create
+  OUTCOME 2026-12-11: Lessons. constraints kept on add/refine/merge (an add without them keeps the old). Commit cb73cfe.
+- [x] **D3 — wiring in Mlx.scala**: when a request arrives, read `Lessons.applicable`, build constraints, create
   `LessonPort`, pass to `Session`. Done when: a live test on Qwen4 shows the constraint works.
-- [ ] **D4 — measurement and refinement**: measure effect, refine if needed, document the workflow.
+  OUTCOME 2026-12-11/12: `Ports.both` composes the lesson mask with a grammar or a quote (044b79a); measured live on a
+  Qwen3-4B test gateway :8095 (Qwen4 was not free), spec's D4 section: the forbidden token is gone, the sentence
+  still coherent.
+- [x] **D4 — measurement and refinement**: measure effect, refine if needed, document the workflow.
+  OUTCOME 2026-12-14: the refinement done - `forbidden_text` is the whole token sequence and `forbidden_sequence
+  {tokens}` the explicit form; `LessonPort` keeps the last tokens and blocks only the one completing a sequence, so a
+  word spelled in pieces ("Ban"+"ana") is stopped (the first-token mask was not). LessonPortSuite 12/12,
+  LessonsSuite, EventsSuite green.
 
 ## Now: lesson revision (opened 2026-12-10, the owner: "lessons must be revisable by results too")
 

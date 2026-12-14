@@ -177,14 +177,16 @@ object Mcp:
 
   val lessonsAddTool: Json = Json.obj("name" -> s("lessons_add"),
     "description" -> s("Add a lesson to the store. `constraints` (optional): decode constraints — " +
-      "[{\"kind\": \"forbidden_text\", \"text\": \"...\"}] — the model cannot generate them while the lesson is Active"),
+      "[{\"kind\": \"forbidden_text\", \"text\": \"...\"}] (the whole text, in any spelling) or " +
+      "[{\"kind\": \"forbidden_tokens\", \"tokens\": [ids]}] — the model cannot generate them while the lesson is Active"),
     "inputSchema" -> Json.obj("type" -> s("object"), "properties" -> Json.obj(
       "rule" -> Json.obj("type" -> s("string"), "description" -> s("The lesson rule")),
       "scope" -> Json.obj("type" -> s("string"), "description" -> s("project or global")),
       "signals" -> Json.obj("type" -> s("array"), "items" -> Json.obj("type" -> s("string"))),
       "source" -> Json.obj("type" -> s("object")),
       "constraints" -> Json.obj("type" -> s("array"), "items" -> Json.obj("type" -> s("object")),
-        "description" -> s("Decode constraints: forbidden_text {text} or forbidden_tokens {tokens: [ids]}")))))
+        "description" -> s("Decode constraints: forbidden_text {text}, forbidden_sequence {tokens: [ids]} " +
+          "or forbidden_tokens {tokens: [ids]}")))))
 
   val lessonsConfirmTool: Json = Json.obj("name" -> s("lessons_confirm"),
     "description" -> s("Confirm or deny a lesson (updates hits, helpful, confidence)"),

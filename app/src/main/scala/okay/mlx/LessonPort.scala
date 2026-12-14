@@ -15,47 +15,63 @@ object Vocab:
 
 /** A decode port that turns lessons into constraints on generation (specs/decode-port-lessons.md).
  *
- * Takes a list of constraints (forbidden tokens), and `allowed` returns the tokens the next pick may take: the
- * intersection of all constraints' allowed tokens. `took` updates the state for sequential constraints (future).
+ * Takes a list of constraints - forbidden tokens, and forbidden token SEQUENCES - and `allowed` returns the tokens the
+ * next pick may take: every token no single-token constraint forbids and none that would complete a forbidden
+ * sequence. `took` keeps the last tokens, so a word the model writes in pieces ("Ban" + "ana") is stopped at the piece
+ * that would complete it (the first-token-only mask did not stop it).
  *
- * For now: only `ForbiddenTokens` (a set of token ids that cannot be generated). The port masks the logits by
- * setting forbidden tokens to −∞ (mlx-scala's `masked` does this).
- *
- * A constraint is built from a lesson's text (e.g. "forbid class" → tokenize "class" → forbid the first token).
- * The vocab is per model (`Vocab(chat.tokenizer)`), so the port is built with the right one.
- */
+ * The port masks the logits by setting forbidden tokens to −∞ (mlx-scala's `masked` does this). The vocab is per model
+ * (`Vocab(chat.tokenizer)`), so the port is built with the right one. */
 final class LessonPort(constraints: Vector[LessonConstraint], vocab: Vocab) extends Port:
-  /** the tokens forbidden by all constraints (intersection of allowed = complement of union of forbidden) */
-  private val forbidden: Set[Int] = constraints.flatMap {
-    case ForbiddenTokens(_, tokenIds) => tokenIds
-  }.toSet
+  /** the tokens forbidden by single-token constraints */
+  private val forbidden: Set[Int] = constraints.collect { case ForbiddenTokens(_, tokenIds) => tokenIds }.flatten.toSet
+
+  /** the forbidden sequences, each at least one token */
+  private val sequences: Vector[Vector[Int]] =
+    constraints.collect { case ForbiddenSequence(_, tokenIds) if tokenIds.nonEmpty => tokenIds }
+
+  /** how many tokens back a sequence can look */
+  private val keep: Int = if sequences.isEmpty then 0 else sequences.map(_.length - 1).max
+
+  /** the tokens taken lately: of them a sequence's prefix may be completed */
+  private var history: Vector[Int] = Vector.empty
+
+  /** the tokens that would complete a forbidden sequence after the history */
+  private var blocked: Set[Int] = Set.empty
+  private def update(): Unit =
+    blocked = sequences.collect { case s if history.takeRight(s.length - 1) == s.dropRight(1) => s.last }.toSet
+  update()
 
   /** the vocabulary size (from the vocab) */
   private val vocabSize: Int = vocab.size
 
   def allowed: Option[Array[Int]] =
-    if forbidden.isEmpty then None  // no constraints: any token
+    if forbidden.isEmpty && blocked.isEmpty then None  // nothing forbidden now: any token
     else
       // all tokens except the forbidden ones
-      val allowed = (0 until vocabSize).filterNot(forbidden).toArray
+      val allowed = (0 until vocabSize).filterNot(t => forbidden.contains(t) || blocked.contains(t)).toArray
       Some(allowed)
 
   /** a token's yes/no without listing the vocabulary (a list of 150k ids a token) */
-  override def check: Option[Int => Boolean] = Some(t => !forbidden.contains(t))
+  override def check: Option[Int => Boolean] = Some(t => !forbidden.contains(t) && !blocked.contains(t))
 
   def took(token: Int): Unit =
-    // for now: no state tracking (single-token constraints). Future: sequential constraints.
-    ()
+    if keep > 0 then
+      history = (history :+ token).takeRight(keep)
+      update()
 
-/** A constraint on generation: a set of token ids that cannot be generated.
+/** A constraint on generation: token ids that cannot be generated, or a sequence of them that cannot appear.
  *
- * Built from a lesson's text: tokenize the forbidden text, take the first token (or the whole sequence, future).
- * The vocab is per model, so the constraint is built with the right one.
+ * Built from a lesson's text: tokenize the forbidden text - the whole sequence for `forbidden_text`, the ids as given
+ * for the others. The vocab is per model, so the constraint is built with the right one.
  */
 sealed trait LessonConstraint:
   def lessonId: String
 
 final case class ForbiddenTokens(lessonId: String, tokenIds: Set[Int]) extends LessonConstraint
+
+/** a token sequence that may not be generated, in order (the model may write its first tokens, not the whole) */
+final case class ForbiddenSequence(lessonId: String, tokenIds: Vector[Int]) extends LessonConstraint
 
 object LessonConstraint:
   /** parse a constraint from JSON (the `constraints` field of a lesson). `lessonId`: the lesson's id, injected by
@@ -67,12 +83,11 @@ object LessonConstraint:
       case "forbidden_tokens" =>
         val tokenIds = j.field("tokens").map(_.list.map(_.int).toSet).getOrElse(Set.empty[Int])
         ForbiddenTokens(id, tokenIds)
+      case "forbidden_sequence" =>
+        ForbiddenSequence(id, j.field("tokens").map(_.list.map(_.int).toVector).getOrElse(Vector.empty))
       case "forbidden_text" =>
-        // tokenize the text, forbid the first token
-        val text = j.field("text").map(_.string).getOrElse("")
-        val tokens = vocab.encode(text)
-        val firstToken = if tokens.nonEmpty then Set(tokens.head) else Set.empty[Int]
-        ForbiddenTokens(id, firstToken)
+        // the whole text, so the model cannot spell the word in pieces
+        ForbiddenSequence(id, vocab.encode(j.field("text").map(_.string).getOrElse("")).toVector)
       case _ =>
         // unknown kind: no constraint
         ForbiddenTokens(id, Set.empty[Int])
