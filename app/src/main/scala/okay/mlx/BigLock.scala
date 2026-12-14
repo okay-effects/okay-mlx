@@ -38,7 +38,18 @@ object BigLock:
   /** the OTHER live processes holding `label` (a model's directory) in the lock file, lines "pid [role] label": the
    * model's weights are mapped files whose pages they share, so a second gateway on the same model must not copy
    * experts into buffers of its own (each copy is memory the first one's pages then lack) */
-  def coHolders(label: String): Int =
+  /** forget the cached peers and co-holders (tests change the files under it) */
+  def invalidate(): Unit = synchronized { peersAt = 0L; coAt = 0L }
+  private var coAt = 0L
+  private var coLabel = ""
+  private var coSeen = 0
+  /** cached for 5 s: each live line costs a `ps` */
+  def coHolders(label: String): Int = synchronized {
+    val now = System.currentTimeMillis()
+    if label != coLabel || now - coAt >= 5000 then { coSeen = readCoHolders(label); coLabel = label; coAt = now }
+    coSeen
+  }
+  private def readCoHolders(label: String): Int =
     try
       Files.readString(lockFile).linesIterator.map(_.trim).filter(_.nonEmpty).count { l =>
         val parts = l.split(" ", 3)
@@ -123,7 +134,7 @@ object BigLock:
             val p = n.stripPrefix("gateway-").stripSuffix(".active").toLongOption
             val parts = try Files.readString(f).trim.split(" ", 5) catch case _: Exception => Array.empty[String]
             p.exists(_ != pid) && parts.length >= 2 && parts(1) == "normal" &&
-              parts(0).toLongOption.exists(t => System.currentTimeMillis() - t < fresh) && p.exists(alive)
+              parts(0).toLongOption.exists(t => System.currentTimeMillis() - t < fresh)
           }
         }
       finally files.close()
@@ -144,7 +155,14 @@ object BigLock:
   // steps are never held); a normal-priority gateway waits briefly then goes on, a low-priority one gives up with an
   // error saying why.
   final case class Peer(pid: Long, low: Boolean, nonWeight: Long, weights: Long, label: String)
-  def peers(): Vector[Peer] =
+  private var peersAt = 0L
+  private var peersSeen = Vector.empty[Peer]
+  def peers(): Vector[Peer] = synchronized {
+    val now = System.currentTimeMillis()
+    if now - peersAt >= 1000 then { peersSeen = readPeers(); peersAt = now }
+    peersSeen
+  }
+  private def readPeers(): Vector[Peer] =
     try
       val files = java.nio.file.Files.list(lockFile.getParent)
       try
@@ -154,11 +172,13 @@ object BigLock:
           else
             val p = n.stripPrefix("gateway-").stripSuffix(".active").toLongOption
             val parts = try Files.readString(f).trim.split(" ", 5) catch case _: Exception => Array.empty[String]
-            // a file of a process that is gone (or older than a day: a reused pid) is removed, not left to pile up
-            if p.exists(q => q != pid && !alive(q)) || Files.getLastModifiedTime(f).toMillis < System.currentTimeMillis() - 86_400_000L then
+            // alive = the file was written lately (a gateway with a model rewrites it at least every 30 s): NO process is
+            // started to ask (a `ps` per file per prompt chunk exhausted the Scala Native heap); a long-dead one is removed
+            val age = System.currentTimeMillis() - Files.getLastModifiedTime(f).toMillis
+            if age > 600_000L then
               try Files.deleteIfExists(f) catch case _: Exception => ()
               None
-            else if p.exists(q => q != pid && alive(q)) && parts.length == 5 then
+            else if p.exists(_ != pid) && age < 120_000L && parts.length == 5 then
               Some(Peer(p.get, parts(1) == "low", parts(2).toLongOption.getOrElse(0L), parts(3).toLongOption.getOrElse(0L), parts(4)))
             else None
         }.toVector

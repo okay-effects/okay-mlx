@@ -38,8 +38,8 @@ class BigLockSuite extends munit.FunSuite:
     val other = new ProcessBuilder("/bin/sleep", "60").start()
     try
       Files.writeString(lock, s"${other.pid} interactive /m/a\n${BigLock.pid} interactive /m/a\n999999 interactive /m/a\n")
-      assertEquals(BigLock.coHolders("/m/a"), 1)
-      assertEquals(BigLock.coHolders("/m/b"), 0)
+      BigLock.invalidate(); assertEquals(BigLock.coHolders("/m/a"), 1)
+      BigLock.invalidate(); assertEquals(BigLock.coHolders("/m/b"), 0)
     finally other.destroy()
 
   test("a low-priority gateway waits for a busy normal peer; a normal one, an idle peer or a stale one do not hold it"):
@@ -64,19 +64,27 @@ class BigLockSuite extends munit.FunSuite:
     val peer = new ProcessBuilder("/bin/sleep", "60").start()
     try
       BigLock.own("/m/a", 20_000_000_000L, 20_000_000_000L)
-      assertEquals(BigLock.allowance(), None, "no peer: no limit")
+      BigLock.invalidate(); assertEquals(BigLock.allowance(), None, "no peer: no limit")
       val file = dir.resolve(s"gateway-${peer.pid}.active")
       def peerUses(gb: Long) = Files.writeString(file, s"${System.currentTimeMillis()} normal ${gb * 1_000_000_000L} 20000000000 /m/a")
       peerUses(1)
+      BigLock.invalidate()
       val some = BigLock.allowance()
       assert(some.isDefined, "a peer on the same model: limited")
       val pool = some.get
       // a peer taking more leaves less; the guaranteed half stays
       peerUses(3)
+      BigLock.invalidate()
       val less = BigLock.allowance().get
       assert(less <= pool, s"$less > $pool")
       peerUses(100)
+      BigLock.invalidate()
       assertEquals(BigLock.allowance().get, BigLock.allowance().get)
+      // asking is cheap: no process is started (a `ps` per call once exhausted the gateway's heap)
+      val t0 = System.nanoTime()
+      for _ <- 0 until 20000 do { BigLock.allowance(); BigLock.coHolders("/m/a") }
+      assert((System.nanoTime() - t0) / 1e9 < 2.0, "20000 asks took too long: a process per ask?")
       BigLock.disown()
+      BigLock.invalidate()
       assertEquals(BigLock.allowance(), None, "no model: no limit")
     finally { BigLock.disown(); peer.destroy() }
