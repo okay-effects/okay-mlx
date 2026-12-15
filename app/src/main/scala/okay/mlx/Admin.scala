@@ -200,7 +200,7 @@ object Admin:
       ("okay_mlx_prefix_disk_bytes", "prefix snapshots on disk", st.cache.fold(0.0)(_.diskBytes.toDouble)),
       ("okay_mlx_prefix_disk_entries", "prefix files on disk", st.cache.fold(0.0)(_.diskEntries.toDouble))))
 
-  /** MLX's active memory by part (`Memory.parts`), with its buffer cache and peak and the process's heap */
+  /** MLX's active memory by part (`Memory.parts`), with its buffer cache and peak (the heap: `footprint`, Untagged) */
   private def memoryParts(st: Switching.State): Json =
     if st.held < 0 || st.loaded.isEmpty then Json.Null
     else
@@ -208,12 +208,10 @@ object Admin:
       val tokens = st.going.map(g => math.max(g.prompt, g.prefillDone).toLong + g.tokens).sum
       val p = Memory.parts(st.held, if MlxBackend.mapped then l.bytes else 0L, st.hot,
         st.cache.fold(0L)(_.memoryBytes), tokens)
-      val rt = Runtime.getRuntime
       Json.obj("weights_mapped_bytes" -> n(p.weights), "hot_copies_bytes" -> n(p.hot),
         "prefixes_bytes" -> n(p.prefixes), "contexts_estimated_bytes" -> n(p.contexts),
         "context_tokens" -> n(tokens), "other_bytes" -> n(p.other),
-        "mlx_cache_bytes" -> n(_root_.mlx.Mlx.cacheMemory), "mlx_peak_bytes" -> n(_root_.mlx.Mlx.peakMemory),
-        "heap_bytes" -> n(rt.totalMemory()), "heap_used_bytes" -> n(rt.totalMemory() - rt.freeMemory()))
+        "mlx_cache_bytes" -> n(_root_.mlx.Mlx.cacheMemory), "mlx_peak_bytes" -> n(_root_.mlx.Mlx.peakMemory))
 
   def status(sw: Switching): Json =
     val st = sw.state
