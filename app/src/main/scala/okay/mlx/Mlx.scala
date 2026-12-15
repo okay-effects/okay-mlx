@@ -206,6 +206,17 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     private val session = Session(model, tokens, ask.maxTokens, chat.stops, prefixes, marks,
       sampling(ask), if alone then guesses else 0, port = port, anchors = chat.anchors,
       drafts = if alone then drafts else 0, batch = batch)
+    // TWINS: the same prompt asked while another request is still reading it (`n` answers, a retry) is read once -
+    // the first (the leader) keeps the state of all but the last token, the others wait for it and restore it
+    private val twinKey = MlxBackend.TwinKey(adapterNow, tokens)
+    private val twinGate: java.util.concurrent.CountDownLatch | Null =
+      if !MlxBackend.twins then null else MlxBackend.leaders.putIfAbsent(twinKey, java.util.concurrent.CountDownLatch(1))
+    private val leader = MlxBackend.twins && twinGate == null
+    if leader then session.shareEnd = true
+    private def leaderDone(): Unit =
+      if leader then
+        val g = MlxBackend.leaders.remove(twinKey)
+        if g != null then g.countDown()
     private val stream = chat.tokenizer.Stream()
     private val sb = new StringBuilder
     // THE PROMPT IN CHUNKS, each its own task on the MLX thread: other requests' tokens run between them (a long
@@ -220,6 +231,10 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     private val chunker = Chunker(MlxBackend.minChunk, Session.chunk)
     def next(): Option[String] =
       if !prefilled then
+        // a follower: no reading of its own while its leader reads the same prompt (a leader gone releases it)
+        if twinGate != null then
+          val until = System.nanoTime() + MlxBackend.twinWaitSeconds * 1_000_000_000L
+          while !cancelled && twinGate.nn.getCount > 0 && System.nanoTime() < until do twinGate.nn.await(50, java.util.concurrent.TimeUnit.MILLISECONDS)
         var more = true
         while more && !cancelled do
           BigLock.yieldToPeer()
@@ -238,6 +253,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
           if MlxBackend.trace then System.err.println(f"[Trace] chunk $use tokens: $ms%.0f ms (at ${session.prefillAt})")
           if more then chunker.took(use, ms, target, latency = shared)
         prefilled = true
+        leaderDone()
         if !cancelled then deciding = mlx.decoders.incrementAndGet() > 0
       if cancelled then return None
       mlx(session.next().map { t =>
@@ -254,6 +270,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     private val closed = MlxBackend.Once()
     def close(): Unit = mlx {
       closed {
+        leaderDone()
         if deciding then { deciding = false; mlx.decoders.decrementAndGet() }
         session.close()
         live -= 1
@@ -269,6 +286,17 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     })
 
 object MlxBackend:
+  /** OKAY_MLX_TWINS=0: identical prompts read together are each read (as before) */
+  def twins: Boolean = !sys.env.get("OKAY_MLX_TWINS").contains("0")
+  def twinWaitSeconds: Long = sys.env.get("OKAY_MLX_TWIN_WAIT").flatMap(_.toLongOption).getOrElse(600L)
+  final class TwinKey(val adapter: Any, val tokens: Array[Int]):
+    override def hashCode: Int = java.util.Arrays.hashCode(tokens) * 31 + adapter.hashCode
+    override def equals(o: Any): Boolean = o match
+      case k: TwinKey => k.adapter == adapter && java.util.Arrays.equals(k.tokens, tokens)
+      case _ => false
+  /** the prompts being read now: the first of each is its leader; the gate opens when its reading is done */
+  val leaders = java.util.concurrent.ConcurrentHashMap[TwinKey, java.util.concurrent.CountDownLatch]()
+
   /** OKAY_MLX_HOT_DRAFTS=1: the model's own drafts also on hot experts (a pass of several tokens picking more experts than
    * the slots runs on the mapped full tensors) — for measuring; off by default */
   def hotDrafts: Boolean = sys.env.get("OKAY_MLX_HOT_DRAFTS").contains("1")
