@@ -101,7 +101,9 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       // back from the disk for 240 s, its decode 0.4 tok/s; 32 hot (10.6 GB) gave 32 tok/s (2026-12-04). Measured
       // after the load — the config says the file's size, not what the hot copy costs (oQ4e keeps them wider)
       if !asGuest && hotNow.isEmpty then
-        val held = mlx(_root_.mlx.Mlx.activeMemory)
+        // the hot copies alone: MLX counts the mapped weights in its active memory too
+        val mapped = !sys.env.get("OKAY_MLX_MMAP").contains("0")
+        val held = Memory.copies(mlx(_root_.mlx.Mlx.activeMemory), if mapped then Memory.bytes(dir) else 0L)
         if b.mixture && b.slots > 32 && Memory.tooHot(held, found) then
           System.err.println(f"[Warn] ${b.name}: ${b.slots} hot experts take ${held / 1e9}%.1f GB of the " +
             f"${found / 1e9}%.1f GB it found: 32, the pages of its own experts need the room")
@@ -238,6 +240,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         if reserve then
           guestUsed = System.nanoTime()
           running += r
+          if running.size > 1 then running.foreach(_.crowded = true)
         (g, r)
       case None =>
         val heavy = Memory.heavy(ask)
@@ -263,6 +266,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           used = System.nanoTime(); trimmed = false
           Option(Switching.token.get).foreach(t => t.attach(() => r.cancel()))
           running += r
+          if running.size > 1 then running.foreach(_.crowded = true)
         (current.nn, r)
   }
 
@@ -535,12 +539,14 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       // fitting model would be cut to hot experts at the first tick after it loaded
       // what the last generation measured, once: a hot set that pages its own experts decodes at 0.4 tok/s, and the
       // same measurement must not walk the ladder down again at the next tick
-      val judged = lastTiming.filter((t, at) => at > judgedAt && t.tokens >= 8)
+      // and only one that ran ALONE: in a batch of four each one's speed is a quarter of the steps (all35, 2026-12-15)
+      val judged = lastTiming.filter((t, at) => at > judgedAt && t.tokens >= 8 && !lastConcurrent)
       val speed = judged.map(_._1.decodePerSecond).getOrElse(0.0)
       // minus what the request about to run will hold itself: a 150k-token agent on a whole model paged (the weights
       // and 3.6 GB of KV did not fit beside the apps), the ladder is walked with that room, not the idle machine's
       val seen = math.max(0L, (if c.slots == 0 then room else realRoom) - extra)
-      val want = Memory.slotsWanted(c.slots, c.bytes, seen, p, System.nanoTime() - changed, speed)
+      val want = Memory.slotsWanted(c.slots, c.bytes, seen, p, System.nanoTime() - changed, speed,
+        free = { val f = Memory.free; if f < 0 then -1L else math.max(0L, f - extra) })
       // used once, moved or not: a middling decode (squeezed by a neighbour) must not hold the model from growing back
       // when the room returns — it only said "not slow, not fast"
       judged.foreach((_, at) => judgedAt = at)
@@ -552,7 +558,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           Metrics.slotMoves.incrementAndGet()
           changed = System.nanoTime()
           snapshot = snapshot.nn.copy(slots = c.slots)
-          System.err.println(f"[Warn] memory: room ${room / 1e9}%.1f GB for ${c.bytes / 1e9}%.1f, pressure $p" +
+          System.err.println(f"[Warn] memory: room ${room / 1e9}%.1f GB (free ${Memory.free / 1e9}%.1f) " +
+            f"for ${c.bytes / 1e9}%.1f, pressure $p" +
             (if judged.nonEmpty then f", last decode ${speed}%.1f tok/s" else "") + ": " +
             s"${c.name} " + (if want > 0 then s"on $want hot experts a layer" else "on all its experts") +
             f", in place (${(System.nanoTime() - t) / 1e9}%.1f s): MLX holds " +
@@ -580,6 +587,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     @volatile var last: Long = System.nanoTime()
     /** inside a step now (a prefill may take minutes): not silent */
     @volatile var inside = false
+    /** ran beside another generation at some point: its speed is the batch's, not a sign of paging */
+    @volatile var crowded = false
     @volatile var generation: Llm.Generation | Null = null
     def release(): Unit = Switching.this.synchronized {
       running -= this
@@ -628,12 +637,13 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       def timing: Timing = g.timing
       def byStop: Boolean = g.byStop
       def close(): Unit = closed {
-        try lastTiming = Some((g.timing, System.currentTimeMillis())) catch case _: Exception => ()
+        try { lastConcurrent = r.crowded; lastTiming = Some((g.timing, System.currentTimeMillis())) }
+        catch case _: Exception => ()
         try
           val t = g.timing
           if t.promptTokens > 0 then
             Metrics.finished(Metrics.Done(System.currentTimeMillis(), r.model, r.client, t.promptTokens, t.cachedTokens,
-              t.tokens, t.prefillNanos / 1000000, t.decodePerSecond))
+              t.tokens, t.prefillNanos / 1000000, t.decodePerSecond, t.decodeNanos / 1000000))
         catch case _: Exception => ()
         try g.close() finally r.release()
       }

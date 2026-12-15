@@ -172,6 +172,13 @@ class MemorySuite extends munit.FunSuite:
     assertEquals(Memory.slotsWanted(64, 20 * gb, 30 * gb, 1, 11 * minute), 0)
     assertEquals(Memory.slotsWanted(64, 20 * gb, 17 * gb, 1, 11 * minute), 64)   // not the rest of it and a reservation
     assertEquals(Memory.slotsWanted(64, 20 * gb, 30 * gb, 1, 5 * minute), 64)    // not ten minutes yet
+    // a step up must fit in what is FREE, not in a room that counts the model's own pages (all35, 2026-12-15: room
+    // 12.5 GB, MLX 33 of 36 GB held, the step to 64 swapped 5.3 of 6 GB)
+    assertEquals(Memory.slotsWanted(32, 224 * gb / 10, 12 * gb, 1, 30 * minute, speed = 21.0, free = 2 * gb), 32)
+    assertEquals(Memory.slotsWanted(32, 224 * gb / 10, 12 * gb, 1, 30 * minute, speed = 21.0, free = 8 * gb), 64)
+    assertEquals(Memory.slotsWanted(32, 224 * gb / 10, 12 * gb, 1, 30 * minute, speed = 21.0), 64) // free unknown
+    // what is free does not step it down: the room does
+    assertEquals(Memory.slotsWanted(64, 224 * gb / 10, 12 * gb, 1, 30 * minute, free = 0L), 64)
     // whole and no longer fitting: as the load rule says
     assertEquals(Memory.slotsWanted(0, 20 * gb, 17 * gb, 1, 0), 64)
     assertEquals(Memory.slotsWanted(0, 20 * gb, 4 * gb, 1, 0), 16)
@@ -199,6 +206,16 @@ class MemorySuite extends munit.FunSuite:
     // Qwen3.6-35B's 64: ~6 GB of 17 — kept, its own pages have the rest
     assert(!Memory.tooHot(6 * gb, 17 * gb))
     assert(!Memory.tooHot(0, 30 * gb))
+    // the hot copies alone: Qwen4 mapped held 26.2 GB on 64 hot for 22.4 of weights — 3.8 GB of copies, kept
+    val qwen4 = 224 * gb / 10
+    assertEquals(Memory.copies(262 * gb / 10, qwen4), 262 * gb / 10 - qwen4)
+    assert(!Memory.tooHot(Memory.copies(262 * gb / 10, qwen4), 26 * gb))
+    assert(Memory.tooHot(262 * gb / 10, 26 * gb)) // the whole active, as it was read: always "too hot"
+    assertEquals(Memory.copies(gb, qwen4), 0L)
+
+  test("what is free beside everyone's pages is read from the machine"):
+    val f = Memory.free
+    assert(f > 0 && f <= Ceiling.physical, f)
 
   test("the room for a generation: its own reservation and those of the ones running"):
     val reserve = 3 * gb

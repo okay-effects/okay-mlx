@@ -94,7 +94,9 @@ object Monitor:
       |const c=s.prefix_cache;fill($('cache'),c?[row('prefix cache memory',c.memory_entries+' · '+mb(c.memory_bytes)),
       |row('prefix cache disk',c.disk_entries+' · '+mb(c.disk_bytes))]:[]);
       |fill($('recent'),(s.recent||[]).slice(0,6).map(d=>row(new Date(d.at).toLocaleTimeString()+' '+d.client,
-      |d.prompt_tokens+' in ('+d.cached_tokens+' cached) · '+d.tokens+' out · '+d.decode_per_second+'/s')))}
+      |d.prompt_tokens+' in ('+d.cached_tokens+' cached) · '+(d.tokens<8
+      |?d.tokens+' out in '+((d.decode_ms||0)/1000).toFixed(1)+' s'
+      |:d.tokens+' out · '+d.decode_per_second+'/s'))))}
       |async function tick(){try{await Promise.all([history(),status()]);$('age').textContent='';$('age').className='k'}
       |catch(e){$('age').textContent='no answer';$('age').className='bad'}}
       |const post=(p,b)=>fetch(p,{method:'POST',body:JSON.stringify(b||{})}).then(r=>{if(!r.ok)alert('Read-only here: Cancel and Unload work on the machine itself');tick()});

@@ -19,6 +19,8 @@ struct Admin: Sendable {
         let prefill_ms: Int64
         let tokens: Int
         let decode_per_second: Double
+        // the decode's time (gateways from 2026-12-15): a short answer is shown by it, not by tokens a second
+        let decode_ms: Int64?
         let at: Int64
     }
 

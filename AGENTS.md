@@ -77,9 +77,14 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
 
 - `Memory.ladder` whole → 64 → 32 → 16 hot experts a layer; `slotsWanted` moves ONE step: down at once when the room
   free beside the model is under one generation's reservation, the pressure is critical, or the last real generation
-  decoded under `Memory.slow` (3 tok/s: a hot set paging its own experts, Qwen4 64 hot gave 0.4, 32 gave 28–35); up
-  after ten easy minutes with the room for it (`quiet`). `Memory.tooHot`: a hot set over half the room found at load
-  → 32. MTP drafts and guesses are off on hot experts (a pass of seven tokens wants ~56 experts a layer).
+  decoded under `Memory.slow` (3 tok/s: a hot set paging its own experts, Qwen4 64 hot gave 0.4, 32 gave 28–35) —
+  a generation that ran ALONE (`Running.crowded`: in a batch each one's speed is a share of the steps); up after ten
+  easy minutes with the step's room in what is FREE (`Memory.free`: free + speculative pages, not the file cache —
+  `Memory.room` counts the model's own resident weights, it read 12.2 GB while 0.1 GB was free and 4 GB swapped).
+  `Memory.tooHot`: the hot COPIES (`Memory.copies`: MLX's active less the mapped weights, which it counts) over half
+  the room found at load → 32. Qwen4 on the 36 GB machine loads on 64: with 4 requests at once 32 hot gave ~5 tok/s
+  each, 64 gave 14–21 (all35 orchestra run, 2026-12-15).
+  MTP drafts and guesses are off on hot experts (a pass of seven tokens wants ~56 experts a layer).
 - `OKAY_MLX_WIRED_LIMIT` (mlx-scala `Mlx.setWiredLimit`, okm_set_wired_limit): Metal's residency budget; "0" disables;
   unset leaves MLX's. Shown in /admin/status as `wired_limit_bytes`.
 - Channels (2026-12-09): `scripts/channels.sh` — STABLE (:8090, the service) and NEXT (:8091, small model, unloads idle) run from
@@ -110,8 +115,7 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
 - Qwen4 has HOT EXPERTS now (mlx-scala `Qwen4` + `ExpertCache`, as Qwen3.5/3.6): before, `Qwen4Load` ignored the slots, a
   "hot" Qwen4 was the whole model reloaded (cache lost) and the ladder was a no-op. Measured (M4 Max 36 GB, one story prompt):
   whole 38 tok/s, RSS 17 GB; 128 hot 22 tok/s 10.6 GB; 64 hot 25.6 tok/s 7 GB; 32 hot 24 tok/s 4.5 GB; 16 hot 21 tok/s 3.5 GB.
-  `reslot` is in place (no reload). `Switching.load`'s `tooHot` still takes a mapped model's active bytes (the mapped
-  file counts) for a resident set, so a Qwen4 load lands on 32 — fine, the speed is the same as 64.
+  `reslot` is in place (no reload). One request alone decodes alike on 32 and 64; a batch of several needs 64.
 
 ## Resident size (2026-12-08)
 
@@ -178,6 +182,9 @@ from scheduling. Prefill itself is 820 tok/s at any chunk size 256..2048 and una
   beats `~/.cache/mlx-scala/interactive.beat` at each request and while generating; a BATCH process (any other: the
   default role) is refused a big model while the beat is younger than `OKAY_BIG_INTERACTIVE_SECONDS` (600).
   `MLX_SCALA_BIG_WAIT_SECONDS=n` makes a batch job wait instead of fail. Run benchmarks that load Qwen4 as batch jobs.
+- A short answer (under 8 tokens, `Metrics.shortReply`) is shown by its decode time (`decode_ms` in /admin/status
+  `recent` and `last_generation`, the monitor, the desktop panel), not tokens a second: 5 tokens over 17 s in a batch
+  read as "0.3 tok/s" while the long answers beside them ran 15–21.
 - Measure with `bench/fairness.sh PORT MODEL DEPTH` (`A_TOKENS=1500`: A's length) on a QUIET machine (no other
   `okm.lib` JVM: `pgrep -f '[o]km.lib'`).
 

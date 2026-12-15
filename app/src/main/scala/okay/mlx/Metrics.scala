@@ -28,9 +28,13 @@ object Metrics:
   val keepAlives = counter("okay_mlx_keepalives_total", "keep-alive comments sent to quiet streams")
   val lightStays = counter("okay_mlx_light_stays_total", "light requests for another model served by the loaded one")
 
-  /** a finished generation: its prompt, what the cache gave, the tokens and decode speed — kept for the ring */
+  /** a finished generation: its prompt, what the cache gave, the tokens and decode speed and time — kept */
   final case class Done(at: Long, model: String, client: String, prompt: Int, cached: Int, tokens: Int,
-      prefillMs: Long, perSecond: Double)
+      prefillMs: Long, perSecond: Double, decodeMs: Long = 0L)
+
+  /** an answer this short says nothing by its tokens a second: 5 tokens over 17 s in a batch of four read as
+   * "0.3 tok/s" while the long ones beside it decoded at 15–21 (2026-12-15) — its time is what is shown */
+  val shortReply: Int = 8
   private val ring = mutable.ArrayDeque.empty[Done]
 
   def finished(d: Done): Unit =

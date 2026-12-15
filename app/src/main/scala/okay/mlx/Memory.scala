@@ -14,6 +14,26 @@ object Memory:
   /** the room a mapped model's pages have (the OS's file cache and what is free), bytes */
   def room: Long = _root_.mlx.Mlx.memoryRoom
 
+  /** what is FREE beside everyone's pages (free and speculative pages; not the file cache), bytes; -1: unknown. The
+   * room counts the file cache, and a mapped model's own resident weights are in it: Qwen4 on 32 hot read 12.5 GB of
+   * room with MLX holding 33 GB of 36 — the ladder grew to 64 on it and the machine swapped 5.3 of 6 GB (2026-12-15).
+   * A step UP is judged by this; read by `sysctl` at most every 5 s */
+  def free: Long =
+    val now = System.nanoTime()
+    val (at, v) = freeSeen
+    if now - at < 5_000_000_000L then v
+    else
+      val got = try
+        val p = ProcessBuilder("/usr/sbin/sysctl", "-n", "hw.pagesize", "vm.page_free_count",
+          "vm.page_speculative_count").redirectErrorStream(true).start()
+        val out = String(p.getInputStream.readAllBytes()).trim.split("\\s+").flatMap(_.toLongOption)
+        p.waitFor()
+        if out.length == 3 then out(0) * (out(1) + out(2)) else -1L
+      catch case _: Exception => -1L
+      freeSeen = (now, got)
+      got
+  @volatile private var freeSeen: (Long, Long) = (Long.MinValue / 2, -1L)
+
   /** the room a model loaded already has: what is free and its own memory (MLX's active, at most the model's size) —
    * its pages are its, not free; counted alone they read as a lack (Qwen3.6-35B whole: room 6–14 GB for 20.4 after
    * its first request, so it was reloaded with hot experts each time — its cache lost, its drafts off) */
@@ -67,15 +87,18 @@ object Memory:
    * generation said: the room gone — under one generation's reservation (the room here is what is FREE beside the model
    * already in memory, so a quarter of the model, the load rule's test, would call every ordinary moment of a 36 GB
    * machine a collapse) — (or pressure up, or a decode that crawled) → down at once; easy and fast for ten
-   * minutes → up; whole and no longer fitting → as the load rule says. `speed` 0: nothing measured yet */
+   * minutes → up; whole and no longer fitting → as the load rule says. `speed` 0: nothing measured yet. `free`: the
+   * memory free beside everyone's pages (`Memory.free`) — a step UP must fit in it, not in a room that counts the
+   * model's own pages; -1: unknown, the room as before */
   def slotsWanted(now: Int, bytes: Long, room: Long, pressure: Int, sinceNanos: Long,
-      speed: Double = 0.0): Int =
+      speed: Double = 0.0, free: Long = -1L): Int =
     if pressure >= 4 || room < reserve then down(now)
     // a slow decode steps down only where memory can be the reason: with the room there to grow into (a context of
     // 130k tokens decodes at 1–10 tok/s on a model whole in memory with 46 GB free: dropping its experts to 64 then
     // made it slower still) the slowness is the context's, not the pages'
     else if speed > 0 && speed < slow && !grown(now, bytes, room) then down(now)
-    else if pressure == 1 && (speed == 0 || speed >= fast) && sinceNanos > quiet && grown(now, bytes, room) then
+    else if pressure == 1 && (speed == 0 || speed >= fast) && sinceNanos > quiet &&
+        grown(now, bytes, if free >= 0 then free else room) then
       up(now)
     else if now == 0 then slotsFor(bytes, room, pressure)
     else now
@@ -110,10 +133,15 @@ object Memory:
     estimated(ask).toLong * sys.env.get("OKAY_MLX_KV_BYTES_PER_TOKEN").flatMap(_.toLongOption).getOrElse(24000L)
   def gateTokens: Int = sys.env.get("OKAY_MLX_GATE_TOKENS").flatMap(_.toIntOption).getOrElse(8000)
 
-  /** whether a hot set is too big to keep: more than half the room the model found — the rest is what its own
-   * experts' pages are read through (Qwen4: 64 hot take 21.1 GB of a 27 GB find; a 27k-token prompt then read from
+  /** whether a hot set is too big to keep: its copies more than half the room the model found — the rest is what its
+   * own experts' pages are read through (Qwen4: 64 hot take 21.1 GB of a 27 GB find; a 27k-token prompt then read from
    * the disk 240 s, decode 0.4 tok/s; 32 hot, 10.6 GB: 32 tok/s) */
   def tooHot(held: Long, found: Long): Boolean = held > found / 2
+
+  /** what a hot set's copies hold: MLX's active memory less the mapped weights, which it counts too (Qwen4 mapped:
+   * 26.2 GB active on 64 hot, 23.9 on 32, for 22.4 of weights — so the whole active read as "too hot" at every load
+   * and Qwen4 sat on 32, where 4 requests at once decoded at ~5 tok/s each against 14–21 on 64, 2026-12-15) */
+  def copies(held: Long, mappedBytes: Long): Long = math.max(0L, held - mappedBytes)
 
   /** a size set in gigabytes by a variable, else `default`; bytes */
   def gigabytes(variable: String, default: Double): Long =

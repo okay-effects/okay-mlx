@@ -342,8 +342,11 @@ struct ControlPanel: View {
                         }
                         stat("Generating", admin.running == 0 ? String(localized: "idle") : "\(admin.running)")
                         if let last = admin.last_generation {
-                            stat("Last answer", String(format: "%.0f tok/s · %d in (%d cached)",
-                                                       last.decode_per_second, last.prompt_tokens, last.cached_tokens))
+                            stat("Last answer", last.tokens < 8
+                                 ? String(format: "%d tokens in %.1f s · %d in (%d cached)", last.tokens,
+                                          Double(last.decode_ms ?? 0) / 1000, last.prompt_tokens, last.cached_tokens)
+                                 : String(format: "%.0f tok/s · %d in (%d cached)",
+                                          last.decode_per_second, last.prompt_tokens, last.cached_tokens))
                         }
                     }
                     if let cache = admin.prefix_cache {

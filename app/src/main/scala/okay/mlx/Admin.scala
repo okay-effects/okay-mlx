@@ -208,7 +208,8 @@ object Admin:
     val last = st.lastTiming.fold(Json.Null: Json) { (t, at) =>
       Json.obj("prompt_tokens" -> n(t.promptTokens), "cached_tokens" -> n(t.cachedTokens),
         "prefill_ms" -> n(t.prefillNanos / 1000000), "tokens" -> n(t.tokens),
-        "decode_per_second" -> Json.num(math.round(t.decodePerSecond * 10) / 10.0), "at" -> n(at)) }
+        "decode_per_second" -> Json.num(math.round(t.decodePerSecond * 10) / 10.0),
+        "decode_ms" -> n(t.decodeNanos / 1000000), "at" -> n(at)) }
     Json.obj("loaded" -> loaded, "last_model" -> s(st.last),
       "loading" -> st.loading.fold(Json.Null: Json)(s), "switching" -> Json.Bool(st.switching),
       "running" -> n(st.going.size), "generations" -> Json.Arr(st.going.map(g => Json.obj("model" -> s(g.model),
@@ -224,7 +225,8 @@ object Admin:
         "port" -> n(port), "running" -> n(active), "since" -> n(since)))),
       "recent" -> Json.Arr(Metrics.recent.reverse.take(20).map(d => Json.obj("at" -> n(d.at), "model" -> s(d.model),
         "client" -> s(d.client), "prompt_tokens" -> n(d.prompt), "cached_tokens" -> n(d.cached), "tokens" -> n(d.tokens),
-        "prefill_ms" -> n(d.prefillMs), "decode_per_second" -> Json.num(math.round(d.perSecond * 10) / 10.0)))),
+        "prefill_ms" -> n(d.prefillMs), "decode_per_second" -> Json.num(math.round(d.perSecond * 10) / 10.0),
+        "decode_ms" -> n(d.decodeMs)))),
       "prefix_cache" -> st.cache.fold(Json.Null: Json)(c => Json.obj("memory_entries" -> n(c.memoryEntries),
         "memory_bytes" -> n(c.memoryBytes), "disk_entries" -> n(c.diskEntries), "disk_bytes" -> n(c.diskBytes))),
       "mlx_active_bytes" -> n(st.held), "idle_seconds" -> n(st.idleSeconds),

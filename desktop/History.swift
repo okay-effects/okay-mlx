@@ -77,7 +77,8 @@ final class UsageHistory: ObservableObject {
         let going = admin?.generations?.map(\.per_second).filter { $0 > 0 }
         let speed: Double? = if let going, !going.isEmpty { going.reduce(0, +) } else {
             admin?.last_generation.flatMap { g in
-                now.timeIntervalSince1970 * 1000 - Double(g.at) < Self.interval * 1000 ? g.decode_per_second : nil
+                g.tokens >= 8 && now.timeIntervalSince1970 * 1000 - Double(g.at) < Self.interval * 1000
+                    ? g.decode_per_second : nil
             }
         }
         let sample = UsageSample(
