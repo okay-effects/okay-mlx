@@ -200,6 +200,21 @@ object Admin:
       ("okay_mlx_prefix_disk_bytes", "prefix snapshots on disk", st.cache.fold(0.0)(_.diskBytes.toDouble)),
       ("okay_mlx_prefix_disk_entries", "prefix files on disk", st.cache.fold(0.0)(_.diskEntries.toDouble))))
 
+  /** MLX's active memory by part (`Memory.parts`), with its buffer cache and peak and the process's heap */
+  private def memoryParts(st: Switching.State): Json =
+    if st.held < 0 || st.loaded.isEmpty then Json.Null
+    else
+      val l = st.loaded.get
+      val tokens = st.going.map(g => math.max(g.prompt, g.prefillDone).toLong + g.tokens).sum
+      val p = Memory.parts(st.held, if MlxBackend.mapped then l.bytes else 0L, st.hot,
+        st.cache.fold(0L)(_.memoryBytes), tokens)
+      val rt = Runtime.getRuntime
+      Json.obj("weights_mapped_bytes" -> n(p.weights), "hot_copies_bytes" -> n(p.hot),
+        "prefixes_bytes" -> n(p.prefixes), "contexts_estimated_bytes" -> n(p.contexts),
+        "context_tokens" -> n(tokens), "other_bytes" -> n(p.other),
+        "mlx_cache_bytes" -> n(_root_.mlx.Mlx.cacheMemory), "mlx_peak_bytes" -> n(_root_.mlx.Mlx.peakMemory),
+        "heap_bytes" -> n(rt.totalMemory()), "heap_used_bytes" -> n(rt.totalMemory() - rt.freeMemory()))
+
   def status(sw: Switching): Json =
     val st = sw.state
     val loaded = st.loaded.fold(Json.Null: Json)(l => Json.obj("model" -> s(l.model),
@@ -233,4 +248,8 @@ object Admin:
       "wired_limit_bytes" -> n(_root_.mlx.Mlx.wiredLimit),
       "memory_room_bytes" -> n(Memory.room), "memory_pressure" -> n(Memory.pressure),
       "unload_after_minutes" -> n(Settings.unloadAfter), "gateways" -> n(math.max(1, Peers.live)),
-      "last_generation" -> last)
+      "last_generation" -> last,
+      "memory_parts" -> memoryParts(st),
+      "machine" -> Memory.machine.fold(Json.Null: Json)(m => Json.obj("free_bytes" -> n(m.free),
+        "file_cache_bytes" -> n(m.fileCache), "anonymous_bytes" -> n(m.anonymous), "wired_bytes" -> n(m.wired),
+        "compressed_bytes" -> n(m.compressed), "swap_used_bytes" -> n(m.swap))))

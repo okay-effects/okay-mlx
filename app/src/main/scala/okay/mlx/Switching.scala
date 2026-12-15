@@ -102,12 +102,12 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       // after the load — the config says the file's size, not what the hot copy costs (oQ4e keeps them wider)
       if !asGuest && hotNow.isEmpty then
         // the hot copies alone: MLX counts the mapped weights in its active memory too
-        val mapped = !sys.env.get("OKAY_MLX_MMAP").contains("0")
-        val held = Memory.copies(mlx(_root_.mlx.Mlx.activeMemory), if mapped then Memory.bytes(dir) else 0L)
+        val held = Memory.copies(mlx(_root_.mlx.Mlx.activeMemory), if MlxBackend.mapped then Memory.bytes(dir) else 0L)
         if b.mixture && b.slots > 32 && Memory.tooHot(held, found) then
           System.err.println(f"[Warn] ${b.name}: ${b.slots} hot experts take ${held / 1e9}%.1f GB of the " +
             f"${found / 1e9}%.1f GB it found: 32, the pages of its own experts need the room")
           if b.reslot(32) then changed = System.nanoTime()
+      mlx(b.measureHot())
       System.err.println(f"[Info] $repo loaded: MLX holds ${mlx(_root_.mlx.Mlx.activeMemory) / 1e9}%.1f GB " +
         s"(${b.slots} hot experts a layer)")
       if !asGuest then
@@ -513,7 +513,9 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       (System.nanoTime() - used) / 1000000000L, t, waitingCount.get(),
       Option(current).filter(_ => !switching).map(_.cacheStats),
       controls.asScala.toVector.map((c, k) => (c, k.paused, k.priority)).sortBy(_._1),
-      try heavyWaiters.toVector.map(w => (w.client, controlOf(w.client).paused)) catch case _: RuntimeException => Vector.empty)
+      try heavyWaiters.toVector.map(w => (w.client, controlOf(w.client).paused))
+        catch case _: RuntimeException => Vector.empty,
+      Option(current).filter(_ => !switching).fold(0L)(_.hotBytes))
 
   /** MEMORY AS IT IS NOW, before a request: a mixture of experts whole under pressure put on its hot experts alone;
    * hot, and memory easy again for ten minutes, whole again — IN PLACE (mlx-scala's reslot: no reload, the prefixes
@@ -743,7 +745,7 @@ object Switching:
   final case class State(loaded: Option[Loaded], last: String, loading: Option[String], switching: Boolean,
       going: Vector[Going], held: Long, idleSeconds: Long, lastTiming: Option[(Timing, Long)], waiting: Int = 0,
       cache: Option[MlxBackend.CacheStats] = None, controls: Vector[(String, Boolean, Int)] = Vector.empty,
-      waiters: Vector[(String, Boolean)] = Vector.empty)
+      waiters: Vector[(String, Boolean)] = Vector.empty, hot: Long = 0L)
   /** what is said of a client: held, and a priority (0 is none) */
   final case class Control(paused: Boolean = false, priority: Int = 0)
   /** the waiter to go next, oldest first: not held, the highest priority, the oldest of those */

@@ -17,22 +17,48 @@ object Memory:
   /** what is FREE beside everyone's pages (free and speculative pages; not the file cache), bytes; -1: unknown. The
    * room counts the file cache, and a mapped model's own resident weights are in it: Qwen4 on 32 hot read 12.5 GB of
    * room with MLX holding 33 GB of 36 — the ladder grew to 64 on it and the machine swapped 5.3 of 6 GB (2026-12-15).
-   * A step UP is judged by this; read by `sysctl` at most every 5 s */
-  def free: Long =
+   * A step UP is judged by this */
+  def free: Long = machine.fold(-1L)(_.free)
+
+  /** THE MACHINE'S MEMORY by kind, bytes: free (free + speculative pages), the file cache (a mapped model's resident
+   * weights among it), anonymous pages, wired (Metal's resident buffers among them), what the compressor holds, the
+   * swap used */
+  final case class Machine(free: Long, fileCache: Long, anonymous: Long, wired: Long, compressed: Long, swap: Long)
+
+  /** the machine's memory now — read by `sysctl` at most every 5 s; None: unknown */
+  def machine: Option[Machine] =
     val now = System.nanoTime()
-    val (at, v) = freeSeen
+    val (at, v) = machineSeen
     if now - at < 5_000_000_000L then v
     else
       val got = try
         val p = ProcessBuilder("/usr/sbin/sysctl", "-n", "hw.pagesize", "vm.page_free_count",
-          "vm.page_speculative_count").redirectErrorStream(true).start()
-        val out = String(p.getInputStream.readAllBytes()).trim.split("\\s+").flatMap(_.toLongOption)
+          "vm.page_speculative_count",
+          "vm.page_pageable_external_count", "vm.page_pageable_internal_count", "vm.page_wired_count",
+          "vm.compressor_bytes_used", "vm.swapusage").redirectErrorStream(true).start()
+        val out = String(p.getInputStream.readAllBytes())
         p.waitFor()
-        if out.length == 3 then out(0) * (out(1) + out(2)) else -1L
-      catch case _: Exception => -1L
-      freeSeen = (now, got)
+        machineFrom(out)
+      catch case _: Exception => None
+      machineSeen = (now, got)
       got
-  @volatile private var freeSeen: (Long, Long) = (Long.MinValue / 2, -1L)
+  @volatile private var machineSeen: (Long, Option[Machine]) = (Long.MinValue / 2, None)
+
+  /** `sysctl -n` of the page size, the free, speculative, external, internal and wired pages, the compressor's bytes
+   * and the swap's usage line ("total = 6144.00M  used = 4554.75M  free = ...") */
+  def machineFrom(out: String): Option[Machine] =
+    val lines = out.trim.linesIterator.map(_.trim).toVector
+    val nums = lines.take(7).flatMap(_.toLongOption)
+    val swap = lines.drop(7).headOption.flatMap(l => """used = ([0-9.]+)M""".r.findFirstMatchIn(l))
+      .map(m => (m.group(1).toDouble * 1024 * 1024).toLong)
+    if nums.length < 7 then None
+    else
+      val page = nums(0)
+      Some(Machine(page * (nums(1) + nums(2)), page * nums(3), page * nums(4), page * nums(5), nums(6),
+        swap.getOrElse(0L)))
+
+  /** a Qwen4 context's KV and state a token, bytes (OKAY_MLX_KV_BYTES_PER_TOKEN, 24 KB) — an estimate */
+  def kvBytesPerToken: Long = sys.env.get("OKAY_MLX_KV_BYTES_PER_TOKEN").flatMap(_.toLongOption).getOrElse(24000L)
 
   /** the room a model loaded already has: what is free and its own memory (MLX's active, at most the model's size) —
    * its pages are its, not free; counted alone they read as a lack (Qwen3.6-35B whole: room 6–14 GB for 20.4 after
@@ -132,7 +158,7 @@ object Memory:
   /** what the request's own context will hold beside the weights: its KV (OKAY_MLX_KV_BYTES_PER_TOKEN, 24 KB: Qwen4
    * 3.6 GB at 150k) and the prefix snapshot of it (the same again, shared in part) */
   def contextBytes(ask: Ask): Long =
-    estimated(ask).toLong * sys.env.get("OKAY_MLX_KV_BYTES_PER_TOKEN").flatMap(_.toLongOption).getOrElse(24000L)
+    estimated(ask).toLong * kvBytesPerToken
   def gateTokens: Int = sys.env.get("OKAY_MLX_GATE_TOKENS").flatMap(_.toIntOption).getOrElse(8000)
 
   /** whether a hot set is too big to keep: its copies more than half the room the model found — the rest is what its
@@ -177,3 +203,13 @@ object Memory:
       val t = j.field("text_config").getOrElse(j)
       t.field("num_experts").exists(_.int > 0)
     }
+
+  /** WHERE THE GATEWAY'S MEMORY GOES: MLX's active memory split into the mapped weights (counted by MLX, held by the
+   * file cache), the hot copies (measured after the load and each reslot), the prefixes kept in memory, the running
+   * contexts (their tokens × `kvBytesPerToken`: an ESTIMATE) and the rest — buffers, the live caches' growth beyond
+   * the estimate, what nothing above names. Bytes */
+  final case class Parts(weights: Long, hot: Long, prefixes: Long, contexts: Long, other: Long)
+
+  def parts(active: Long, weights: Long, hot: Long, prefixes: Long, contextTokens: Long): Parts =
+    val contexts = contextTokens * kvBytesPerToken
+    Parts(weights, hot, prefixes, contexts, active - weights - hot - prefixes - contexts)

@@ -43,8 +43,17 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   def reslot(n: Int): Boolean = mlx {
     val ok = model.reslot(n)
     if ok then slotsNow = model.expertSlots
+    if ok then measureHot()
     ok
   }
+
+  // WHAT ITS HOT COPIES HOLD, bytes: measured where nothing else runs (after the load, after each reslot) as MLX's
+  // active less the mapped weights (MLX counts them too) and the prefixes in memory — for /admin/status
+  @volatile private var hotNow = 0L
+  def hotBytes: Long = hotNow
+  def measureHot(): Unit =
+    hotNow = Memory.copies(_root_.mlx.Mlx.activeMemory,
+      (if MlxBackend.mapped then bytes else 0L) + cacheStats.memoryBytes)
   // A PROMPT'S TOKENS, made on the caller's thread, not the MLX thread's: a 100k-token prompt takes a second or more
   // to render and tokenize, and every session decoding stopped for it (and twice: the gateway counts a request's
   // tokens, then starts it). The tokenizer keeps a word cache that is not thread safe, so one at a time here; the last
@@ -299,6 +308,8 @@ object MlxBackend:
 
   /** OKAY_MLX_HOT_DRAFTS=1: the model's own drafts also on hot experts (a pass of several tokens picking more experts than
    * the slots runs on the mapped full tensors) — for measuring; off by default */
+  /** the weights mapped (mlx-scala's SafeTensors), not read: OKAY_MLX_MMAP=0 reads them */
+  def mapped: Boolean = !sys.env.get("OKAY_MLX_MMAP").contains("0")
   def hotDrafts: Boolean = sys.env.get("OKAY_MLX_HOT_DRAFTS").contains("1")
   /** OKAY_MLX_HOT_GUESSES=0: no repeats checked on hot experts either */
   def hotGuessesOff: Boolean = sys.env.get("OKAY_MLX_HOT_GUESSES").contains("0")
@@ -346,7 +357,7 @@ object MlxBackend:
     mlx {
       // the weights mapped (mlx-scala's SafeTensors): loaded at once, the pages the file's — OKAY_MLX_MMAP=0 reads them;
       // an unaligned file aligned where it is, once (HuggingFace's blob) — OKAY_MLX_ALIGN=copy keeps it, copies it
-      val mapped = !sys.env.get("OKAY_MLX_MMAP").contains("0")
+      val mapped = MlxBackend.mapped
       val mixture = Memory.mixture(dir)
       // the hot experts: as asked, else as the owner set them, else as the machine's memory allows
       val slots =

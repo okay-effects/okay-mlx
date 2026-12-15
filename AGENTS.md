@@ -184,6 +184,11 @@ from scheduling. Prefill itself is 820 tok/s at any chunk size 256..2048 and una
   beats `~/.cache/mlx-scala/interactive.beat` at each request and while generating; a BATCH process (any other: the
   default role) is refused a big model while the beat is younger than `OKAY_BIG_INTERACTIVE_SECONDS` (600).
   `MLX_SCALA_BIG_WAIT_SECONDS=n` makes a batch job wait instead of fail. Run benchmarks that load Qwen4 as batch jobs.
+- `/admin/status` `memory_parts` (2026-12-15): MLX's active split by `Memory.parts` — `weights_mapped_bytes` (counted
+  by MLX, held by the file cache), `hot_copies_bytes` (measured after the load and each reslot, `MlxBackend.measureHot`),
+  `prefixes_bytes`, `contexts_estimated_bytes` (running tokens × `OKAY_MLX_KV_BYTES_PER_TOKEN`, an ESTIMATE),
+  `other_bytes` (the rest: buffers, live caches beyond the estimate), plus `mlx_cache_bytes`, `mlx_peak_bytes`, the heap;
+  and `machine` (free, file cache, anonymous, wired, compressed, swap; `Memory.machine`, sysctl at most every 5 s).
 - A short answer (under 8 tokens, `Metrics.shortReply`) is shown by its decode time (`decode_ms` in /admin/status
   `recent` and `last_generation`, the monitor, the desktop panel), not tokens a second: 5 tokens over 17 s in a batch
   read as "0.3 tok/s" while the long answers beside them ran 15–21.

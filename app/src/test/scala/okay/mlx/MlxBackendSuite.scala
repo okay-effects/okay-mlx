@@ -221,6 +221,22 @@ class MemorySuite extends munit.FunSuite:
   test("what is free beside everyone's pages is read from the machine"):
     val f = Memory.free
     assert(f > 0 && f <= Ceiling.physical, f)
+    val m = Memory.machine.get
+    assert(m.fileCache > 0 && m.wired > 0, m)
+
+  test("the machine's memory from sysctl's lines; the gateway's split into its parts"):
+    val out = "16384\n3540\n438\n674297\n345856\n478099\n12284035072\n" +
+      "total = 6144.00M  used = 4554.75M  free = 1589.25M  (encrypted)\n"
+    val m = Memory.machineFrom(out).get
+    assertEquals(m.free, 16384L * (3540 + 438))
+    assertEquals(m.fileCache, 16384L * 674297)
+    assertEquals(m.compressed, 12284035072L)
+    assertEquals(m.swap, (4554.75 * 1024 * 1024).toLong)
+    assertEquals(Memory.machineFrom("nothing"), None)
+    // Qwen4 on 32 hot under four requests: 31.8 GB active, 22.4 mapped, 1.5 copies, 1 GB of prefixes, 20k tokens
+    val p = Memory.parts(318 * gb / 10, 224 * gb / 10, 15 * gb / 10, gb, 20000)
+    assertEquals(p.contexts, 20000L * Memory.kvBytesPerToken)
+    assertEquals(p.other, 318 * gb / 10 - 224 * gb / 10 - 15 * gb / 10 - gb - p.contexts)
 
   test("the room for a generation: its own reservation and those of the ones running"):
     val reserve = 3 * gb
