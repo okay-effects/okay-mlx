@@ -40,7 +40,7 @@ object PlanPort:
    * `kind` is the plan's answer kind */
   def start(name: String, kind: String = ""): Option[GrammarMode] = name match
     case "plan" => Some(PlanGrammar.start(kind))
-    case "prog" => Some(ProgGrammar.start)
+    case "prog" => Some(ProgGrammar.startForWriter)
     case _ => None
 
   /** the port of the grammar `name`, or none for a name this gateway does not know */
