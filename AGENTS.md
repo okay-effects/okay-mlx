@@ -82,8 +82,9 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
   easy minutes with the step's room in what is FREE (`Memory.free`: free + speculative pages, not the file cache —
   `Memory.room` counts the model's own resident weights, it read 12.2 GB while 0.1 GB was free and 4 GB swapped).
   `Memory.tooHot`: the hot COPIES (`Memory.copies`: MLX's active less the mapped weights, which it counts) over half
-  the room found at load → 32. Qwen4 on the 36 GB machine loads on 64: with 4 requests at once 32 hot gave ~5 tok/s
-  each, 64 gave 14–21 (all35 orchestra run, 2026-12-15).
+  the room found at load → 32. Qwen4 on the 36 GB machine loads on 32 (`slotsFor`: under `OKAY_MLX_WHOLE_HEADROOM_GB`,
+  17, left beside the weights): with 4–5 requests at once 32 hot gave 7.3 tok/s each, 64 gave 4.3 with MLX at 34.4 of
+  36 GB and swap full (all35 orchestra runs, 2026-12-15).
   MTP drafts and guesses are off on hot experts (a pass of seven tokens wants ~56 experts a layer).
 - `OKAY_MLX_WIRED_LIMIT` (mlx-scala `Mlx.setWiredLimit`, okm_set_wired_limit): Metal's residency budget; "0" disables;
   unset leaves MLX's. Shown in /admin/status as `wired_limit_bytes`.
@@ -115,7 +116,8 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
 - Qwen4 has HOT EXPERTS now (mlx-scala `Qwen4` + `ExpertCache`, as Qwen3.5/3.6): before, `Qwen4Load` ignored the slots, a
   "hot" Qwen4 was the whole model reloaded (cache lost) and the ladder was a no-op. Measured (M4 Max 36 GB, one story prompt):
   whole 38 tok/s, RSS 17 GB; 128 hot 22 tok/s 10.6 GB; 64 hot 25.6 tok/s 7 GB; 32 hot 24 tok/s 4.5 GB; 16 hot 21 tok/s 3.5 GB.
-  `reslot` is in place (no reload). One request alone decodes alike on 32 and 64; a batch of several needs 64.
+  `reslot` is in place (no reload). One request alone decodes alike on 32 and 64;
+  a batch of several is faster on 32 here (no swap).
 
 ## Resident size (2026-12-08)
 

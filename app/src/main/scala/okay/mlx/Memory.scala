@@ -61,12 +61,13 @@ object Memory:
   def slotsFor(bytes: Long, room: Long, pressure: Int, spare: Long = 0L, ram: Long = 0L): Int =
     if pressure >= 4 || room < bytes / 4 then 16
     else if pressure >= 2 || room < bytes / 2 then 32
+    // a machine where the weights leave less than the headroom of memory for the system, the apps and a long context
+    // keeps 32 a layer whatever the moment's room (right after a restart everything is free): a 36 GB Mac with a
+    // 22.4 GB model paged whole at 5-10 s a 64-token chunk, and the orchestra's 4-5 requests at once decoded 7.3 tok/s
+    // each on 32 and 4.3 on 64, MLX at 34.4 of 36 GB and swap 6.7 of 7.2 (2026-12-15). That Mac's hw.memsize is
+    // 36 GiB = 38.65e9 bytes: 16.25 GB left beside Qwen4, under the 17 of headroom
+    else if ram > 0 && ram - bytes < wholeHeadroom then 32
     else if room < bytes + bytes / 10 + spare then 64
-    // the room at a load is the moment's (right after a restart everything is free): a machine where the weights leave
-    // less than the headroom of memory for the system, the apps and a long context never keeps them whole — a 36 GB Mac
-    // with a 22.4 GB model paged at 5-10 s a 64-token chunk. (That Mac's hw.memsize is 36 GiB = 38.65e9 bytes: 16.25 GB
-    // left, so a headroom of 14 kept Qwen4 whole after every fresh start, 2026-12-15)
-    else if ram > 0 && ram - bytes < wholeHeadroom then 64
     else 0
 
   /** what a long context needs beside the weights, asked of a model being LOADED: its KV (24 KB a token: 3.6 GB at
@@ -140,8 +141,7 @@ object Memory:
   def tooHot(held: Long, found: Long): Boolean = held > found / 2
 
   /** what a hot set's copies hold: MLX's active memory less the mapped weights, which it counts too (Qwen4 mapped:
-   * 26.2 GB active on 64 hot, 23.9 on 32, for 22.4 of weights — so the whole active read as "too hot" at every load
-   * and Qwen4 sat on 32, where 4 requests at once decoded at ~5 tok/s each against 14–21 on 64, 2026-12-15) */
+   * 26.2 GB active on 64 hot, 23.9 on 32, for 22.4 of weights — the whole active read as "too hot" at every load) */
   def copies(held: Long, mappedBytes: Long): Long = math.max(0L, held - mappedBytes)
 
   /** a size set in gigabytes by a variable, else `default`; bytes */

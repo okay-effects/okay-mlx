@@ -154,9 +154,10 @@ class MemorySuite extends munit.FunSuite:
     assertEquals(Memory.slotsFor(20 * gb, 9 * gb, 1), 32)
     assertEquals(Memory.slotsFor(20 * gb, 4 * gb, 1), 16)
     assertEquals(Memory.slotsFor(20 * gb, 30 * gb, 4), 16)
-    // a "36 GB" Mac (hw.memsize 38654705664) right after a start, all of it free: Qwen4 (22.4) on 64, not whole;
+    // a "36 GB" Mac (hw.memsize 38654705664) right after a start, all of it free: Qwen4 (22.4) on 32, not whole;
     // a 48 GB one keeps it whole
-    assertEquals(Memory.slotsFor(224 * gb / 10, 30 * gb, 1, 5 * gb, 38654705664L), 64)
+    assertEquals(Memory.slotsFor(224 * gb / 10, 30 * gb, 1, 5 * gb, 38654705664L), 32)
+    assertEquals(Memory.slotsFor(224 * gb / 10, 293 * gb / 10, 1, 5 * gb, 38654705664L), 32) // the fresh start seen
     assertEquals(Memory.slotsFor(224 * gb / 10, 40 * gb, 1, 5 * gb, 51539607552L), 0)
 
   test("down at once when the room is gone, the pressure up, or a decode crawled; up after ten easy minutes"):
