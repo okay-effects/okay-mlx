@@ -64,14 +64,15 @@ object Memory:
     else if room < bytes + bytes / 10 + spare then 64
     // the room at a load is the moment's (right after a restart everything is free): a machine where the weights leave
     // less than the headroom of memory for the system, the apps and a long context never keeps them whole — a 36 GB Mac
-    // with a 22.4 GB model paged at 5-10 s a 64-token chunk
+    // with a 22.4 GB model paged at 5-10 s a 64-token chunk. (That Mac's hw.memsize is 36 GiB = 38.65e9 bytes: 16.25 GB
+    // left, so a headroom of 14 kept Qwen4 whole after every fresh start, 2026-12-15)
     else if ram > 0 && ram - bytes < wholeHeadroom then 64
     else 0
 
   /** what a long context needs beside the weights, asked of a model being LOADED: its KV (24 KB a token: 3.6 GB at
    * 150k), the prefixes in memory, a prompt's buffers. Whole went by the weights alone, and a 150k-token agent on a
    * model loaded into a quiet machine paged (swap 4 GB, 15 ms a token of prefill, decode 0.1-0.5 tok/s) */
-  def wholeHeadroom: Long = gigabytes("OKAY_MLX_WHOLE_HEADROOM_GB", 14.0)
+  def wholeHeadroom: Long = gigabytes("OKAY_MLX_WHOLE_HEADROOM_GB", 17.0)
 
   def contextReserve: Long = gigabytes("OKAY_MLX_CONTEXT_RESERVE_GB", 5.0)
 
