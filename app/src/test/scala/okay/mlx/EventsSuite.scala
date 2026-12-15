@@ -89,7 +89,8 @@ class EventsSuite extends munit.FunSuite:
       Json.fromText(out)
     val tools = call("""{"jsonrpc":"2.0","id":0,"method":"tools/list"}""")
     assertEquals(tools("result")("tools").list.map(_("name").string), 
-      Vector("status", "lessons", "lessons_add", "lessons_confirm", "lessons_remove",
+      Vector("status", "lessons", "lessons_add", "lessons_propose", "lessons_approve", "lessons_reject",
+        "lessons_confirm", "lessons_remove",
         "lessons_review", "lessons_refine", "lessons_replace", "lessons_retire", "lessons_merge",
         "workshop_create", "workshop_jobs"))
     val status = call("""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status"}}""")

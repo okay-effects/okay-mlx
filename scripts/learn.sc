@@ -5,14 +5,21 @@
 /*
  * learn.sc — analyze a session's history from opencode's DB, extract lessons, propose them.
  *
- * Usage: scala-cli learn.sc [session-id] [--gateway http://127.0.0.1:8090] [--auto]
+ * Usage: scala-cli learn.sc [session-id] [--gateway http://127.0.0.1:8090]
  *   session-id: the opencode session to analyze (default: the most recent)
  *   --gateway: the gateway URL (default http://127.0.0.1:8090)
- *   --auto: save lessons without asking (still shows them)
  *
  * The script reads the session from ~/.local/share/opencode/opencode.db, extracts signals
  * (tool errors, repeated edits, undos, successes, user corrections) and prints a shortlist
- * for the agent (or an LLM) to name lessons from. The agent then calls lessons_add via MCP.
+ * for the agent (or an LLM) to name lessons from. The agent then calls lessons_propose via
+ * MCP — every proposal waits for the owner (lessons_approve / lessons_reject); nothing is
+ * saved without approval, so there is no auto-save flag (specs/decode-port-lessons.md D5).
+ *
+ * A user correction that forbids something becomes a `forbidden_text` constraint proposal —
+ * it reaches generation only after the owner approves it. Caveat (D4): a forbidden_text
+ * constraint forbids only the FIRST token of the text, so it does not block a word the model
+ * spells via sub-tokens ("Banana" = "Ban" + "ana"); prefer lessons_propose with tokens for
+ * exact words, or a plain rule the agent can follow.
  */
 
 import upickle.default.*
@@ -23,13 +30,44 @@ case class Msg(id: String, role: String, content: String)
 case class ToolPart(tool: String, status: String, input: ujson.Value, error: Option[String])
 case class Lesson(rule: String, scope: String, signals: Seq[String], confidence: Double)
 
+/** a user correction that forbids something: the sentence carrying the negation (the rule's
+  * raw material) and the message it came from */
+case class Correction(sentence: String, text: String)
+
 object Learn:
   val dbPath = sys.props("user.home") + "/.local/share/opencode/opencode.db"
 
+  // a user correction that forbids an action: English or Russian, negation + a concrete tool action
+  private val correctionEn =
+    "(?i)\\b(don'?t|do not|never|stop|avoid|no longer)\\b[^.]{0,60}" +
+      "\\b(use|call|run|write|add|create|commit|push|touch|edit|modify|delete|remove|spawn|launch)\\b"
+  private val correctionRu =
+    "(?i)\\b(не|перестань|больше не)\\b[^.]{0,60}" +
+      "\\b(используй|зови|запускай|пиши|создавай|коммить|пушь)\\b"
+
+  /** the first sentence of a user message that carries a correction, if any */
+  def correctionsOf(texts: Seq[String]): Seq[Correction] =
+    val en = correctionEn.r
+    val ru = correctionRu.r
+    texts.flatMap { t =>
+      en.findFirstIn(t).orElse(ru.findFirstIn(t)) match
+        case Some(m) =>
+          // the sentence carrying the negation: from the last sentence start before the match
+          // to the first sentence end after it (a correction is one instruction, not a paragraph).
+          // A text with no sentence punctuation (a one-blob instruction) yields the match itself.
+          val before = m.length // lastIndexOf(ch, from) searches backward from `from`, so this is the match start
+          val start = math.max(math.max(t.lastIndexOf('.', before), t.lastIndexOf('!', before)),
+            t.lastIndexOf('?', before)) + 1
+          val end = t.indexOf('.', before + m.length) // indexOf searches forward from the match end
+          val sentence = t.substring(start, if end >= 0 then end + 1 else t.length).trim
+          Seq(Correction(sentence, t.take(300)))
+        case None => Seq.empty
+    }
+
   def main(args: Array[String]): Unit =
     val sessionId = args.find(a => !a.startsWith("--")).getOrElse("")
-    val gateway = args.sliding(2).collectFirst { case Array("--gateway", g) => g }.getOrElse("http://127.0.0.1:8090")
-    val auto = args.contains("--auto")
+    val gateway = args.sliding(2).collectFirst { case Array("--gateway", g) => g }
+      .getOrElse("http://127.0.0.1:8090")
 
     println(s"Gateway: $gateway")
     println()
@@ -52,7 +90,8 @@ object Learn:
 
       // Tool errors
       val toolErrors = conn.prepareStatement(
-        """SELECT data FROM part WHERE session_id = ? AND json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.state.status') = 'error'"""
+        """SELECT data FROM part WHERE session_id = ? AND json_extract(data, '$.type') = 'tool'""" +
+          """ AND json_extract(data, '$.state.status') = 'error'"""
       )
       toolErrors.setString(1, sid)
       val toolErrorsRs = toolErrors.executeQuery()
@@ -84,8 +123,7 @@ object Learn:
 
       // Undos: git checkout/restore/reset in bash commands
       val undos = conn.prepareStatement(
-        """SELECT data FROM part WHERE session_id = ? AND json_extract(data, '$.type') = 'tool'
-          |AND json_extract(data, '$.tool') = 'bash'
+        """SELECT data FROM part WHERE session_id = ? AND json_extract(data, '$.tool') = 'bash'
           |AND (json_extract(data, '$.state.input.command') LIKE '%git checkout%'
           |  OR json_extract(data, '$.state.input.command') LIKE '%git restore%'
           |  OR json_extract(data, '$.state.input.command') LIKE '%git reset%')""".stripMargin
@@ -100,7 +138,7 @@ object Learn:
       undosRs.close()
       undos.close()
 
-      // Success after failure: a completed tool after an error tool in the chain
+      // Successes: completed tool calls (the count after failures is the signal)
       val successAfterFailure = conn.prepareStatement(
         """SELECT COUNT(*) FROM part WHERE session_id = ? AND json_extract(data, '$.type') = 'tool'
           |AND json_extract(data, '$.state.status') = 'completed'""".stripMargin
@@ -112,34 +150,43 @@ object Learn:
       safRs.close()
       successAfterFailure.close()
 
-      // User messages (potential corrections) — text is in part, not message
+      // User messages ONLY (join message for the role; text parts alone include the assistant's
+      // replies): potential corrections
       val userMsgs = conn.prepareStatement(
-        """SELECT data FROM part WHERE session_id = ? AND json_extract(data, '$.type') = 'text' ORDER BY time_created"""
+        """SELECT p.data FROM part p JOIN message m ON m.id = p.message_id
+          |WHERE p.session_id = ? AND json_extract(p.data, '$.type') = 'text'
+          |AND json_extract(m.data, '$.role') = 'user' ORDER BY p.time_created""".stripMargin
       )
       userMsgs.setString(1, sid)
       val userMsgsRs = userMsgs.executeQuery()
       var userMsgCount = 0
-      val userMsgsList = scala.collection.mutable.ListBuffer[String]()
+      val userTexts = scala.collection.mutable.ListBuffer[String]()
       while userMsgsRs.next() do
         userMsgCount += 1
         val data = ujson.read(userMsgsRs.getString(1))
-        val text = data.obj.get("text").strOpt.getOrElse("")
-        if text.nonEmpty then userMsgsList += text.take(200)
+        val text = data("text").strOpt.getOrElse("")
+        if text.nonEmpty then userTexts += text
       userMsgsRs.close()
       userMsgs.close()
+
+      // User corrections: the regex over the user texts; each becomes a forbidden_text proposal
+      val corrections = correctionsOf(userTexts.toSeq)
 
       println(s"  Tool errors: $toolErrorCount")
       println(s"  Repeated edits: ${repeatedEdits.length}")
       println(s"  Undos: ${undoList.length}")
-      println(s"  Successes (after failures): $successCount")
+      println(s"  Successes: $successCount")
       println(s"  User messages: $userMsgCount")
+      println(s"  User corrections: ${corrections.length}")
       println()
 
       // Step 2: Build shortlist
       println("Step 2: Building shortlist...")
-      val shortlist = (toolErrorsList.take(5) ++ repeatedEdits.take(3) ++ undoList.take(3) ++ userMsgsList.take(5))
+      val shortlist = (toolErrorsList.take(5) ++ repeatedEdits.take(3) ++ undoList.take(3)
+        ++ userTexts.take(5).map(t => s"user: ${t.take(100)}"))
         .mkString("\n- ", "- ", "")
-      println(s"  Shortlist: ${toolErrorsList.length + repeatedEdits.length + undoList.length + userMsgsList.length} fragments")
+      val fragments = toolErrorsList.length + repeatedEdits.length + undoList.length + userTexts.length
+      println(s"  Shortlist: $fragments fragments")
       println()
       println("Shortlist:")
       println(shortlist)
@@ -147,10 +194,11 @@ object Learn:
 
       // Step 3: The agent (or an LLM) names the lessons
       println("Step 3: Extracting lessons...")
-      println("The agent should analyze the shortlist and call lessons_add via MCP.")
-      println("For example:")
-      println("""
-        |lessons_add({
+      println("The agent should analyze the shortlist and call lessons_propose via MCP — proposals")
+      println("wait for the owner's approval (lessons_approve / lessons_reject); nothing is saved")
+      println("without it. For example:")
+      println(s"""
+        |lessons_propose({
         |  rule: "Check the error message before changing code",
         |  scope: "project",
         |  signals: ["tool_error"],
@@ -159,13 +207,33 @@ object Learn:
       """.stripMargin)
       println()
 
-      if auto then
-        println("Step 4: Auto-saving (not implemented — the agent must call lessons_add)...")
+      // Step 4: User corrections — propose with a forbidden_text constraint (the owner decides)
+      if corrections.nonEmpty then
+        println(s"Step 4: ${corrections.length} user correction(s) — propose each with a constraint:")
+        corrections.foreach { c =>
+          // the sentence as the rule; the quote and the constraint text escaped as JSON strings
+          val rule = ujson.write(c.sentence)
+          val quote = ujson.write(c.text.take(120))
+          val forbidden = ujson.write(c.text.take(60))
+          println(s"""
+            |  lessons_propose({
+            |    rule: $rule,
+            |    scope: "project",
+            |    signals: ["user_correction"],
+            |    source: {session: "$sid", quote: $quote}
+            |    constraints: [{"kind": "forbidden_text", "text": $forbidden}]
+            |  })
+          """.stripMargin)
+        }
+        println("  Caveat (D4): forbidden_text masks only the FIRST token of the text — it does not")
+        println("  block a word the model spells via sub-tokens (\"Banana\" = \"Ban\" + \"ana\"). For exact")
+        println("  words prefer forbidden_tokens {tokens: [ids]} (ids from the model's tokenizer),")
+        println("  or a plain rule the agent can follow.")
       else
-        println("Step 4: Review the shortlist above and call lessons_add via MCP for each lesson.")
+        println("Step 4: No user corrections found — nothing to propose with a constraint.")
+      println()
 
       // Step 5: Check the lessons store for lessons needing revision
-      println()
       println("Step 5: Checking lessons store for revision...")
       try
         val lessonsUrl = s"$gateway/admin/lessons"
@@ -189,6 +257,9 @@ object Learn:
           case Some(text) =>
             val json = ujson.read(text)
             val lessons = json.obj.get("lessons").map(_.arr.toVector).getOrElse(Vector.empty)
+            val pending = lessons.filter { l =>
+              l.obj.get("status").flatMap(_.strOpt).contains("Proposed")
+            }
             val needsReview = lessons.filter { l =>
               val obj = l.obj
               val confidence = obj.get("confidence").flatMap(_.numOpt).getOrElse(0.5)
@@ -197,6 +268,15 @@ object Learn:
               val helpful = obj.get("helpful").flatMap(_.numOpt).map(_.toInt).getOrElse(0)
               status == "NeedsReview" || confidence < 0.3 || (hits >= 3 && helpful < (hits - helpful))
             }
+            if pending.nonEmpty then
+              println(s"  ${pending.length} proposal(s) await the owner's approval:")
+              pending.foreach { l =>
+                val obj = l.obj
+                val id = obj("id").strOpt.getOrElse("?")
+                val rule = obj("rule").strOpt.getOrElse("?")
+                println(s"    $id [Proposed]: ${rule.take(60)} — approve: lessons_approve {id}, " +
+                  s"reject: lessons_reject {id, reason}")
+              }
             if needsReview.nonEmpty then
               println(s"  ${needsReview.length} lesson(s) need revision:")
               needsReview.foreach { l =>
@@ -208,8 +288,8 @@ object Learn:
                 println(s"    $id [$status, conf=${math.round(confidence * 100) / 100.0}]: ${rule.take(60)}")
               }
               println("  Propose refine/replace/retire via lessons_refine/lessons_replace/lessons_retire.")
-            else
-              println("  No lessons need revision.")
+            if pending.isEmpty && needsReview.isEmpty then
+              println("  No proposals, no lessons need revision.")
           case None =>
             println("  Could not reach the lessons store (gateway not running?).")
       catch case _: Exception =>
