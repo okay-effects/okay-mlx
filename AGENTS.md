@@ -187,7 +187,8 @@ from scheduling. Prefill itself is 820 tok/s at any chunk size 256..2048 and una
 - `/admin/status` `memory_parts` (2026-12-15): MLX's active split by `Memory.parts` — `weights_mapped_bytes` (counted
   by MLX, held by the file cache), `hot_copies_bytes` (measured after the load and each reslot, `MlxBackend.measureHot`),
   `prefixes_bytes`, `contexts_estimated_bytes` (running tokens × `OKAY_MLX_KV_BYTES_PER_TOKEN`, an ESTIMATE),
-  `other_bytes` (the rest: buffers, live caches beyond the estimate), plus `mlx_cache_bytes`, `mlx_peak_bytes` (the heap: `footprint <pid>`, Untagged);
+  `other_bytes` (the rest: buffers, live caches beyond the estimate), plus `mlx_cache_bytes`,
+  `mlx_peak_bytes` (the heap: `footprint <pid>`, Untagged);
   and `machine` (free, file cache, anonymous, wired, compressed, swap; `Memory.machine`, sysctl at most every 5 s).
 - A short answer (under 8 tokens, `Metrics.shortReply`) is shown by its decode time (`decode_ms` in /admin/status
   `recent` and `last_generation`, the monitor, the desktop panel), not tokens a second: 5 tokens over 17 s in a batch
