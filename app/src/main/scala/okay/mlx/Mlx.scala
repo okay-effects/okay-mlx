@@ -236,6 +236,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     @volatile private var cancelled = false
     def cancel(): Unit = cancelled = true
     def progress: (Int, Int) = (math.max(0, session.prefillAt), session.promptLength)
+    override def stateBytes: _root_.mlx.llm.Model.Bytes = session.stateBytes
     private var prefilled = false
     private var deciding = false   // counted in `mlx.decoders` (once)
     // the chunk in tokens: kept at about `chunkTargetMs` of work while others are going (a chunk is a read of the weights
@@ -324,6 +325,8 @@ object MlxBackend:
     def cancel(): Unit
     /** the prompt fed so far and its length: a long prefill's progress */
     def progress: (Int, Int)
+    /** what its state holds on the GPU (mlx-scala's `Session.stateBytes`: as of its last chunk or 32nd token) */
+    def stateBytes: _root_.mlx.llm.Model.Bytes = _root_.mlx.llm.Model.Bytes(0L, 0L, 0L)
 
   /** a body run once, whichever thread gets there first: a generation closed from the request's thread and from
    * another (the idle watchdog, a forced unload) frees its session and its live count once */

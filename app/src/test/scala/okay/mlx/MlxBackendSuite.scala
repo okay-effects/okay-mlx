@@ -233,9 +233,9 @@ class MemorySuite extends munit.FunSuite:
     assertEquals(m.compressed, 12284035072L)
     assertEquals(m.swap, (4554.75 * 1024 * 1024).toLong)
     assertEquals(Memory.machineFrom("nothing"), None)
-    // Qwen4 on 32 hot under four requests: 31.8 GB active, 22.4 mapped, 1.5 copies, 1 GB of prefixes, 20k tokens
-    val p = Memory.parts(318 * gb / 10, 224 * gb / 10, 15 * gb / 10, gb, 20000)
-    assertEquals(p.contexts, 20000L * Memory.kvBytesPerToken)
+    // Qwen4 on 32 hot under four requests: 31.8 GB active, 22.4 mapped, 1.5 copies, 1 GB of prefixes, 2 GB of states
+    val p = Memory.parts(318 * gb / 10, 224 * gb / 10, 15 * gb / 10, gb, 2 * gb)
+    assertEquals(p.contexts, 2 * gb)
     assertEquals(p.other, 318 * gb / 10 - 224 * gb / 10 - 15 * gb / 10 - gb - p.contexts)
 
   test("the room for a generation: its own reservation and those of the ones running"):

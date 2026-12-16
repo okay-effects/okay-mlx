@@ -205,11 +205,11 @@ object Memory:
     }
 
   /** WHERE THE GATEWAY'S MEMORY GOES: MLX's active memory split into the mapped weights (counted by MLX, held by the
-   * file cache), the hot copies (measured after the load and each reslot), the prefixes kept in memory, the running
-   * contexts (their tokens × `kvBytesPerToken`: an ESTIMATE) and the rest — buffers, the live caches' growth beyond
-   * the estimate, what nothing above names. Bytes */
+   * file cache), the hot copies (measured after the load and each reslot), the prefixes kept in memory (each
+   * snapshot's blocks: two sharing a block count it twice), the running generations' own states (mlx-scala's
+   * `Session.stateBytes`, less the KV blocks a snapshot holds too) and the rest — buffers, activations, what nothing
+   * above names. Bytes */
   final case class Parts(weights: Long, hot: Long, prefixes: Long, contexts: Long, other: Long)
 
-  def parts(active: Long, weights: Long, hot: Long, prefixes: Long, contextTokens: Long): Parts =
-    val contexts = contextTokens * kvBytesPerToken
+  def parts(active: Long, weights: Long, hot: Long, prefixes: Long, contexts: Long): Parts =
     Parts(weights, hot, prefixes, contexts, active - weights - hot - prefixes - contexts)

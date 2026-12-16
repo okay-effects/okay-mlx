@@ -504,7 +504,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     val going = now.map { r =>
       val (done, total) = r.progress
       Switching.Going(r.model, r.client, r.prompt, r.cached, r.tokens, (System.nanoTime() - r.started) / 1000000L,
-        done, total, (System.nanoTime() - r.last) / 1000000L)
+        done, total, (System.nanoTime() - r.last) / 1000000L, r.stateBytes)
     }
     Switching.State(Option(snapshot), last._1, loading, switching, going,
       // MLX's counter read where we are, not through the MLX thread: a long prefill step (seconds, minutes at depth)
@@ -604,6 +604,9 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     def progress: (Int, Int) = generation match
       case c: MlxBackend.Cancellable => c.progress
       case _ => (0, 0)
+    def stateBytes: _root_.mlx.llm.Model.Bytes = generation match
+      case c: MlxBackend.Cancellable => c.stateBytes
+      case _ => _root_.mlx.llm.Model.Bytes(0L, 0L, 0L)
     def abandon(): Unit =
       val g = generation
       if g != null then g.close()
@@ -739,7 +742,8 @@ object Switching:
   /** a generation going on, as the panel shows it: prompt -1 while its prefill runs; `sinceTokenMs`: how long since it
    * last produced a token (a prefill or a stall) */
   final case class Going(model: String, client: String, prompt: Int, cached: Int, tokens: Int, millis: Long,
-      prefillDone: Int = 0, prefillTotal: Int = 0, sinceTokenMs: Long = 0):
+      prefillDone: Int = 0, prefillTotal: Int = 0, sinceTokenMs: Long = 0,
+      state: _root_.mlx.llm.Model.Bytes = _root_.mlx.llm.Model.Bytes(0L, 0L, 0L)):
     def perSecond: Double = if millis <= 0 then 0 else tokens * 1000.0 / millis
 
   final case class State(loaded: Option[Loaded], last: String, loading: Option[String], switching: Boolean,

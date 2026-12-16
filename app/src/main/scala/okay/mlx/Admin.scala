@@ -232,12 +232,13 @@ object Admin:
     if st.held < 0 || st.loaded.isEmpty then Json.Null
     else
       val l = st.loaded.get
-      val tokens = st.going.map(g => math.max(g.prompt, g.prefillDone).toLong + g.tokens).sum
+      val own = st.going.map(g => g.state.total - g.state.kvShared).foldLeft(0L)(_ + _)
       val p = Memory.parts(st.held, if MlxBackend.mapped then l.bytes else 0L, st.hot,
-        st.cache.fold(0L)(_.memoryBytes), tokens)
+        st.cache.fold(0L)(_.memoryBytes), own)
       Json.obj("weights_mapped_bytes" -> n(p.weights), "hot_copies_bytes" -> n(p.hot),
-        "prefixes_bytes" -> n(p.prefixes), "contexts_estimated_bytes" -> n(p.contexts),
-        "context_tokens" -> n(tokens), "other_bytes" -> n(p.other),
+        "prefixes_bytes" -> n(p.prefixes), "contexts_bytes" -> n(p.contexts),
+        "contexts_kv_bytes" -> n(st.going.map(_.state.kv).sum),
+        "contexts_kv_shared_bytes" -> n(st.going.map(_.state.kvShared).sum), "other_bytes" -> n(p.other),
         "mlx_cache_bytes" -> n(_root_.mlx.Mlx.cacheMemory), "mlx_peak_bytes" -> n(_root_.mlx.Mlx.peakMemory))
 
   def status(sw: Switching): Json =
@@ -256,7 +257,9 @@ object Admin:
         "client" -> s(g.client), "prompt_tokens" -> n(g.prompt), "cached_tokens" -> n(g.cached),
         "tokens" -> n(g.tokens), "millis" -> n(g.millis),
         "per_second" -> Json.num(math.round(g.perSecond * 10) / 10.0),
-        "prefill_done" -> n(g.prefillDone), "prefill_total" -> n(g.prefillTotal)))),
+        "prefill_done" -> n(g.prefillDone), "prefill_total" -> n(g.prefillTotal),
+        "state_kv_bytes" -> n(g.state.kv), "state_kv_shared_bytes" -> n(g.state.kvShared),
+        "state_other_bytes" -> n(g.state.other)))),
       "waiting" -> n(st.waiting),
       "controls" -> Json.Arr(st.controls.map((c, p, k) => Json.obj("client" -> s(c), "paused" -> Json.Bool(p), "priority" -> n(k)))),
       "waiters" -> Json.Arr(st.waiters.map((c, p) => Json.obj("client" -> s(c), "held" -> Json.Bool(p)))),
