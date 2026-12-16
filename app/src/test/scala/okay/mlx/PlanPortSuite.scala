@@ -52,8 +52,9 @@ class PlanPortSuite extends munit.FunSuite:
     for (c, i) <- program.zipWithIndex do
       val ok = port.allowed.get.toSet
       assert(ok.contains(ix(c)), s"at $i ('${c}'): allowed ${ok.map(cs).mkString}")
-      // inside a line no stop; a line's start is where the program may end
-      if i > 0 && program(i - 1) != '\n' then assert(!ok.contains(end), s"a stop token at $i")
+      // a stop never where a line is unfinished (after an operator or a colon); a finished last line may end
+      // the program without its newline (okay-weft 36e068b), so a stop may come after `x = 6 * 7` too
+      if i > 0 && "=*:>".contains(program(i - 1)) then assert(!ok.contains(end), s"a stop token at $i")
       port.took(ix(c))
     assert(port.done)
     assert(port.allowed.get.toSet.contains(end))
