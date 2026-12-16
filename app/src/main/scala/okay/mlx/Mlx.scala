@@ -86,7 +86,8 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   // another model's: the base's prefixes do not hold) — the base's on disk too, an adapter's in memory alone
   @volatile private var adapterNow: Option[String] = None
   private var adapterScope: _root_.mlx.Scope | Null = null
-  private val caches = scala.collection.mutable.Map[Option[String], PrefixCache](None -> cache)
+  // changed on the MLX thread, read by a status from any thread: a concurrent map (no torn iteration)
+  private val caches = scala.collection.concurrent.TrieMap[Option[String], PrefixCache](None -> cache)
   def adapter: Option[String] = adapterNow
 
   /** the adapter put on (or, None, taken off): no generation may be running (the caller waits for them). Whether it
@@ -117,8 +118,10 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
 
   /** the prefix cache as it stands: snapshots and bytes in memory, files and bytes on disk */
   def cacheStats: MlxBackend.CacheStats =
-    // read where we are, not through the MLX thread (a long prefill must not hold the status): a copy taken as it
-    // changes is good enough for a view
+    // read where we are, not through the MLX thread (a long prefill must not hold the status): NUMBERS only —
+    // mlx-scala's PrefixCache keeps its count and bytes as numbers, a snapshot its bytes from when it was made;
+    // never an MLX array here (a status reading a snapshot closed meanwhile crashed the gateway: okm_ndim).
+    // Anything an array must tell goes through the MLX thread (`mlx { … }`), as an operation of its own
     try
       val ps = caches.values.toVector
       val st = cache.store
