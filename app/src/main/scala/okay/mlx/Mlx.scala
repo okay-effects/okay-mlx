@@ -48,12 +48,19 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   }
 
   // WHAT ITS HOT COPIES HOLD, bytes: measured where nothing else runs (after the load, after each reslot) as MLX's
-  // active less the mapped weights (MLX counts them too) and the prefixes in memory — for /admin/status
+  // active less the weights (MLX counts mapped ones too) and the prefixes in memory — for /admin/status. The weights
+  // as MLX counts them: at most what the files hold (`bytes`), less where it holds less — a dense model's files hold
+  // tensors it never loads, and their size read as weights gave a negative rest
   @volatile private var hotNow = 0L
+  @volatile private var weightsNow = -1L
   def hotBytes: Long = hotNow
+  /** the weights MLX counts, measured with the hot copies; -1 before */
+  def weightsBytes: Long = weightsNow
   def measureHot(): Unit =
-    hotNow = Memory.copies(_root_.mlx.Mlx.activeMemory,
-      (if MlxBackend.mapped then bytes else 0L) + cacheStats.memoryBytes)
+    val held = math.max(0L, _root_.mlx.Mlx.activeMemory - cacheStats.memoryBytes)
+    val w = math.min(bytes, held)
+    weightsNow = w
+    hotNow = Memory.copies(held, w)
   // A PROMPT'S TOKENS, made on the caller's thread, not the MLX thread's: a 100k-token prompt takes a second or more
   // to render and tokenize, and every session decoding stopped for it (and twice: the gateway counts a request's
   // tokens, then starts it). The tokenizer keeps a word cache that is not thread safe, so one at a time here; the last

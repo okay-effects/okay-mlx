@@ -185,13 +185,15 @@ from scheduling. Prefill itself is 820 tok/s at any chunk size 256..2048 and una
   beats `~/.cache/mlx-scala/interactive.beat` at each request and while generating; a BATCH process (any other: the
   default role) is refused a big model while the beat is younger than `OKAY_BIG_INTERACTIVE_SECONDS` (600).
   `MLX_SCALA_BIG_WAIT_SECONDS=n` makes a batch job wait instead of fail. Run benchmarks that load Qwen4 as batch jobs.
-- `/admin/status` `memory_parts` (2026-12-15): MLX's active split by `Memory.parts` — `weights_mapped_bytes` (counted
-  by MLX, held by the file cache), `hot_copies_bytes` (measured after the load and each reslot, `MlxBackend.measureHot`),
-  `prefixes_bytes` (snapshots: blocks two share counted twice), `contexts_bytes` (EXACT since 2026-12-16: the running
+- `/admin/status` `memory_parts` (2026-12-15): MLX's active split by `Memory.parts` — `weights_mapped_bytes` (as MLX
+  counts them, held by the file cache: at most the resident files, measured with the hot copies — a dense model's files
+  hold tensors it never loads), `hot_copies_bytes` (measured after the load and each reslot, `MlxBackend.measureHot`;
+  fixed between reslots), `prefixes_bytes` (snapshots; a KV block several share counted once — mlx-scala
+  `PrefixCache.bytes`, 2026-12-16), `contexts_bytes` (EXACT: the running
   generations' states by mlx-scala `Session.stateBytes`, less KV blocks a snapshot holds too; `contexts_kv_bytes`,
   `contexts_kv_shared_bytes`; per generation `state_*_bytes`), `other_bytes` (the rest: buffers, activations),
-  plus `mlx_cache_bytes`,
-  `mlx_peak_bytes` (the heap: `footprint <pid>`, Untagged);
+  plus `mlx_cache_bytes`, `mlx_peak_bytes` (MLX's peak since start: NOT memory used — a load maps every file of the
+  model as arrays before it drops what it does not use, so Qwen4's peak is its 35.2 GB of files, none of it read);
   and `machine` (free, file cache, anonymous, wired, compressed, swap; `Memory.machine`, sysctl at most every 5 s).
 - A short answer (under 8 tokens, `Metrics.shortReply`) is shown by its decode time (`decode_ms` in /admin/status
   `recent` and `last_generation`, the monitor, the desktop panel), not tokens a second: 5 tokens over 17 s in a batch

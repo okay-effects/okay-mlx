@@ -233,7 +233,8 @@ object Admin:
     else
       val l = st.loaded.get
       val own = st.going.map(g => g.state.total - g.state.kvShared).foldLeft(0L)(_ + _)
-      val p = Memory.parts(st.held, if MlxBackend.mapped then l.bytes else 0L, st.hot,
+      val weights = if st.weights >= 0 then st.weights else if MlxBackend.mapped then l.bytes else 0L
+      val p = Memory.parts(st.held, weights, st.hot,
         st.cache.fold(0L)(_.memoryBytes), own)
       Json.obj("weights_mapped_bytes" -> n(p.weights), "hot_copies_bytes" -> n(p.hot),
         "prefixes_bytes" -> n(p.prefixes), "contexts_bytes" -> n(p.contexts),

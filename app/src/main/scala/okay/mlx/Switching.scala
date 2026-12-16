@@ -515,7 +515,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       controls.asScala.toVector.map((c, k) => (c, k.paused, k.priority)).sortBy(_._1),
       try heavyWaiters.toVector.map(w => (w.client, controlOf(w.client).paused))
         catch case _: RuntimeException => Vector.empty,
-      Option(current).filter(_ => !switching).fold(0L)(_.hotBytes))
+      Option(current).filter(_ => !switching).fold(0L)(_.hotBytes),
+      Option(current).filter(_ => !switching).fold(-1L)(_.weightsBytes))
 
   /** MEMORY AS IT IS NOW, before a request: a mixture of experts whole under pressure put on its hot experts alone;
    * hot, and memory easy again for ten minutes, whole again — IN PLACE (mlx-scala's reslot: no reload, the prefixes
@@ -749,7 +750,7 @@ object Switching:
   final case class State(loaded: Option[Loaded], last: String, loading: Option[String], switching: Boolean,
       going: Vector[Going], held: Long, idleSeconds: Long, lastTiming: Option[(Timing, Long)], waiting: Int = 0,
       cache: Option[MlxBackend.CacheStats] = None, controls: Vector[(String, Boolean, Int)] = Vector.empty,
-      waiters: Vector[(String, Boolean)] = Vector.empty, hot: Long = 0L)
+      waiters: Vector[(String, Boolean)] = Vector.empty, hot: Long = 0L, weights: Long = -1L)
   /** what is said of a client: held, and a priority (0 is none) */
   final case class Control(paused: Boolean = false, priority: Int = 0)
   /** the waiter to go next, oldest first: not held, the highest priority, the oldest of those */
