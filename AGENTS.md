@@ -189,7 +189,9 @@ from scheduling. Prefill itself is 820 tok/s at any chunk size 256..2048 and una
   counts them, held by the file cache: at most the resident files, measured with the hot copies — a dense model's files
   hold tensors it never loads), `hot_copies_bytes` (measured after the load and each reslot, `MlxBackend.measureHot`;
   fixed between reslots), `prefixes_bytes` (snapshots; a KV block several share counted once — mlx-scala
-  `PrefixCache.bytes`, 2026-12-16), `contexts_bytes` (EXACT: the running
+  `PrefixCache.bytes`, 2026-12-16; and Qwen4's delta-rule states, counted 0 until then: after an 8-task orchestra
+  run 100 snapshots held 8.3 GB, the cache said 1.0, `other_bytes` read 7.3 GB idle and `OKAY_MLX_PREFIX_GB` 4 never
+  dropped one — clearing the prefixes freed it all; `leakProbe` in mlx-scala shows a session leaves 0), `contexts_bytes` (EXACT: the running
   generations' states by mlx-scala `Session.stateBytes`, less KV blocks a snapshot holds too; `contexts_kv_bytes`,
   `contexts_kv_shared_bytes`; per generation `state_*_bytes`), `other_bytes` (the rest: buffers, activations),
   plus `mlx_cache_bytes`, `mlx_peak_bytes` (MLX's peak since start: NOT memory used — a load maps every file of the
