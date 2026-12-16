@@ -66,29 +66,30 @@ object PlanPort:
   /** THE VOCABULARY AS A PREFIX TREE: a step follows only the prefixes the grammar allows, so it costs what the valid
    * continuations cost, not the whole vocabulary. Edges and terminal token ids are flat arrays, sorted by node. */
   final class Trie(text: Int => String, vocab: Int, stops: Set[Int]):
-    private val children = scala.collection.mutable.LongMap.empty[Int]
-    private var nodes = 1
-    private val terminal = scala.collection.mutable.ArrayBuffer.empty[(Int, Int)]
     private val texts = new Array[String](vocab)
     /** the text of a token (decoded once, with the trie) */
     def tokenText(t: Int): String = if t >= 0 && t < vocab then texts(t) else ""
-    for t <- 0 until vocab do
-      val s = text(t)
-      texts(t) = s
-      if s.nonEmpty && !stops.contains(t) then
-        var node = 0
-        for c <- s do
-          node = children.getOrElseUpdate((node.toLong << 32) | c.toLong, { val n = nodes; nodes += 1; n })
-        terminal += ((node, t))
-    // the edges of a node, contiguous: sorted by (node, character)
-    private val edges = children.toArray.sortBy(_._1)
-    private val edgeStart = new Array[Int](nodes + 1)
-    private val edgeChar = new Array[Char](edges.length)
-    private val edgeChild = new Array[Int](edges.length)
-    private val terms = terminal.sortBy(_._1)
-    private val termStart = new Array[Int](nodes + 1)
-    private val termIds = new Array[Int](terms.length)
-    locally {
+    // the edges of a node, contiguous: sorted by (node, character); terminal ids likewise. Built from a map and tuples
+    // that are LOCAL here: kept as fields they stayed alive with the trie (a million edges as boxed pairs, a few kept)
+    private val (edgeStart, edgeChar, edgeChild, termStart, termIds) =
+      val children = scala.collection.mutable.LongMap.empty[Int]
+      var nodes = 1
+      val terminal = scala.collection.mutable.ArrayBuffer.empty[(Int, Int)]
+      for t <- 0 until vocab do
+        val s = text(t)
+        texts(t) = s
+        if s.nonEmpty && !stops.contains(t) then
+          var node = 0
+          for c <- s do
+            node = children.getOrElseUpdate((node.toLong << 32) | c.toLong, { val n = nodes; nodes += 1; n })
+          terminal += ((node, t))
+      val edges = children.toArray.sortBy(_._1)
+      val edgeStart = new Array[Int](nodes + 1)
+      val edgeChar = new Array[Char](edges.length)
+      val edgeChild = new Array[Int](edges.length)
+      val terms = terminal.sortBy(_._1)
+      val termStart = new Array[Int](nodes + 1)
+      val termIds = new Array[Int](terms.length)
       var at = 0; var n = 0
       while n < nodes do
         edgeStart(n) = at
@@ -102,7 +103,7 @@ object PlanPort:
         while at < terms.length && terms(at)._1 == n do { termIds(at) = terms(at)._2; at += 1 }
         n += 1
       termStart(nodes) = at
-    }
+      (edgeStart, edgeChar, edgeChild, termStart, termIds)
 
     /** every token whose whole text is a valid continuation from `from`, collected in `out` */
     def walk(from: GrammarMode, out: scala.collection.mutable.ArrayBuffer[Int]): Unit =
