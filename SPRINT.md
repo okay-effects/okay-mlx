@@ -60,8 +60,10 @@ lessons and the wiring in okay-mlx. Spec: `specs/decode-port-lessons.md`. Stages
   OUTCOME 2026-12-12: `Mlx.startWith` builds `Ports.both` from `Lessons.decodeConstraints(vocab)` per request
   (`Settings.lessonConstraints`, `OKAY_MLX_LESSON_CONSTRAINTS`, on). Committed 1711ff0.
 - [x] **D4 — measurement and refinement**: measure effect, refine if needed, document the workflow.
-  OUTCOME 2026-12-12: live on Qwen3-4B (:8095) — `forbidden_tokens` works; `forbidden_text` masks only the FIRST
-  token ("Banana" = `Ban`+`ana` is not blocked). Documented in specs/decode-port-lessons.md. Committed 4270c2a.
+  OUTCOME 2026-12-14: the refinement done - `forbidden_text` is the whole token sequence and `forbidden_sequence
+  {tokens}` the explicit form; `LessonPort` keeps the last tokens and blocks only the one completing a sequence, so a
+  word spelled in pieces ("Ban"+"ana") is stopped (the first-token mask was not). LessonPortSuite 12/12,
+  LessonsSuite, EventsSuite green.
 - [x] **D5 — automatic constraint extraction** (opened 2026-12-15): extraction proposes, the owner approves.
   `scripts/learn.sc` scans user messages for corrections (EN+RU patterns), each becomes a `forbidden_text`
   proposal template; `lessons_propose` stores `Proposed` (hits 0, never applied); `lessons_approve` → `Active`

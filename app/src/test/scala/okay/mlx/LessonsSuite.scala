@@ -302,8 +302,8 @@ class LessonsSuite extends munit.FunSuite:
     val cs = Lessons.decodeConstraints(vocab)
     assertEquals(cs.length, 1)  // only L1's
     cs.head match
-      case ForbiddenTokens("L1", ids) => assertEquals(ids, Set(5))
-      case other => fail(s"expected ForbiddenTokens, got $other")
+      case ForbiddenSequence("L1", ids) => assertEquals(ids, Vector(5))
+      case other => fail(s"expected ForbiddenSequence, got $other")
 
   // ── D5: the approval flow (propose → approve / reject), specs/decode-port-lessons.md ──
 
@@ -357,8 +357,8 @@ class LessonsSuite extends munit.FunSuite:
     val cs = Lessons.decodeConstraints(vocab)
     assertEquals(cs.length, 1)
     cs.head match
-      case ForbiddenTokens("L1", ids) => assertEquals(ids, Set(3))
-      case other => fail(s"expected ForbiddenTokens, got $other")
+      case ForbiddenSequence("L1", ids) => assertEquals(ids, Vector(3))
+      case other => fail(s"expected ForbiddenSequence, got $other")
 
   test("approve: approving twice is a no-op (one event)"):
     val source = Json.obj("session" -> Json.Str("approve2"))

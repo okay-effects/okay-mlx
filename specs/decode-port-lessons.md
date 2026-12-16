@@ -1,6 +1,7 @@
 # Decode port for lessons — spec (okay-mlx, 2026-12-11)
 
-Status: D1-D3 implemented and committed (bf1e5c4, cb73cfe, f01d148); D4 measured live (see below). The owner chose
+Status: D1-D3 implemented and committed (bf1e5c4, cb73cfe, f01d148); D4 measured live (see below), and the
+whole-sequence refinement done (2026-12-14). The owner chose
 "decode port / grammar masks" as the direction for lessons affecting generation (2026-12-10). This spec is the plan
 for connecting lessons to mlx-scala's existing `Port` trait; the code follows after approval.
 
@@ -273,14 +274,24 @@ enforces this (only `Active` is applied; D2).
 `POST /admin/lessons` gains actions `propose`, `approve`, `reject`; MCP gains `lessons_propose`, `lessons_approve`,
 `lessons_reject` (same JSON as the routes).
 
-### The D4 limit stands
+### The D4 limit is closed
 
-`forbidden_text` masks the FIRST TOKEN only: a word the model spells via sub-tokens ("Banana" = `Ban` + `ana`) is
-not blocked. learn.sc's proposal says so; the owner approves knowing it. Whole-sequence forbidding (the `took`
-state) remains the refinement that closes the gap — not this stage.
+`forbidden_text` is the whole text as a token sequence (`ForbiddenSequence`, the section below): a word the model
+spells in pieces ("Ban" + "ana") is stopped too.
 
 ### What this stage does NOT do
 
 - No LLM pass over the session (regex patterns only; the agent names the final wording).
 - No automatic saving of any kind (`--auto` is gone: proposals are shown, the owner decides).
-- No new constraint kinds (still masks only; `forbidden_tokens` with explicit ids stays the reliable form).
+- No new constraint kinds (still masks only).
+
+## Whole-sequence forbidding (2026-12-14, the D4 refine)
+
+`forbidden_text` is now the WHOLE text as a token sequence (`ForbiddenSequence`), not its first token, and
+`forbidden_sequence {tokens: [ids]}` is the explicit form. `LessonPort` keeps the last tokens (`took`, at most the
+longest sequence minus one) and blocks the next token only when it would COMPLETE a sequence: a prefix may still be
+written, so the model can reroute after "Ban" instead of being trapped at the start. A one-token sequence is a
+token; overlapping sequences (`[a,a]`, `[b,c,a]`) and a broken prefix (a token that does not continue it) are the
+suffix match. The mask is built only on a step where something is blocked (`allowed` is None otherwise), and the
+state is O(sequence length). Tests: LessonPortSuite (a sequence stopped at its last token, overlap, longer prefix,
+JSON forms) and LessonsSuite (decodeConstraints).
