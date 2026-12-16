@@ -22,8 +22,9 @@ import okay.llm.{Http, Request}
  *  - `POST /admin/unload {"force": false}`: no model in memory (refused while a generation runs, unless `force`);
  *  - `GET /admin/lessons`: the lessons learned (the agent's own mistakes and what worked);
  *  - `GET /admin/lessons/review`: the lessons needing review (NeedsReview, stale, or harmful > helpful);
- *  - `POST /admin/lessons {"action": "add"|"remove"|"confirm"|"refine"|"replace"|"retire"|"merge", ...}`: add, remove,
- *    confirm, or revise a lesson (specs/lesson-revision.md) */
+ *  - `POST /admin/lessons {"action": "add"|"propose"|"approve"|"reject"|"remove"|"confirm"|"refine"|
+ *    "replace"|"retire"|"merge", ...}`: add, propose (awaits the owner's approval), approve or reject a proposal,
+ *    remove, confirm, or revise a lesson (specs/lesson-revision.md, specs/decode-port-lessons.md D5) */
 object Admin:
   private def s(x: String): Json = Json.Str(x)
   private def n(x: Long): Json = Json.num(x)
@@ -122,6 +123,31 @@ object Admin:
               body.field("constraints").map(_.list.toVector).getOrElse(Vector.empty))) match
               case Some(lesson) => Http.json(200, Json.obj("lesson" -> Lessons.Lesson.json(lesson)))
               case None => error(400, "{\"rule\", \"scope\", \"signals\", \"source\"} are wanted")
+          case "propose" =>
+            (for
+              rule <- body.field("rule").map(_.string)
+              scope <- body.field("scope").map(_.string)
+              signals <- body.field("signals").map(_.list.map(_.string))
+              source <- body.field("source")
+            yield Lessons.propose(rule, scope, signals, source,
+              body.field("constraints").map(_.list.toVector).getOrElse(Vector.empty))) match
+              case Some(lesson) => Http.json(200, Json.obj("lesson" -> Lessons.Lesson.json(lesson)))
+              case None => error(400, "{\"rule\", \"scope\", \"signals\", \"source\"} are wanted")
+          case "approve" =>
+            body.field("id").map(_.string) match
+              case Some(id) =>
+                Lessons.approve(id) match
+                  case Some(lesson) => Http.json(200, Json.obj("lesson" -> Lessons.Lesson.json(lesson)))
+                  case None => error(404, "lesson not found")
+              case None => error(400, "{\"id\": \"L1\"} is wanted")
+          case "reject" =>
+            (for
+              id <- body.field("id").map(_.string)
+              reason <- body.field("reason").map(_.string)
+            yield Lessons.reject(id, reason)) match
+              case Some(Some(lesson)) => Http.json(200, Json.obj("lesson" -> Lessons.Lesson.json(lesson)))
+              case Some(None) => error(404, "lesson not found")
+              case None => error(400, "{\"id\", \"reason\"} are wanted")
           case "remove" =>
             body.field("id").map(_.string) match
               case Some(id) =>
@@ -181,7 +207,8 @@ object Admin:
                       "superseded" -> Json.Arr(superseded.map(Lessons.Lesson.json(_)))))
                   case None => error(404, "lessons not found")
               case _ => error(400, "{\"ids\", \"rule\", \"scope\", \"reason\"} are wanted")
-          case action => error(400, s"unknown action: $action (want add|remove|confirm|refine|replace|retire|merge)")
+          case action => error(400, s"unknown action: $action (want add|propose|approve|reject|remove|confirm|" +
+            s"refine|replace|retire|merge)")
       case (_, path) => error(404, path)
 
   /** Prometheus' text: the counters and what the machine and the model are now */

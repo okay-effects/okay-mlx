@@ -49,12 +49,26 @@ lessons and the wiring in okay-mlx. Spec: `specs/decode-port-lessons.md`. Stages
   `allowed` returns the tokens not forbidden. `Vocab` trait abstracts the tokenizer for testing. Done when: a suite
   (no model) covers the port's logic.
   OUTCOME 2026-12-11: LessonPortSuite 8/8. Committed bf1e5c4.
-- [ ] **D2 — constraints field in lessons**: `Lesson` gains a `constraints: Vector[LessonConstraint]` field;
+- [x] **D2 — constraints field in lessons**: `Lesson` gains a `constraints: Vector[LessonConstraint]` field;
   `lessons_add` accepts a `constraints` field (JSON). Backward compatible. Done when: a suite covers adding a lesson
   with constraints, reading it back.
-- [ ] **D3 — wiring in Mlx.scala**: when a request arrives, read `Lessons.applicable`, build constraints, create
+  OUTCOME 2026-12-12: `constraints: Vector[Json]` on `Lesson`, `LessonConstraint.of` parses `forbidden_text`/
+  `forbidden_tokens`; backward-compatible read (old lessons = empty). LessonsSuite 26/26, EventsSuite 9/9.
+  Committed cb73cfe (Lessons), f01d148 (routes/MCP).
+- [x] **D3 — wiring in Mlx.scala**: when a request arrives, read `Lessons.applicable`, build constraints, create
   `LessonPort`, pass to `Session`. Done when: a live test on Qwen4 shows the constraint works.
-- [ ] **D4 — measurement and refinement**: measure effect, refine if needed, document the workflow.
+  OUTCOME 2026-12-12: `Mlx.startWith` builds `Ports.both` from `Lessons.decodeConstraints(vocab)` per request
+  (`Settings.lessonConstraints`, `OKAY_MLX_LESSON_CONSTRAINTS`, on). Committed 1711ff0.
+- [x] **D4 — measurement and refinement**: measure effect, refine if needed, document the workflow.
+  OUTCOME 2026-12-12: live on Qwen3-4B (:8095) — `forbidden_tokens` works; `forbidden_text` masks only the FIRST
+  token ("Banana" = `Ban`+`ana` is not blocked). Documented in specs/decode-port-lessons.md. Committed 4270c2a.
+- [x] **D5 — automatic constraint extraction** (opened 2026-12-15): extraction proposes, the owner approves.
+  `scripts/learn.sc` scans user messages for corrections (EN+RU patterns), each becomes a `forbidden_text`
+  proposal template; `lessons_propose` stores `Proposed` (hits 0, never applied); `lessons_approve` → `Active`
+  (constraint live on the next request), `lessons_reject` → `Retired`. Nothing saved without the owner. Done when:
+  a suite covers propose/approve/reject and a live gateway serves the cycle.
+  OUTCOME 2026-12-15: LessonsSuite 34/34 (8 new D5 tests), EventsSuite 9/9. Routes + MCP tools added. learn.sc
+  rewritten (user-only query, correction regex, sentence extraction, no `--auto`). Verified on real sessions.
 
 ## Now: lesson revision (opened 2026-12-10, the owner: "lessons must be revisable by results too")
 

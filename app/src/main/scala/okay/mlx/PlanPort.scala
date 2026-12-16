@@ -1,7 +1,7 @@
 package okay.mlx
 
 import mlx.llm.Tokenizer
-import weft.graph.{GrammarMode, PlanGrammar, ProgGrammar}
+import weft.graph.{GrammarMode, OptionsGrammar, PlanGrammar, ProgGrammar}
 
 /** THE GRAMMARS AT THE GATEWAY (SPEC §17.6, §17.8): Weft's plan and program grammars as mlx-scala's decode `Port` -
  * before each token the ids whose text keeps the answer a valid prefix are allowed, and the token taken moves the
@@ -36,11 +36,14 @@ final class PlanPort(text: Int => String, vocab: Int, stops: Set[Int], start: Gr
       text(token).foldLeft(Option(mode))((m, c) => m.flatMap(_.next(c))).foreach(mode = _)
 
 object PlanPort:
-  /** the mode of the grammar `name` (`plan`, `prog`) starts at, or none for a name this gateway does not know;
-   * `kind` is the plan's answer kind */
+  /** the mode of the grammar `name` (`plan`, `prog`, `options`) starts at, or none for a name this gateway does not
+   * know; `kind` is the plan's answer kind or the options' symbols (comma separated) */
   def start(name: String, kind: String = ""): Option[GrammarMode] = name match
     case "plan" => Some(PlanGrammar.start(kind))
     case "prog" => Some(ProgGrammar.startForWriter)
+    case "options" =>
+      val os = kind.split(",", -1).toVector.filter(_.nonEmpty)
+      if os.isEmpty then None else Some(OptionsGrammar.start(os))
     case _ => None
 
   /** the port of the grammar `name`, or none for a name this gateway does not know */

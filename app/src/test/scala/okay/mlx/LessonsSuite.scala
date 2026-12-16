@@ -304,3 +304,89 @@ class LessonsSuite extends munit.FunSuite:
     cs.head match
       case ForbiddenTokens("L1", ids) => assertEquals(ids, Set(5))
       case other => fail(s"expected ForbiddenTokens, got $other")
+
+  // ── D5: the approval flow (propose → approve / reject), specs/decode-port-lessons.md ──
+
+  test("propose: a lesson awaiting approval — Proposed, hits 0, never applied"):
+    val source = Json.obj("session" -> Json.Str("propose"))
+    val constraints = Vector(Json.obj("kind" -> Json.Str("forbidden_text"), "text" -> Json.Str("banana")))
+    val lesson = propose("Never write banana", "global", Vector("user_correction"), source, constraints)
+    assertEquals(lesson.id, "L1")
+    assertEquals(lesson.status, LessonStatus.Proposed)
+    assertEquals(lesson.hits, 0)
+    assertEquals(lesson.constraints, constraints)
+    // never applied: not in applicable, its constraint not in decodeConstraints
+    assert(!Lessons.applicable.exists(_.id == "L1"))
+    val vocab = new Vocab:
+      def size: Int = 10
+      def encode(text: String): Array[Int] = if text == "banana" then Array(3) else Array.empty
+    assertEquals(Lessons.decodeConstraints(vocab).length, 0)
+
+  test("propose: dedupe — the same rule updates the proposal, one lesson"):
+    val source = Json.obj("session" -> Json.Str("propose2"))
+    propose("Rule X", "project", Vector("sig1"), source)
+    val again = propose("Rule X", "project", Vector("sig2"), source)
+    assertEquals(read().length, 1)
+    assertEquals(again.id, "L1")
+    assertEquals(again.status, LessonStatus.Proposed)
+    assertEquals(again.signals, Vector("sig1", "sig2"))  // merged
+    assertEquals(again.hits, 0)  // still nothing applied
+
+  test("propose: an existing Active lesson is untouched (a proposal does not downgrade it)"):
+    val source = Json.obj("session" -> Json.Str("propose3"))
+    add("Rule A", "project", Vector("sig1"), source)
+    val again = propose("Rule A", "project", Vector("sig2"), source)
+    assertEquals(again.status, LessonStatus.Active)
+    assertEquals(again.signals, Vector("sig1"))  // unchanged
+    assertEquals(again.hits, 1)
+
+  test("approve: a proposal becomes Active, an Approved event, its constraint goes live"):
+    val source = Json.obj("session" -> Json.Str("approve"))
+    val constraints = Vector(Json.obj("kind" -> Json.Str("forbidden_text"), "text" -> Json.Str("banana")))
+    propose("Never write banana", "global", Vector("user_correction"), source, constraints)
+    val approved = approve("L1")
+    assert(approved.nonEmpty)
+    assertEquals(approved.get.status, LessonStatus.Active)
+    assert(approved.get.events.exists(_.kind == "Approved"))
+    assertEquals(approved.get.hits, 0)  // still: nothing applied yet
+    // now it applies
+    assert(Lessons.applicable.exists(_.id == "L1"))
+    val vocab = new Vocab:
+      def size: Int = 10
+      def encode(text: String): Array[Int] = if text == "banana" then Array(3) else Array.empty
+    val cs = Lessons.decodeConstraints(vocab)
+    assertEquals(cs.length, 1)
+    cs.head match
+      case ForbiddenTokens("L1", ids) => assertEquals(ids, Set(3))
+      case other => fail(s"expected ForbiddenTokens, got $other")
+
+  test("approve: approving twice is a no-op (one event)"):
+    val source = Json.obj("session" -> Json.Str("approve2"))
+    propose("Rule X", "project", Vector("sig"), source)
+    approve("L1")
+    val twice = approve("L1")
+    assert(twice.nonEmpty)
+    assertEquals(twice.get.status, LessonStatus.Active)
+    assertEquals(twice.get.events.count(_.kind == "Approved"), 1)
+
+  test("approve: a lesson not found is None"):
+    assertEquals(approve("L999"), None)
+
+  test("reject: a proposal becomes Retired, a Rejected event with the reason"):
+    val source = Json.obj("session" -> Json.Str("reject"))
+    propose("Rule X", "project", Vector("sig"), source)
+    val rejected = reject("L1", "too broad")
+    assert(rejected.nonEmpty)
+    assertEquals(rejected.get.status, LessonStatus.Retired)
+    assert(rejected.get.events.exists(e => e.kind == "Rejected" && e.note.contains("too broad")))
+    // still in the file (history), never applied
+    assertEquals(read().length, 1)
+    assert(!Lessons.applicable.exists(_.id == "L1"))
+
+  test("reject: a lesson not Proposed is untouched (retire is for those)"):
+    val source = Json.obj("session" -> Json.Str("reject2"))
+    add("Rule A", "project", Vector("sig"), source)
+    val rejected = reject("L1", "no")
+    assert(rejected.nonEmpty)
+    assertEquals(rejected.get.status, LessonStatus.Active)
+    assert(!rejected.get.events.exists(_.kind == "Rejected"))

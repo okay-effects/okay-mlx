@@ -186,6 +186,34 @@ object Mcp:
       "constraints" -> Json.obj("type" -> s("array"), "items" -> Json.obj("type" -> s("object")),
         "description" -> s("Decode constraints: forbidden_text {text} or forbidden_tokens {tokens: [ids]}")))))
 
+  val lessonsProposeTool: Json = Json.obj("name" -> s("lessons_propose"),
+    "description" -> s("Propose a lesson awaiting the owner's approval: stored `Proposed` (hits 0), never applied. " +
+      "`constraints` (optional): decode constraints — " +
+      "[{\"kind\": \"forbidden_text\", \"text\": \"...\"}] — they reach generation only after the owner approves " +
+      "(lessons_approve) or declines (lessons_reject)"),
+    "inputSchema" -> Json.obj("type" -> s("object"), "properties" -> Json.obj(
+      "rule" -> Json.obj("type" -> s("string"), "description" -> s("The lesson rule")),
+      "scope" -> Json.obj("type" -> s("string"), "description" -> s("project or global")),
+      "signals" -> Json.obj("type" -> s("array"), "items" -> Json.obj("type" -> s("string"))),
+      "source" -> Json.obj("type" -> s("object")),
+      "constraints" -> Json.obj("type" -> s("array"), "items" -> Json.obj("type" -> s("object")),
+        "description" -> s("Decode constraints: forbidden_text {text} or forbidden_tokens {tokens: [ids]}")))))
+
+  val lessonsApproveTool: Json = Json.obj("name" -> s("lessons_approve"),
+    "description" -> s("Approve a proposal: `Proposed` becomes `Active` (its constraints go live on the next " +
+      "request). A lesson that is not Proposed is untouched"),
+    "inputSchema" -> Json.obj("type" -> s("object"), "required" -> Json.arr(s("id")),
+      "properties" -> Json.obj(
+        "id" -> Json.obj("type" -> s("string")))))
+
+  val lessonsRejectTool: Json = Json.obj("name" -> s("lessons_reject"),
+    "description" -> s("Decline a proposal: `Proposed` becomes `Retired` (kept for history, never applied). " +
+      "A lesson that is not Proposed is untouched"),
+    "inputSchema" -> Json.obj("type" -> s("object"), "required" -> Json.arr(s("id"), s("reason")),
+      "properties" -> Json.obj(
+        "id" -> Json.obj("type" -> s("string")),
+        "reason" -> Json.obj("type" -> s("string"), "description" -> s("Why the proposal is declined")))))
+
   val lessonsConfirmTool: Json = Json.obj("name" -> s("lessons_confirm"),
     "description" -> s("Confirm or deny a lesson (updates hits, helpful, confidence)"),
     "inputSchema" -> Json.obj("type" -> s("object"), "properties" -> Json.obj(
@@ -266,7 +294,8 @@ object Mcp:
         case Some(x) if x.startsWith("notifications/") => Http.respond[R](202, "text/plain", "")
         case Some("ping") => Http.json[R](200, reply(id, Json.obj()))
         case Some("tools/list") => Http.json[R](200, reply(id, Json.obj("tools" -> Json.arr(
-          statusTool, lessonsTool, lessonsAddTool, lessonsConfirmTool, lessonsRemoveTool,
+          statusTool, lessonsTool, lessonsAddTool, lessonsProposeTool, lessonsApproveTool, lessonsRejectTool,
+          lessonsConfirmTool, lessonsRemoveTool,
           lessonsReviewTool, lessonsRefineTool, lessonsReplaceTool, lessonsRetireTool, lessonsMergeTool,
           workshopCreateTool, workshopJobsTool))))
         case Some("tools/call") =>
@@ -288,6 +317,37 @@ object Mcp:
                 case Some(lesson) => Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
                   "type" -> s("text"), "text" -> s(Lessons.Lesson.json(lesson).render))))))
                 case None => Http.json[R](200, failure(id, -32602, "rule, scope, signals, source are required"))
+            case "lessons_propose" =>
+              val args = params.field("arguments").getOrElse(Json.obj())
+              (for
+                rule <- args.field("rule").map(_.string)
+                scope <- args.field("scope").map(_.string)
+                signals <- args.field("signals").map(_.list.map(_.string))
+                source <- args.field("source")
+              yield Lessons.propose(rule, scope, signals, source,
+                args.field("constraints").map(_.list.toVector).getOrElse(Vector.empty))) match
+                case Some(lesson) => Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
+                  "type" -> s("text"), "text" -> s(Lessons.Lesson.json(lesson).render))))))
+                case None => Http.json[R](200, failure(id, -32602, "rule, scope, signals, source are required"))
+            case "lessons_approve" =>
+              val args = params.field("arguments").getOrElse(Json.obj())
+              args.field("id").map(_.string) match
+                case Some(lid) =>
+                  Lessons.approve(lid) match
+                    case Some(lesson) => Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
+                      "type" -> s("text"), "text" -> s(Lessons.Lesson.json(lesson).render))))))
+                    case None => Http.json[R](200, failure(id, -32602, "lesson not found"))
+                case None => Http.json[R](200, failure(id, -32602, "id is required"))
+            case "lessons_reject" =>
+              val args = params.field("arguments").getOrElse(Json.obj())
+              (for
+                lid <- args.field("id").map(_.string)
+                reason <- args.field("reason").map(_.string)
+              yield Lessons.reject(lid, reason)) match
+                case Some(Some(lesson)) => Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
+                  "type" -> s("text"), "text" -> s(Lessons.Lesson.json(lesson).render))))))
+                case Some(None) => Http.json[R](200, failure(id, -32602, "lesson not found"))
+                case None => Http.json[R](200, failure(id, -32602, "id and reason are required"))
             case "lessons_confirm" =>
               val args = params.field("arguments").getOrElse(Json.obj())
               (for

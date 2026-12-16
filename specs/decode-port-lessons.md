@@ -171,7 +171,8 @@ Done when: a measurement report and a refined implementation.
 
 - No bias (only masks). Bias needs a different `Port` design (not just `allowed`, but a probability shift).
 - No whole-sequence forbidding (only first-token). Whole-sequence needs state tracking in `took`.
-- No automatic constraint extraction (the agent adds constraints manually when creating the lesson).
+- No automatic constraint extraction (the agent adds constraints manually when creating the lesson). — **lifted by
+  D5 below**: extraction proposes, the owner approves; nothing is saved or applied without approval.
 - No combination with quote port (lesson port only when no quote, for now).
 
 ## Gotchas
@@ -235,3 +236,51 @@ from writing "Banana." First-token forbidding blocks the single-token path only.
 guess overlap, as mlx-scala does for any port — that is the mlx-scala side's cost, not the lessons').
 
 **Cleanup**: test lesson L6 (the banana/`Ġa` experiments) retired; the test gateway on :8095 stopped.
+
+## D5 — automatic constraint extraction (2026-12-15)
+
+The line above "No automatic constraint extraction" is lifted — but extraction **proposes**, it never saves. The
+owner's law stands: nothing enters the store as `Active` (and nothing masks a token) without the owner's approval.
+
+### The flow
+
+1. `scripts/learn.sc` scans the session's **user** messages for corrections that name forbidden text —
+   "never write X", "don't say X", "stop using X", "не пиши X", "перестань говорить X", "больше не X".
+   (English and Russian patterns; quoted phrases are exact, bare words are captured and flagged.) Each candidate
+   becomes a lesson carrying `constraints: [{"kind": "forbidden_text", "text": "X"}]`.
+2. The agent shows the candidates to the owner. Only then does it call `lessons_propose` (MCP) or
+   `POST /admin/lessons {"action": "propose", ...}` — the lesson is stored `Proposed`, hits 0, never applied.
+3. The owner approves (`lessons_approve` / `{"action": "approve", "id"}`) → `Active`, the constraint goes live on
+   the next request (the port is built per request); or declines (`lessons_reject` / `{"action": "reject", "id",
+   "reason"}`) → `Retired`, kept for history.
+4. Dedupe: a phrase already forbidden by any stored lesson (any status) is not proposed again (learn.sc checks the
+   store file directly); `propose` itself dedupes by rule text.
+
+### Store verbs (Lessons.scala)
+
+- `propose(rule, scope, signals, source, constraints)` — like `add`, but `Proposed` and hits 0. An existing
+  `Proposed` lesson with the same rule is updated (signals merged, given constraints win); any other existing lesson
+  is returned untouched — a proposal never downgrades an applied lesson.
+- `approve(id)` — `Proposed` → `Active` with an `Approved` event. Not `Proposed`: untouched (approving twice is a
+  no-op).
+- `reject(id, reason)` — `Proposed` → `Retired` with a `Rejected` event. Not `Proposed`: untouched.
+
+`Proposed` is never in `applicable`, so its constraint never reaches a generation — the lifecycle gate already
+enforces this (only `Active` is applied; D2).
+
+### Routes and MCP
+
+`POST /admin/lessons` gains actions `propose`, `approve`, `reject`; MCP gains `lessons_propose`, `lessons_approve`,
+`lessons_reject` (same JSON as the routes).
+
+### The D4 limit stands
+
+`forbidden_text` masks the FIRST TOKEN only: a word the model spells via sub-tokens ("Banana" = `Ban` + `ana`) is
+not blocked. learn.sc's proposal says so; the owner approves knowing it. Whole-sequence forbidding (the `took`
+state) remains the refinement that closes the gap — not this stage.
+
+### What this stage does NOT do
+
+- No LLM pass over the session (regex patterns only; the agent names the final wording).
+- No automatic saving of any kind (`--auto` is gone: proposals are shown, the owner decides).
+- No new constraint kinds (still masks only; `forbidden_tokens` with explicit ids stays the reliable form).

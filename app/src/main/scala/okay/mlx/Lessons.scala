@@ -162,6 +162,62 @@ object Lessons:
         lesson
   }
 
+  // ── the approval flow (specs/decode-port-lessons.md D5): a proposal never applies until approved ──
+
+  /** propose: a lesson awaiting the owner's approval — `Proposed`, hits 0, never applied (`applicable` is `Active`
+    * only). Dedupe by rule text: an existing `Proposed` lesson with the same rule is updated (signals merged, given
+    * constraints win); any other existing lesson is returned untouched — a proposal never downgrades one applied. */
+  def propose(rule: String, scope: String, signals: Vector[String], source: Json,
+      constraints: Vector[Json] = Vector.empty): Lesson = lock.synchronized {
+    val lessons = read()
+    lessons.find(_.rule == rule) match
+      case Some(existing) if existing.status == LessonStatus.Proposed =>
+        val updated = existing.copy(
+          signals = (existing.signals ++ signals).distinct,
+          source = source,  // latest source wins
+          constraints = if constraints.nonEmpty then constraints else existing.constraints
+        )
+        val updatedLessons = lessons.map(l => if l.id == existing.id then updated else l)
+        write(updatedLessons)
+        updated
+      case Some(existing) => existing  // already applied or withdrawn: a proposal does not touch it
+      case None =>
+        val id = nextId(lessons)
+        val now = System.currentTimeMillis()
+        val lesson = Lesson(id, scope, rule, signals, source, Events.iso(now), 0, 0, 0.5,
+          LessonStatus.Proposed, Vector.empty, None, constraints)  // hits starts at 0: nothing applied yet
+        write(lessons :+ lesson)
+        lesson
+  }
+
+  /** approve: the owner accepted a proposal — `Proposed` becomes `Active` (its constraints go live on the next
+    * request), an `Approved` event records it. A lesson that is not `Proposed` is returned untouched (no-op). */
+  def approve(id: String): Option[Lesson] = lock.synchronized {
+    val lessons = read()
+    val now = Events.iso(System.currentTimeMillis())
+    val updated = lessons.map { l =>
+      if l.id == id && l.status == LessonStatus.Proposed then
+        l.copy(status = LessonStatus.Active, events = l.events :+ LessonEvent("Approved", "owner approved", now))
+      else l
+    }
+    write(updated)
+    updated.find(_.id == id)
+  }
+
+  /** reject: the owner declined a proposal — `Proposed` becomes `Retired` (kept for history, never applied), a
+    * `Rejected` event records the reason. A lesson that is not `Proposed` is returned untouched (no-op). */
+  def reject(id: String, reason: String): Option[Lesson] = lock.synchronized {
+    val lessons = read()
+    val now = Events.iso(System.currentTimeMillis())
+    val updated = lessons.map { l =>
+      if l.id == id && l.status == LessonStatus.Proposed then
+        l.copy(status = LessonStatus.Retired, events = l.events :+ LessonEvent("Rejected", reason, now))
+      else l
+    }
+    write(updated)
+    updated.find(_.id == id)
+  }
+
   def remove(id: String): Boolean = lock.synchronized {
     val lessons = read()
     val filtered = lessons.filterNot(_.id == id)
