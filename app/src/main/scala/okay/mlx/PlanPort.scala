@@ -36,14 +36,19 @@ final class PlanPort(text: Int => String, vocab: Int, stops: Set[Int], start: Gr
       text(token).foldLeft(Option(mode))((m, c) => m.flatMap(_.next(c))).foreach(mode = _)
 
 object PlanPort:
-  /** the mode of the grammar `name` (`plan`, `prog`, `options`) starts at, or none for a name this gateway does not
-   * know; `kind` is the plan's answer kind or the options' symbols (comma separated) */
+  /** the mode of the grammar `name` (`plan`, `prog`, `options`, `schema`) starts at, or none for a name this gateway
+   * does not know; `kind` is the plan's answer kind, the options' symbols (comma separated), or the schema's TYPE as
+   * JSON, or a list of types the answer may be any one of (Weft's `loop.TyJson`, specs/loop.md §3.6): no grammar is
+   * coded here per class, the type is sent and its grammar built from it (a model, a patch to it, a table) */
   def start(name: String, kind: String = ""): Option[GrammarMode] = name match
     case "plan" => Some(PlanGrammar.start(kind))
     case "prog" => Some(ProgGrammar.startForWriter)
     case "options" =>
       val os = kind.split(",", -1).toVector.filter(_.nonEmpty)
       if os.isEmpty then None else Some(OptionsGrammar.start(os))
+    case "schema" => weft.graph.loop.TyJson.mode(kind) match
+      case Right(m) => Some(m)
+      case Left(why) => System.err.println(s"[Warn] schema grammar not read: $why"); None
     case _ => None
 
   /** the port of the grammar `name`, or none for a name this gateway does not know */

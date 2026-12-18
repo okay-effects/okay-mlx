@@ -93,3 +93,26 @@ class PlanPortSuite extends munit.FunSuite:
     assert(port.allowed.get.toSet.contains(end))
     assert(!port.allowed.get.toSet.contains(ix('n')), "yes is a whole option")
   }
+
+  test("a schema grammar comes with its type: a patch to a model, or no fault, and nothing else") {
+    import weft.graph.loop.*
+    val model = """{"class":"table","columns":[{"name":"n","ty":"Int"}],"rows":[[1],[2]],""" +
+      """"ask":{"what":"the sum of n","kind":{"t":"Count"}},"unused":[]}"""
+    val p = ModelJson.decode(model).fold(e => fail(e), identity)
+    val t = Problem.typed
+    val kind = TyJson.kind(List(PatchLang.ty(t.ty, t.toVal(p)), ChatHost.noFault))
+    val patch = """{"put":[{"at":"rows[1][0]","value":3}],"append":[],"remove":[]}"""
+    val cs = (patch + "{\"fault\":false}x\"").distinct.sorted.toVector
+    val end = cs.size
+    val tx: Int => String = i => if i < cs.size then cs(i).toString else "<stop>"
+    def ix(c: Char) = cs.indexOf(c)
+    def port = new PlanPort(tx, cs.size, Set(end), PlanPort.start("schema", kind).get)
+    val one = port
+    for c <- patch do { assert(one.allowed.get.toSet.contains(ix(c)), s"refused `$c`"); one.took(ix(c)) }
+    assert(one.done)
+    // a cell of an Int column cannot take a text
+    val two = port
+    for c <- """{"put":[{"at":"rows[1][0]","value":""" do two.took(ix(c))
+    assert(!two.allowed.get.toSet.contains(ix('"')))
+    assert(PlanPort.start("schema", "{").isEmpty)
+  }
