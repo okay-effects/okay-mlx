@@ -233,3 +233,13 @@ its own), and `fitMemory` leaves it there. Before this, next took 32 hot copies 
 (memory) at its first request. Both answered a 27k-token prompt together on the 36 GB machine, but slowly (next's
 prefill 336 s vs 50 s alone, swap 3→5.5 GB): the memory is shared, not larger. Test next with a small model unless you
 need two copies of the same big one.
+
+## Jump-forward in grammars (2026-12-18)
+- mlx-scala `Port.forced` (0.1.0, 586bfbe): tokens a port allows only one way are taken without a pick and fed in the
+  pass with the token read. `PlanPort.forced`: the characters the grammar takes one way (the vocabulary's alphabet by
+  frequency, two found = free), up to 48, stopping where the text may end; tokenized under the `tokenizing` lock, the
+  last token left out (it may merge with what the model writes next), each kept while the grammar takes its text.
+  `Ports.both` cuts one port's run to what the other `Admits` (LessonPort does; a Quote does not: no jump beside it).
+  `OKAY_MLX_JUMP=0` off. Measured: Qwen3-4B plan grammar 57–77 → 114–128 tok/s; `forced` 0.1–0.4 ms a step on
+  Qwen4's vocabulary (`JUMP_BENCH=<tokenizer.json>`, JumpBench). The text differs from a run without the jump at
+  temperature 0 (the forced text is tokenized canonically, not as the model would split it) and stays valid.
