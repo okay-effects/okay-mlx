@@ -116,3 +116,37 @@ class PlanPortSuite extends munit.FunSuite:
     assert(!two.allowed.get.toSet.contains(ix('"')))
     assert(PlanPort.start("schema", "{").isEmpty)
   }
+
+  test("jump-forward: what the plan grammar allows one way is forced, and it is the plan's own text") {
+    val encode = (s: String) => s.map(id).toArray
+    val port = new PlanPort(text, chars.size, Set(stop), weft.graph.PlanGrammar.start(), encode = Some(encode))
+    val first = port.forced.map(text).mkString
+    assert(first.length >= 2 && plan.startsWith(first), s"forced at the start: $first")
+    var at = 0
+    var jumped = 0
+    while at < plan.length do
+      val f = port.forced
+      if f.nonEmpty then
+        val s = f.map(text).mkString
+        assert(plan.startsWith(s, at), s"forced at $at: '$s', the plan has '${plan.slice(at, at + s.length)}'")
+        f.foreach(port.took); at += f.length; jumped += f.length
+      else
+        port.took(id(plan(at))); at += 1
+    assert(port.done)
+    assert(jumped > plan.length / 4, s"jumped $jumped of ${plan.length}")
+  }
+
+  test("jump-forward under a lesson: the forced run is cut where the lesson forbids") {
+    val encode = (s: String) => s.map(id).toArray
+    val port = new PlanPort(text, chars.size, Set(stop), weft.graph.PlanGrammar.start(), encode = Some(encode))
+    val full = port.forced
+    val vocab = new Vocab { def size = chars.size; def encode(t: String) = t.map(id).toArray }
+    val lesson = LessonPort(Vector(ForbiddenTokens("l", Set(full(2)))), vocab)
+    assertEquals(Ports.both(port, lesson).forced.toSeq, full.take(2).toSeq)
+    assertEquals(Ports.both(lesson, port).forced.toSeq, full.take(2).toSeq)
+    assertEquals(port.forced.toSeq, full.toSeq)   // asking changed nothing
+  }
+
+  test("no jump without an encoder") {
+    assert(new PlanPort(text, chars.size, Set(stop), weft.graph.PlanGrammar.start()).forced.isEmpty)
+  }

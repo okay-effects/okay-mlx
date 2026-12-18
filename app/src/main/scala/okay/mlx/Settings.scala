@@ -68,6 +68,10 @@ object Settings:
     val env = sys.env.get("OKAY_MLX_LESSON_CONSTRAINTS").map(v => v == "1" || v == "true" || v == "on")
     read().flatMap(_.field("*")).flatMap(_.field("lesson_constraints")).map(_.boolean).orElse(env).getOrElse(true)
 
+  /** JUMP-FORWARD in a grammar (mlx-scala `Port.forced`): text the grammar allows only one way is fed without a pick,
+   * in one pass with the token just read — OKAY_MLX_JUMP, on unless "0"/"off"/"false" */
+  def jump: Boolean = !sys.env.get("OKAY_MLX_JUMP").exists(v => v == "0" || v == "off" || v == "false")
+
   /** HIDDEN from the clients: `"hidden": true` by model — not in /v1/models (a model asked by name still loads); a
    * model built here (`local/…`: research derivatives, cut or pruned) hidden unless `"hidden": false` */
   def hidden(name: String, settings: Option[Json] = read()): Boolean =

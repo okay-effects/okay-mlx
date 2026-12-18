@@ -195,9 +195,12 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     }
     // THE GRAMMAR when asked (`response_format: {"type": "weft_grammar", "name": "plan" | "prog"}`): a decode port, as
     // Weft's own engine has - a model that plans can only write a valid plan, one that writes a program a valid one
+    // JUMP-FORWARD (Settings.jump): what the grammar allows only one way is fed without a pick; the tokenizer is shared,
+    // so its text is tokenized under the same lock as the prompts
     private val grammar: Port | Null = ask.format.filter(f => f.field("type").exists(_.string == "weft_grammar"))
       .flatMap(f => PlanPort(chat.tokenizer, chat.stops, f.field("name").map(_.string).getOrElse(""),
-        f.field("kind").map(_.string).getOrElse(""))).orNull
+        f.field("kind").map(_.string).getOrElse(""),
+        Option.when(Settings.jump)((s: String) => tokenizing.synchronized(chat.tokenizer.encode(s))))).orNull
     // THE LESSON CONSTRAINTS when there are any (specs/decode-port-lessons.md): the Active lessons' constraints as a
     // mask over the next token — the model cannot write what the lessons forbid. Read per request: a retired or
     // superseded lesson's constraint disappears on the next request. Composes with a grammar or a quote (Ports.both):

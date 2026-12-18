@@ -22,7 +22,7 @@ object Vocab:
  *
  * The port masks the logits by setting forbidden tokens to −∞ (mlx-scala's `masked` does this). The vocab is per model
  * (`Vocab(chat.tokenizer)`), so the port is built with the right one. */
-final class LessonPort(constraints: Vector[LessonConstraint], vocab: Vocab) extends Port:
+final class LessonPort(constraints: Vector[LessonConstraint], vocab: Vocab) extends Admits:
   /** the tokens forbidden by single-token constraints */
   private val forbidden: Set[Int] = constraints.collect { case ForbiddenTokens(_, tokenIds) => tokenIds }.flatten.toSet
 
@@ -59,6 +59,20 @@ final class LessonPort(constraints: Vector[LessonConstraint], vocab: Vocab) exte
     if keep > 0 then
       history = (history :+ token).takeRight(keep)
       update()
+
+  /** how many of `tokens`, in order from here, no constraint stops (the history walked on a copy) */
+  def admits(tokens: Array[Int]): Int =
+    var h = history
+    var i = 0
+    var ok = true
+    while ok && i < tokens.length do
+      val t = tokens(i)
+      ok = !forbidden.contains(t) &&
+        !sequences.exists(s => s.last == t && h.takeRight(s.length - 1) == s.dropRight(1))
+      if ok then
+        if keep > 0 then h = (h :+ t).takeRight(keep)
+        i += 1
+    i
 
 /** A constraint on generation: token ids that cannot be generated, or a sequence of them that cannot appear.
  *

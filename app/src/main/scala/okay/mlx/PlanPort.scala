@@ -8,7 +8,7 @@ import weft.graph.{GrammarMode, OptionsGrammar, PlanGrammar, ProgGrammar}
  * grammar on. So a model that plans cannot write broken JSON, an unknown dependency or a second answer; one that
  * writes a program cannot write what `Prog.parse` would refuse. */
 final class PlanPort(text: Int => String, vocab: Int, stops: Set[Int], start: GrammarMode,
-    shared: Option[PlanPort.Trie] = None) extends Phase:
+    shared: Option[PlanPort.Trie] = None, encode: Option[String => Array[Int]] = None) extends Phase:
   private val trie = shared.getOrElse(new PlanPort.Trie(text, vocab, stops))
   private var mode: GrammarMode = start
 
@@ -31,6 +31,29 @@ final class PlanPort(text: Int => String, vocab: Int, stops: Set[Int], start: Gr
       s.nonEmpty && s.foldLeft(Option(mode))((m, c) => m.flatMap(_.next(c))).isDefined
   }
 
+  /** THE TEXT THE GRAMMAR ALLOWS ONLY ONE WAY from here (jump-forward): its characters while each is the only one
+   * the grammar takes and the text may not end, at most `PlanPort.reach`; tokenized (`encode`), the last token left
+   * out (the model's next text may merge with it), each kept only while the grammar takes its text. None without
+   * `encode`, and none for a run under two characters (one token read the usual way costs no more). */
+  override def forced: Array[Int] = encode match
+    case None => Array.emptyIntArray
+    case Some(enc) =>
+      val run = new StringBuilder
+      var m = mode
+      var more = !m.done
+      while more && run.length < PlanPort.reach do
+        trie.only(m) match
+          case Some((c, m2)) => run += c; m = m2; more = !m.done
+          case None => more = false
+      if run.length < 2 then Array.emptyIntArray
+      else
+        val ts = enc(run.toString).dropRight(1)
+        var at: Option[GrammarMode] = Some(mode)
+        var n = 0
+        while n < ts.length && !stops.contains(ts(n)) && {
+            at = trie.tokenText(ts(n)).foldLeft(at)((o, c) => o.flatMap(_.next(c))); at.isDefined } do n += 1
+        ts.take(n)
+
   def took(token: Int): Unit =
     if !stops.contains(token) then
       text(token).foldLeft(Option(mode))((m, c) => m.flatMap(_.next(c))).foreach(mode = _)
@@ -51,10 +74,16 @@ object PlanPort:
       case Left(why) => System.err.println(s"[Warn] schema grammar not read: $why"); None
     case _ => None
 
-  /** the port of the grammar `name`, or none for a name this gateway does not know */
-  def apply(tokenizer: Tokenizer, stops: Set[Int], name: String, kind: String = ""): Option[PlanPort] =
+  /** how far a jump looks ahead, in characters */
+  val reach = 48
+
+  /** the port of the grammar `name`, or none for a name this gateway does not know; `encode` (text to tokens, under the
+   * caller's tokenizer lock) turns jump-forward on */
+  def apply(tokenizer: Tokenizer, stops: Set[Int], name: String, kind: String = "",
+      encode: Option[String => Array[Int]] = None): Option[PlanPort] =
     val text = (t: Int) => tokenizer.decode(Vector(t))
-    start(name, kind).map(m => new PlanPort(text, tokenizer.size, stops, m, Some(trieOf(tokenizer, stops, text))))
+    start(name, kind).map(m =>
+      new PlanPort(text, tokenizer.size, stops, m, Some(trieOf(tokenizer, stops, text)), encode))
 
   /** the trie of a tokenizer, built ONCE (150k decodes: seconds and tens of MB — a port a request, ten requests a second
    * each built its own, and a batch of ten spent its time there: 0.4 tok/s); read-only after, so shared by every request */
@@ -109,6 +138,29 @@ object PlanPort:
         n += 1
       termStart(nodes) = at
       (edgeStart, edgeChar, edgeChild, termStart, termIds)
+
+    /** every character of the vocabulary, the most frequent first: `only` finds two quickly where text is free */
+    val alphabet: Array[Char] =
+      val count = new Array[Int](65536)
+      var t = 0
+      while t < vocab do
+        val s = texts(t)
+        if s != null && !stops.contains(t) then s.foreach(c => count(c) += 1)
+        t += 1
+      (0 until 65536).filter(count(_) > 0).sortBy(c => -count(c)).map(_.toChar).toArray
+
+    /** the one character the grammar takes in `m` and the mode after it, none if it takes several or none */
+    def only(m: GrammarMode): Option[(Char, GrammarMode)] =
+      var found: Option[(Char, GrammarMode)] = None
+      var i = 0
+      var two = false
+      while !two && i < alphabet.length do
+        val c = alphabet(i)
+        m.next(c) match
+          case Some(m2) => if found.isDefined then two = true else found = Some((c, m2))
+          case None => ()
+        i += 1
+      if two then None else found
 
     /** every token whose whole text is a valid continuation from `from`, collected in `out` */
     def walk(from: GrammarMode, out: scala.collection.mutable.ArrayBuffer[Int]): Unit =
