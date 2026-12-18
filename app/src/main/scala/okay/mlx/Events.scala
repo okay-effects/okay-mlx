@@ -299,7 +299,7 @@ object Mcp:
           statusTool, lessonsTool, lessonsAddTool, lessonsProposeTool, lessonsApproveTool, lessonsRejectTool,
           lessonsConfirmTool, lessonsRemoveTool,
           lessonsReviewTool, lessonsRefineTool, lessonsReplaceTool, lessonsRetireTool, lessonsMergeTool,
-          workshopCreateTool, workshopJobsTool))))
+          workshopCreateTool, workshopJobsTool, ModelTools.modelsTool, ModelTools.modelRunTool))))
         case Some("tools/call") =>
           val name = params.field("name").collect { case Json.Str(x) => x }.getOrElse("")
           name match
@@ -434,6 +434,10 @@ object Mcp:
                 "isError" -> Json.Bool(bad))))
             case "workshop_jobs" => Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(
               "type" -> s("text"), "text" -> s(Workshop.json.render))))))
+            case "models" | "model_run" =>
+              val (text, bad) = if name == "models" then ModelTools.models() else ModelTools.run(params.field("arguments").getOrElse(Json.obj()))
+              Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj("type" -> s("text"), "text" -> s(text))),
+                "isError" -> Json.Bool(bad))))
             case other => Http.json[R](200, failure(id, -32602, s"unknown tool: $other"))
         case Some("events/list") =>
           Http.json[R](200, reply(id, Json.obj("resultType" -> s("complete"), "events" -> Events.descriptors)))
