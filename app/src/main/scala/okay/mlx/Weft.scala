@@ -114,7 +114,11 @@ object Weft:
           p
     })
 
-  private def repoOf(ask: Ask): String = ask.model.get.stripPrefix(prefix)
+  /** the repo a request names: `weft/<repo>`, or `weft/@<alias>` of the Workshop (`Aliases`): the session's version */
+  private def repoOf(ask: Ask): String =
+    val named = ask.model.get.stripPrefix(prefix)
+    if !named.startsWith(Aliases.mark) then named
+    else Aliases.model(named.drop(1), Switching.sessionKey(Option(Switching.client.get).getOrElse("?"), ask)).fold(sys.error, identity)
 
   def count(ask: Ask): Int = proc(repoOf(ask)).http.count(ask.copy(model = Some(repoOf(ask))))
 
@@ -160,7 +164,7 @@ object Weft:
           runnableNow = out.linesIterator.map(_.trim).filter(_.contains("/")).filterNot(Settings.hidden(_, settings))
             .map(prefix + _).toVector
         catch case e: Exception => System.err.println(s"[Warn] weft models: ${e.getMessage}")).start()
-    runnableNow
+    runnableNow ++ Aliases.names
 
   /** stops the idle ones (nothing asked for their unload time), or all without a generation (`all`), or all at all (`force`) */
   def stop(all: Boolean = false, force: Boolean = false): Int = synchronized {
