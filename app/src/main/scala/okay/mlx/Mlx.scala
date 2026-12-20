@@ -225,8 +225,11 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     // pass of one sequence each) and joins the model's batch — a round steps every such request at once, the
     // weights read once for all (mlx-scala's `Batch`); alone it keeps its guesses or drafts, the single user's speed
     private val alone = { val a = live == 0; live += 1; a }
+    // a grammar request may set its guesses (`response_format.guesses`, 0: none) — to compare them on a live gateway
+    private val guessesAsked: Option[Int] = ask.format.filter(f => f.field("type").exists(_.string == "weft_grammar"))
+      .flatMap(_.field("guesses")).map(_.int).map(math.max(0, _))
     private val session = Session(model, tokens, ask.maxTokens, chat.stops, prefixes, marks,
-      sampling(ask), if alone then guesses else 0, port = port, anchors = chat.anchors,
+      sampling(ask), if alone then guessesAsked.getOrElse(guesses) else 0, port = port, anchors = chat.anchors,
       drafts = if alone then drafts else 0, batch = batch)
     // TWINS: the same prompt asked while another request is still reading it (`n` answers, a retry) is read once -
     // the first (the leader) keeps the state of all but the last token, the others wait for it and restore it
