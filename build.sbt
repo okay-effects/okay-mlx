@@ -61,6 +61,8 @@ lazy val app = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pur
       "io.github.sergey-scherbina" %%% "mlx-scala-llm" % mlxScala))
   .jvmSettings(jvmNative)
   .nativeSettings(nativeLinking)
+  // weft's typed loop reads dates (java.time) and the transitive dependency does not reach this link
+  .nativeSettings(libraryDependencies += "io.github.cquiroz" %%% "scala-java-time" % "2.6.0")
 
 lazy val root = (project in file(".")).aggregate(app.componentProjects.map(p => p: ProjectReference): _*)
   .settings(publish / skip := true)
