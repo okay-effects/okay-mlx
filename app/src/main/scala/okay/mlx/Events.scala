@@ -296,10 +296,10 @@ object Mcp:
         case Some(x) if x.startsWith("notifications/") => Http.respond[R](202, "text/plain", "")
         case Some("ping") => Http.json[R](200, reply(id, Json.obj()))
         case Some("tools/list") => Http.json[R](200, reply(id, Json.obj("tools" -> Json.arr(
-          statusTool, lessonsTool, lessonsAddTool, lessonsProposeTool, lessonsApproveTool, lessonsRejectTool,
+          (Vector(statusTool, lessonsTool, lessonsAddTool, lessonsProposeTool, lessonsApproveTool, lessonsRejectTool,
           lessonsConfirmTool, lessonsRemoveTool,
           lessonsReviewTool, lessonsRefineTool, lessonsReplaceTool, lessonsRetireTool, lessonsMergeTool,
-          workshopCreateTool, workshopJobsTool, ModelTools.modelsTool, ModelTools.modelRunTool))))
+          workshopCreateTool, workshopJobsTool, ModelTools.modelsTool, ModelTools.modelRunTool) ++ WorkshopPort.specs)*))))
         case Some("tools/call") =>
           val name = params.field("name").collect { case Json.Str(x) => x }.getOrElse("")
           name match
@@ -436,6 +436,10 @@ object Mcp:
               "type" -> s("text"), "text" -> s(Workshop.json.render))))))
             case "models" | "model_run" =>
               val (text, bad) = if name == "models" then ModelTools.models() else ModelTools.run(params.field("arguments").getOrElse(Json.obj()))
+              Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj("type" -> s("text"), "text" -> s(text))),
+                "isError" -> Json.Bool(bad))))
+            case n if WorkshopPort.names(n) =>
+              val (text, bad) = WorkshopPort.call(n, params.field("arguments").getOrElse(Json.obj()))
               Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj("type" -> s("text"), "text" -> s(text))),
                 "isError" -> Json.Bool(bad))))
             case other => Http.json[R](200, failure(id, -32602, s"unknown tool: $other"))

@@ -92,10 +92,17 @@ class EventsSuite extends munit.FunSuite:
       Vector("status", "lessons", "lessons_add", "lessons_propose", "lessons_approve", "lessons_reject",
         "lessons_confirm", "lessons_remove",
         "lessons_review", "lessons_refine", "lessons_replace", "lessons_retire", "lessons_merge",
-        "workshop_create", "workshop_jobs", "models", "model_run"))
+        "workshop_create", "workshop_jobs", "models", "model_run",
+        "workshop_info", "workshop_check", "workshop_commit", "workshop_run", "workshop_compare", "workshop_promote", "workshop_rollback",
+        "workshop_aliases", "workshop_log"))
     val status = call("""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status"}}""")
     assertEquals(status("result")("content").list.head("text").string, """{"model":"Qwen4"}""")
     val lessons = call("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"lessons"}}""")
     assertEquals(lessons("result")("content").list.head("text").string, """{"lessons":[]}""")
+    // a Workshop tool answers through Weft's definition: a draft that is no JSON is said so, and nothing is made
+    val check = call("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"workshop_check","arguments":{"draft":"{oops"}}}""")
+    val verdict = Json.fromText(check("result")("content").list.head("text").string)
+    assertEquals(verdict("ok"), Json.Bool(false))
+    assert(verdict("errors").list.head.string.startsWith("not JSON"))
     val bad = call("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nope"}}""")
     assertEquals(bad("error")("code"), Json.num(-32602))
