@@ -243,3 +243,14 @@ need two copies of the same big one.
   `OKAY_MLX_JUMP=0` off. Measured: Qwen3-4B plan grammar 57–77 → 114–128 tok/s; `forced` 0.1–0.4 ms a step on
   Qwen4's vocabulary (`JUMP_BENCH=<tokenizer.json>`, JumpBench). The text differs from a run without the jump at
   temperature 0 (the forced text is tokenized canonically, not as the model would split it) and stays valid.
+
+## The wired limit measured (2026-12-21)
+- Qwen4 on the 36 GB machine with ~12 GB of other apps: at `OKAY_MLX_WIRED_LIMIT=0` the gateway's own GPU buffers
+  (IOAccelerator, 5.4–8 GB: dense weights, hot experts, cache, states) are swapped/compressed by the system — 3.6 GB under
+  the orchestra's load, all of them after an hour idle (the first request then reads them back: prefill 8.75 s, not 0.34).
+- `POST /admin/wired {"gb"}` sets it live and for the next loads (a load puts the weights in the residency set; set later,
+  the buffers already made stay out — reload). 12 GB: nothing of the gateway swapped, but the machine's wired goes to
+  28–29 GB (the mapped weights wired too), free 0.1 GB, everyone else compressed (13 GB). 4 streams of 4k-token requests,
+  10 min a phase (12 / 0 / 12): 3794 / 7788 / 4974 tokens served, decode median 9.0 / 8.4 / 8.2 tok/s. Idle, the
+  residency set does not keep it either (wired back to 2.5 GB, 5.2 GB swapped after 20 min). KEEP 0: Metal paging its
+  own buffers costs less than starving the rest of the machine.
