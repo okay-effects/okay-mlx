@@ -250,7 +250,9 @@ need two copies of the same big one.
   the orchestra's load, all of them after an hour idle (the first request then reads them back: prefill 8.75 s, not 0.34).
 - `POST /admin/wired {"gb"}` sets it live and for the next loads (a load puts the weights in the residency set; set later,
   the buffers already made stay out — reload). 12 GB: nothing of the gateway swapped, but the machine's wired goes to
-  28–29 GB (the mapped weights wired too), free 0.1 GB, everyone else compressed (13 GB). 4 streams of 4k-token requests,
-  10 min a phase (12 / 0 / 12): 3794 / 7788 / 4974 tokens served, decode median 9.0 / 8.4 / 8.2 tok/s. Idle, the
-  residency set does not keep it either (wired back to 2.5 GB, 5.2 GB swapped after 20 min). KEEP 0: Metal paging its
+  28–29 GB (the mapped weights wired too), free 0.1 GB. 4 streams of 4k-token requests,
+  10 min a phase (12 / 0): 3794 / 7788 tokens served, decode median 9.0 / 8.4 tok/s (the 12 phase first after a load;
+  a third phase was spoiled by a 23 GB okay-desk benchmark JVM started beside it). Idle, the
+  residency set does not keep it either (wired back to 2.5 GB, 5.2 GB swapped after 20 min). KEEP 0 until a clean A/B
+  says otherwise: no gain shown, and 28 GB wired on a 36 GB machine starves the rest; Metal paging its
   own buffers costs less than starving the rest of the machine.
