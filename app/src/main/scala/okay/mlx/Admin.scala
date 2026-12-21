@@ -17,6 +17,7 @@ import okay.llm.{Http, Request}
  *    heavy request waits, with no time limit, until released), given a priority (-9..9: the waiters' order), its running
  *    generations stopped; `/admin/status` lists `controls` and `waiters`;
  *  - `POST /admin/slots {"slots": 32}`: the hot experts a layer by hand (0: all), refused while a generation runs;
+ *  - `POST /admin/wired {"gb": 10}`: the Metal residency budget at once (0: disabled; OKAY_MLX_WIRED_LIMIT at load);
  *  - `POST /admin/favour {"favour": 0.2}`: the router leans on the hot cache (Qwen4; 0: off), at once;
  *  - `POST /admin/prefixes {"action": "persist"|"clear"}`: the prefix cache to disk now, or the memory's copies dropped;
  *  - `POST /admin/unload {"force": false}`: no model in memory (refused while a generation runs, unless `force`);
@@ -94,6 +95,18 @@ object Admin:
           case Some(k) => sw.setSlots(k) match
             case Right(now) => Http.json(200, Json.obj("expert_slots" -> n(now)))
             case Left(why) => error(409, why)
+      case ("POST", "/admin/wired") =>
+        // the Metal residency budget, live (OKAY_MLX_WIRED_LIMIT sets it at load): buffers under it stay wired — not
+        // compressed or swapped when the machine is short; 0 disables it (Metal pages them in and out)
+        body.field("gb").collect { case Json.Num(v) => v } match
+          case None => error(400, "{\"gb\": 0..} is wanted (0: disabled)")
+          case Some(gb) if gb < 0 => error(400, "the wired limit is 0 or more gigabytes")
+          case Some(gb) =>
+            try
+              val prev = _root_.mlx.Mlx.setWiredLimit((gb * 1e9).toLong)
+              System.err.println(s"[Info] wired limit ${prev / 1e9} -> $gb GB (by hand)")
+              Http.json(200, Json.obj("wired_limit_bytes" -> n(_root_.mlx.Mlx.wiredLimit), "was_bytes" -> n(prev)))
+            catch case e: Exception => error(409, s"refused: ${e.getMessage}")
       case ("POST", "/admin/favour") =>
         body.field("favour").collect { case Json.Num(v) => v.toFloat } match
           case None => error(400, "{\"favour\": 0..4} is wanted (0: off; 0.2 favours the experts in a slot by 20%)")
