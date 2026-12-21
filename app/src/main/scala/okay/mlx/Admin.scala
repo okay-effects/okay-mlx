@@ -17,7 +17,8 @@ import okay.llm.{Http, Request}
  *    heavy request waits, with no time limit, until released), given a priority (-9..9: the waiters' order), its running
  *    generations stopped; `/admin/status` lists `controls` and `waiters`;
  *  - `POST /admin/slots {"slots": 32}`: the hot experts a layer by hand (0: all), refused while a generation runs;
- *  - `POST /admin/wired {"gb": 10}`: the Metal residency budget at once (0: disabled; OKAY_MLX_WIRED_LIMIT at load);
+ *  - `POST /admin/wired {"gb": 10}`: the Metal residency budget, at once and for the next loads (0: disabled; over
+ *    OKAY_MLX_WIRED_LIMIT) — buffers made before it stay out of it: reload the model (`/admin/load` reload) to apply;
  *  - `POST /admin/favour {"favour": 0.2}`: the router leans on the hot cache (Qwen4; 0: off), at once;
  *  - `POST /admin/prefixes {"action": "persist"|"clear"}`: the prefix cache to disk now, or the memory's copies dropped;
  *  - `POST /admin/unload {"force": false}`: no model in memory (refused while a generation runs, unless `force`);
@@ -104,6 +105,7 @@ object Admin:
           case Some(gb) =>
             try
               val prev = _root_.mlx.Mlx.setWiredLimit((gb * 1e9).toLong)
+              MlxBackend.wiredByHand = Some((gb * 1e9).toLong)   // the next load too: only it puts the weights under it
               System.err.println(s"[Info] wired limit ${prev / 1e9} -> $gb GB (by hand)")
               Http.json(200, Json.obj("wired_limit_bytes" -> n(_root_.mlx.Mlx.wiredLimit), "was_bytes" -> n(prev)))
             catch case e: Exception => error(409, s"refused: ${e.getMessage}")

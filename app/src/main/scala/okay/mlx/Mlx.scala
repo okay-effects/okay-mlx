@@ -330,6 +330,9 @@ object MlxBackend:
   def hotDrafts: Boolean = sys.env.get("OKAY_MLX_HOT_DRAFTS").contains("1")
   /** OKAY_MLX_HOT_GUESSES=0: no repeats checked on hot experts either */
   def hotGuessesOff: Boolean = sys.env.get("OKAY_MLX_HOT_GUESSES").contains("0")
+  /** a wired limit set by hand (POST /admin/wired): kept over OKAY_MLX_WIRED_LIMIT for the next loads too (a load
+   * puts every weight in the residency set: a limit set later leaves the buffers already made out of it) */
+  @volatile var wiredByHand: Option[Long] = None
 
   final case class CacheStats(memoryEntries: Int, memoryBytes: Long, diskEntries: Int, diskBytes: Long)
 
@@ -403,7 +406,7 @@ object MlxBackend:
       // WIRED LIMIT (Metal residency budget): OKAY_MLX_WIRED_LIMIT — "0" disables (Metal pages buffers in and out;
       // stable speed, but system GPU memory grows); else a byte value caps residency (speed when under the cap, drops
       // ~5x when buffers are evicted — see github.com/jundot/omlx/issues/5996). The previous limit back (0: disabled)
-      sys.env.get("OKAY_MLX_WIRED_LIMIT").foreach { v =>
+      MlxBackend.wiredByHand.map(_.toString).orElse(sys.env.get("OKAY_MLX_WIRED_LIMIT")).foreach { v =>
         val prev = _root_.mlx.Mlx.setWiredLimit(v.toLong)
         System.err.println(s"[Info] $name: wired limit ${prev / 1e9} -> ${v.toLong / 1e9} GB")
       }
