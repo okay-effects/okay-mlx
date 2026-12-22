@@ -739,6 +739,14 @@ object Switching:
   /** the client of the request this thread serves (`Main` sets it from the request's User-Agent): the gateway runs a
    * request on the thread that accepted it */
   val client: ThreadLocal[String] = ThreadLocal()
+  /** whether the request this thread serves is a batch job's: its prompt read after interactive ones */
+  val batch: ThreadLocal[java.lang.Boolean] = ThreadLocal()
+  /** clients whose requests are batch jobs (OKAY_MLX_BATCH_CLIENTS, comma separated: the product names of their
+   * User-Agent, as the log shows them), besides any request saying `X-Okay-Class: batch` */
+  val batchClients: Set[String] = sys.env.get("OKAY_MLX_BATCH_CLIENTS").toSeq.flatMap(_.split(',')).map(_.trim)
+    .filter(_.nonEmpty).toSet
+  def isBatch(client: String, header: Option[String]): Boolean =
+    header.exists(_.trim.equalsIgnoreCase("batch")) || batchClients(client.takeWhile(_ != '@'))
 
   /** a generation going on, as the panel shows it: prompt -1 while its prefill runs; `sinceTokenMs`: how long since it
    * last produced a token (a prefill or a stall) */

@@ -11,8 +11,11 @@ again (specs/agents-on-the-gateway.md, numbers from serve.log). In order:
 - [~] **Who asked, in the log** (CODED 2026-12-22, Main.asking; promote left): a generation's line names its client. Done when: the live log reads "[opencode] ...".
   (Checked first: shared work is already computed once — twins b69964d, adoption at marks 2fcc4dc; the 4476-token
   requests were DIFFERENT prompts, `(13 cached)` = the chat header. In-flight dedupe stays in BACKLOG, no evidence.)
-- [ ] **Interactive before batch**: request classes (`X-Okay-Class: batch`, `OKAY_MLX_BATCH_CLIENTS`); interactive bulk
-  first, batch never holds the room gate against interactive. Done when: fairness.sh, a batch queue of 4 + one
+- [~] **Interactive before batch** (CODED 2026-12-22, LanesSuite +3; promote + live check left; the room gate's
+  class NOT done): THE CAUSE found in `OnThread`: the bulk lane took the shortest prompt first, so opencode's 17k
+  prompt lost every turn to the batch's 4476-token chunks — starved. Now: interactive before batch, and a prompt read
+  longer than `OKAY_MLX_BULK_AGE_SECONDS` (60) goes by arrival. Request classes (`X-Okay-Class: batch`,
+  `OKAY_MLX_BATCH_CLIENTS`); interactive bulk first, batch never holds the room gate against interactive. Done when: fairness.sh, a batch queue of 4 + one
   interactive request: its first token within 2× unloaded. (Overlaps BACKLOG qwen4-shortest; this is its first slice.)
 - [ ] **Agent system prompts warm**: why a new opencode session's 17k-token system prompt is not cached (dump two first
   prompts, diff), then pin a client's common system prefix or report the difference. Done when: a second `opencode run`

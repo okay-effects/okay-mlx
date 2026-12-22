@@ -71,6 +71,7 @@ import mlx.llm.Models
           // the client this thread serves, for /admin/status's generations
           val client = Admin.clientOf(req)
           Switching.client.set(client)
+          Switching.batch.set(Switching.isBatch(client, req.headers.get("x-okay-class")))
           val token = Switching.Token()
           Switching.token.set(token)
           val streaming =

@@ -56,3 +56,42 @@ class LanesSuite extends munit.FunSuite:
     gate.countDown()
     Seq(busy, long, short).foreach(_.join())
     assertEquals(order.toArray.toSeq, Seq("short", "long"))
+
+  test("a long prompt read for longer than the age goes before younger short ones (no starvation)"):
+    val mlx = MlxBackend.OnThread(share = 1.0, graceMs = 0.0)
+    val before = MlxBackend.OnThread.ageNanos
+    MlxBackend.OnThread.ageNanos = 50_000_000L
+    try
+      val gate = java.util.concurrent.CountDownLatch(1)
+      val order = java.util.concurrent.ConcurrentLinkedQueue[String]()
+      val busy = Thread(() => { mlx.bulk(gate.await()); () })
+      busy.start(); Thread.sleep(100)
+      val old = System.nanoTime() - 200_000_000L   // its request began reading 200 ms ago
+      val long = Thread(() => { mlx.bulk(order.add("long"), 17_000, old); () })
+      long.start(); Thread.sleep(50)
+      val short = Thread(() => { mlx.bulk(order.add("short"), 4_476); () })
+      short.start(); Thread.sleep(50)
+      gate.countDown()
+      Seq(busy, long, short).foreach(_.join())
+      assertEquals(order.toArray.toSeq, Seq("long", "short"))
+    finally MlxBackend.OnThread.ageNanos = before
+
+  test("an interactive prompt goes before a batch job's, even a shorter or older one"):
+    val mlx = MlxBackend.OnThread(share = 1.0, graceMs = 0.0)
+    val gate = java.util.concurrent.CountDownLatch(1)
+    val order = java.util.concurrent.ConcurrentLinkedQueue[String]()
+    val busy = Thread(() => { mlx.bulk(gate.await()); () })
+    busy.start(); Thread.sleep(100)
+    val ancient = System.nanoTime() - 3_600_000_000_000L
+    val batch = Thread(() => { mlx.bulk(order.add("batch"), 100, ancient, batch = true); () })
+    batch.start(); Thread.sleep(50)
+    val person = Thread(() => { mlx.bulk(order.add("person"), 17_000); () })
+    person.start(); Thread.sleep(50)
+    gate.countDown()
+    Seq(busy, batch, person).foreach(_.join())
+    assertEquals(order.toArray.toSeq, Seq("person", "batch"))
+
+  test("a request is a batch job's by its header or by its client"):
+    assert(Switching.isBatch("anything", Some("batch")))
+    assert(!Switching.isBatch("opencode", None))
+    assert(!Switching.isBatch("opencode@s1", Some("interactive")))

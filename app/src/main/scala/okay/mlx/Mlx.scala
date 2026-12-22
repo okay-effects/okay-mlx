@@ -255,6 +255,9 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     // the chunk in tokens: kept at about `chunkTargetMs` of work while others are going (a chunk is a read of the weights
     // and a mask over the context: its time grows with both the tokens and the depth), at most `sharedChunk`
     private val chunker = Chunker(MlxBackend.minChunk, Session.chunk)
+    // for the bulk lane: when this request began, and whether it is a batch job's (Switching.batch, set by Main)
+    private val born = System.nanoTime()
+    private val batchClass = Switching.batch.get == java.lang.Boolean.TRUE
     def next(): Option[String] =
       if !prefilled then
         // a follower: no reading of its own while its leader reads the same prompt (a leader gone releases it)
@@ -273,7 +276,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
           // first (the bulk lane's wait), and read as the chunk's cost it shrank every chunk to the floor. Alone too:
           // at 150k depth a 2048-token chunk is seconds, and a request arriving then waited for all of them
           val (m, nanos) = mlx.bulk({ val t = System.nanoTime(); val r = session.prefillStep(use); (r, System.nanoTime() - t) },
-            math.max(0, session.promptLength - session.prefillAt))
+            math.max(0, session.promptLength - session.prefillAt), born, batchClass)
           more = m
           val ms = math.max(1.0, nanos / 1e6)
           if MlxBackend.trace then System.err.println(f"[Trace] chunk $use tokens: $ms%.0f ms (at ${session.prefillAt})")
@@ -426,6 +429,9 @@ object MlxBackend:
     /** OKAY_MLX_LANES=0: one lane in arrival order, as before the lanes (for measuring) */
     val lanes: Boolean = !sys.env.get("OKAY_MLX_LANES").contains("0")
     val graceMs: Double = sys.env.get("OKAY_MLX_GRACE_MS").flatMap(_.toDoubleOption).getOrElse(500.0)
+    /** a prompt read for longer than this (OKAY_MLX_BULK_AGE_SECONDS, 60) goes by its arrival, not by its length */
+    @volatile var ageNanos: Long =
+      sys.env.get("OKAY_MLX_BULK_AGE_SECONDS").flatMap(_.toDoubleOption).getOrElse(60.0).*(1e9).toLong
     /** THE process's: MLX's streams are the thread's that started MLX (mlx-scala keeps them once), so every model
      * of a process runs on this one */
     lazy val shared: OnThread = OnThread()
@@ -445,12 +451,30 @@ object MlxBackend:
     private val lock = java.util.concurrent.locks.ReentrantLock()
     private val wake = lock.newCondition()
     private val steps = java.util.ArrayDeque[Runnable]()
-    // the bulk lane: the SHORTEST prompt first (by the tokens it has left), arrival order among equals — in arrival order
-    // four 190-token prompts each waited behind a 150k-token one's chunk (6 s) and took a minute to start
-    private final class Bulk(val left: Int, val seq: Long, val task: Runnable)
+    // THE BULK LANE'S CHOICE: an interactive request's chunk before a batch one's; among them the SHORTEST prompt first
+    // (by the tokens it has left), arrival order among equals — in arrival order four 190-token prompts each waited
+    // behind a 150k-token one's chunk (6 s) and took a minute to start. But shortest-first alone STARVES a long prompt
+    // while shorter ones keep coming: opencode's 17k-token first request waited ~50 min behind a batch of 4476-token
+    // prompts (2026-12-21). So a request whose prompt has been read for longer than `OnThread.ageNanos` goes by its
+    // arrival, the oldest first, before the young ones
+    private final class Bulk(val left: Int, val seq: Long, val task: Runnable, val born: Long, val batch: Boolean)
     private val bulkSeq = java.util.concurrent.atomic.AtomicLong()
-    private val bulks = java.util.PriorityQueue[Bulk](11, (a: Bulk, b: Bulk) =>
-      if a.left != b.left then Integer.compare(a.left, b.left) else java.lang.Long.compare(a.seq, b.seq))
+    private val bulks = java.util.ArrayList[Bulk]()
+    private def takeBulk(now: Long): Bulk =
+      var best = -1
+      def better(a: Bulk, b: Bulk): Boolean =
+        if a.batch != b.batch then !a.batch
+        else
+          val aOld = now - a.born > OnThread.ageNanos
+          val bOld = now - b.born > OnThread.ageNanos
+          if aOld != bOld then aOld
+          else if aOld then a.born < b.born || a.born == b.born && a.seq < b.seq
+          else a.left < b.left || a.left == b.left && a.seq < b.seq
+      var i = 0
+      while i < bulks.size do
+        if best < 0 || better(bulks.get(i), bulks.get(best)) then best = i
+        i += 1
+      bulks.remove(best)
     private var bulkAfter = 0L      // nanoTime before which a bulk task waits while steps do
     private var lastStep = 0L       // nanoTime the step lane last ran
     private var stepBusy = 0L; private var bulkBusy = 0L; private var traceAt = System.nanoTime()   // OKAY_MLX_TRACE
@@ -470,7 +494,7 @@ object MlxBackend:
             val now = System.nanoTime()
             val idle = decoders.get == 0 || now - lastStep > graceMs * 1e6
             if !bulks.isEmpty && (steps.isEmpty && idle || now >= bulkAfter) then
-              task = bulks.poll().task; isBulk = true
+              task = takeBulk(now).task; isBulk = true
             else if !steps.isEmpty then task = steps.poll()
             else if !bulks.isEmpty then
               // a session decoding is about to come back for its step: wait for it (or the share's end, or the grace's)
@@ -510,10 +534,12 @@ object MlxBackend:
         case Left(e) => throw e
     def apply[A](f: => A): A =
       if Thread.currentThread() eq thread then f else run(steps, f)
-    /** a long task (a prompt's chunk) in the bulk lane: waits for the steps' turns */
-    def bulk[A](f: => A, left: Int = Int.MaxValue): A =
+    /** a long task (a prompt's chunk) in the bulk lane: waits for the steps' turns. `left`: the prompt's tokens still
+     * to read; `born`: when its request began reading (nanoTime); `batch`: a batch job's, after interactive ones */
+    def bulk[A](f: => A, left: Int = Int.MaxValue, born: Long = System.nanoTime(), batch: Boolean = false): A =
       if Thread.currentThread() eq thread then f
-      else if OnThread.lanes then submit(r => bulks.add(Bulk(left, bulkSeq.getAndIncrement(), r)), f)
+      else if OnThread.lanes then
+        submit(r => { bulks.add(Bulk(left, bulkSeq.getAndIncrement(), r, born, batch)); () }, f)
       else run(steps, f)
 
   /** OKAY_MLX_DUMP=<dir>: each rendered prompt written there (where two turns' prompts part, a cache misses) */

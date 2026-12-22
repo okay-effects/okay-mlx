@@ -22,8 +22,10 @@ itself took 6 s; the agent's first answer came after about an hour. `~/.okay-mlx
    2fcc4dc: a prefill looks the cache up every `MLX_SCALA_RELOOK_EVERY` chunks and takes the snapshot another session
    left at a mark — `Chat.marks`, the end of the system prompt). Here nothing was shared: ~15 different prompts, ~2 min
    of work each, five at a time, each 1/5 of the thread.
-3. **No class of request.** The lanes give a decoder a share against a prefill, but among requests it is first come
-   first served; a person's agent waits behind a batch job's queue of the same model.
+3. **Shortest first starves a long prompt.** The bulk lane (`OnThread`) takes the chunk of the prompt with the
+   fewest tokens left (four 190-token prompts once waited a minute behind a 150k one). With a batch of 4476-token
+   prompts arriving, a 17k-token prompt is never the shortest: opencode's request lost every turn until the batch
+   ended. And there is no class of request: a person's agent and a batch job are alike.
 4. **A new agent session starts cold.** opencode's system prompt is the same across its sessions, yet a new session's
    first request had nothing cached (the first two turns of one session did: 17082 of 17873). To find: whether the
    rendered prompt differs (date, cwd, tool list) or the store dropped it (`OKAY_MLX_PREFIX_GB=4`, Qwen4 ~24 KB a token
@@ -40,8 +42,9 @@ itself took 6 s; the agent's first answer came after about an hour. `~/.okay-mlx
    "[opencode] 17013 in, ...".
 3. **Interactive before batch** (okay-mlx `Switching` + `OnThread`): a request has a class — `interactive` (the default:
    opencode, okay-agent, a person) or `batch` (`X-Okay-Class: batch`, or a client named in `OKAY_MLX_BATCH_CLIENTS`).
-   Bulk chunks of an interactive prefill go before batch ones; a batch request never holds the room gate against an
-   interactive one. Done when: bench/fairness.sh with a batch queue of 4 and one interactive request shows the
+   Bulk chunks of an interactive prefill go before batch ones; among one class a prompt read for longer than
+   `OKAY_MLX_BULK_AGE_SECONDS` (60) goes by its arrival before the young ones (no starvation), the rest shortest
+   first as before; a batch request never holds the room gate against an interactive one (a second slice). Done when: bench/fairness.sh with a batch queue of 4 and one interactive request shows the
    interactive first token within 2× its unloaded time.
 4. **Agent system prompts warm** (okay-mlx `PrefixStore`): find why item 4 of "Why" happened (`OKAY_MLX_DUMP` two
    sessions' first prompts, diff); then either keep a client's longest common system prefix pinned on disk (not
