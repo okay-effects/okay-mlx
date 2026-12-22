@@ -7,8 +7,9 @@ itself took 6 s; the agent's first answer came after about an hour. `~/.okay-mlx
 
 - `17013 in, prefill 3206732 ms; 69 out` — opencode's first request (its system prompt and tools, ~17k tokens, nothing
   cached). Unloaded, the same prompt costs `17042 in, prefill 198116 ms`. So ~50 of the 53 minutes were WAITING.
-- Before it, ~15 requests of the same 4476-token prompt, 200 tokens out each (a benchmark), mostly `(13 cached)` with
-  prefill 35 s .. 43 min; only three found `(4475 cached)` (420 ms .. 70 s). Identical prompts computed again and again.
+- Before it, ~15 requests of 4476 tokens, 200 out each (a batch job), mostly `(13 cached)` with prefill 35 s ..
+  43 min; three found `(4475 cached)` (420 ms .. 70 s). `(13 cached)` is the chat header alone: DIFFERENT prompts of
+  one length (the three were repeats). The log does not name the client of a generation, so the job is not known.
 - `opencode waits for room: 9.1 GB free, 4 generation(s) ... 1 waiting` then `starts ... 300 s passed` (the gate).
 
 ## Why, from the code
@@ -16,10 +17,11 @@ itself took 6 s; the agent's first answer came after about an hour. `~/.okay-mlx
 1. **The log's "prefill" is time to first token.** mlx-scala `Session.timing`: `firstAt - t0`, `t0` at the session's
    construction. With five sessions sharing the MLX thread, it is mostly queueing; the log cannot tell waiting from
    work, so a slow gateway and a crowded one read the same.
-2. **No in-flight sharing.** `Session.prefillStep` looks the cache up at start and every `MLX_SCALA_RELOOK_EVERY`
-   chunks (2fcc4dc: adopt a longer prefix that APPEARED). But a prefilling session publishes a snapshot only at the
-   end (and every `MLX_SCALA_CHECKPOINT` = 16384 tokens), so N identical prompts that start together all compute the
-   whole prefix: N times the work, each 1/N of the thread.
+2. **A batch of distinct prompts shares the thread with a person.** Shared work is already computed once: TWINS
+   (okay-mlx b69964d: the same prompt while another reads it waits for the leader's state) and ADOPTION (mlx-scala
+   2fcc4dc: a prefill looks the cache up every `MLX_SCALA_RELOOK_EVERY` chunks and takes the snapshot another session
+   left at a mark — `Chat.marks`, the end of the system prompt). Here nothing was shared: ~15 different prompts, ~2 min
+   of work each, five at a time, each 1/5 of the thread.
 3. **No class of request.** The lanes give a decoder a share against a prefill, but among requests it is first come
    first served; a person's agent waits behind a batch job's queue of the same model.
 4. **A new agent session starts cold.** opencode's system prompt is the same across its sessions, yet a new session's
@@ -33,14 +35,9 @@ itself took 6 s; the agent's first answer came after about an hour. `~/.okay-mlx
    `prefillWorkNanos` (the sum of the session's own chunk run times; the chunker already measures them) beside the
    wall time to first token. Log: `17013 in, first token 3206 s (prefill 198 s of work); 69 out`. Done when the live
    log shows both and a suite checks the fields (no model: a stub session).
-2. **One prefix computed once** (mlx-scala `PrefixCache` + `Session`): an in-flight registry. A session starting a
-   prefill whose prompt shares at least `MLX_SCALA_FLIGHT_MIN` (1024) more tokens with a running prefill than with
-   anything cached registers a MARK there (the length they share) and feeds nothing while the leader is before the
-   mark; the leader cuts a chunk at each mark, publishes a snapshot at it, and the follower adopts it (the adopt path
-   of 2fcc4dc). A leader that ends or is cancelled releases its followers (they compute themselves). Done when: on 4B,
-   two identical prompts started together compute once (the second's `prefillWorkNanos` under 10 % of the first's) with
-   outputs bit-identical to each alone chunked the same way (AdoptSuite's measure), and a follower of a cancelled
-   leader still finishes.
+2. **Who asked, in the log** (okay-mlx): a generation's line names its client (`opencode`, `okay-agent`, the
+   User-Agent or `X-Okay-Client` otherwise), so a crowd is attributed. Done when: the live log reads
+   "[opencode] 17013 in, ...".
 3. **Interactive before batch** (okay-mlx `Switching` + `OnThread`): a request has a class — `interactive` (the default:
    opencode, okay-agent, a person) or `batch` (`X-Okay-Class: batch`, or a client named in `OKAY_MLX_BATCH_CLIENTS`).
    Bulk chunks of an interactive prefill go before batch ones; a batch request never holds the room gate against an

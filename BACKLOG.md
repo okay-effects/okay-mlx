@@ -120,7 +120,7 @@ Found while looking at several agents' requests at once on Qwen4 (one model, one
   directory (or one shared budget) is worth checking against mlx-scala's `PrefixStore`. OBSERVED 2026-12-09: a test
   run crashed with `NoSuchFileException` on a prefix file between its lookup and its read — the eviction is not only
   theoretical.
-- **In-flight prefix dedupe** (CONFIRMED live 2026-12-22, in SPRINT "agents on one gateway"): two concurrent requests with the same system prompt may both
+- **In-flight prefix dedupe** (2026-12-22: twins + adoption at marks cover the shared cases; the live slow day was distinct prompts): two concurrent requests with the same system prompt may both
   miss the cache and compute the same prefix twice. One computes, the other waits.
 - **Heterogeneous passes in a batch**: the first request keeps its drafts when a second joins; what a multi-token pass
   does to the second request's rows is worth checking (`Batch`, `Session`).
@@ -211,7 +211,7 @@ Slices: A spawn+release+idle-exit (DONE, tested 2026-12-11: spawn, share, releas
 - **The MLX donation patch**: `SliceUpdate` shares its input when donatable (parked 2026-12-11 until a native rebuild).
 - **The prefix store per channel**: :8090 and :8091 evict each other's snapshots (observed); a directory each, or one
   budget.
-- **In-flight prefix dedupe** (in SPRINT 2026-12-22): two requests with one system prompt compute it twice (a session adopts a longer prefix
+- **In-flight prefix dedupe** (see above, 2026-12-22): two requests with one system prompt compute it twice (a session adopts a longer prefix
   mid-prefill already, 2fcc4dc).
 - **The orchestrator's exact subsystems**: calc from okay-teach's Rational/units/Expr (another agent did it), prog for
   simulations; the planner's routing measured (okay-orchestra/RESULTS.md).
