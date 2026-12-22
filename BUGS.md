@@ -9,7 +9,7 @@ Found 2026-12-09 by a code review of the gateway (no user report behind them).
 FIX 2026-12-09: all thirteen entries are fixed in af5b99b, fa44c9a and 278fd60 (local, not pushed yet).
 
 ## batch-class-lost — the bulk lane never saw a batch request: its class was read on the MLX thread
-<!-- status: fixed (see the commit after 0e4be4b)
+<!-- status: fixed c9bb587 (bench/classes.sh: ratio 0.61)
      lane: gateway
      area: scheduling
      gate: bench/classes.sh -->
