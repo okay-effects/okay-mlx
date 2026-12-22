@@ -290,7 +290,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     def text: String = sb.toString
     def timing: Timing =
       val t = session.timing
-      Timing(t.promptTokens, t.prefillNanos, t.tokens, t.decodeNanos, t.cachedTokens)
+      Timing(t.promptTokens, t.prefillNanos, t.tokens, t.decodeNanos, t.cachedTokens, t.prefillWorkNanos)
     def byStop: Boolean = session.endedByStop
     // closed once: the request's thread and another (the idle watchdog, a forced unload) both close it
     private val closed = MlxBackend.Once()

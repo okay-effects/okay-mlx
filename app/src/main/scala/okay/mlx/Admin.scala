@@ -264,7 +264,8 @@ object Admin:
       "expert_slots" -> n(l.slots), "expert_favour" -> Json.num(l.favour.toDouble), "since" -> n(l.since)))
     val last = st.lastTiming.fold(Json.Null: Json) { (t, at) =>
       Json.obj("prompt_tokens" -> n(t.promptTokens), "cached_tokens" -> n(t.cachedTokens),
-        "prefill_ms" -> n(t.prefillNanos / 1000000), "tokens" -> n(t.tokens),
+        "prefill_ms" -> n(t.prefillNanos / 1000000), "prefill_work_ms" -> n(t.prefillWorkNanos / 1000000),
+        "wait_ms" -> n(t.waitNanos / 1000000), "tokens" -> n(t.tokens),
         "decode_per_second" -> Json.num(math.round(t.decodePerSecond * 10) / 10.0),
         "decode_ms" -> n(t.decodeNanos / 1000000), "at" -> n(at)) }
     Json.obj("loaded" -> loaded, "last_model" -> s(st.last),
