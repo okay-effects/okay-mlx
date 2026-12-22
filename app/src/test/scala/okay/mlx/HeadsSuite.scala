@@ -16,6 +16,13 @@ class HeadsSuite extends munit.FunSuite:
     // shared: the rules, the date line, "60" — backed off to the start of the directory line
     assertEquals(h.mark("opencode", b, first, lineStart(b)), Some(3004))
 
+  test("the heads outlive the gateway: written when new, read by the next one"):
+    val f = java.nio.file.Files.createTempDirectory("heads").resolve("heads-1.bin")
+    val a = prompt(22, 1)
+    Heads(min = 100, file = f).mark("opencode", a, first, lineStart(a))
+    val b = prompt(22, 2)
+    assertEquals(Heads(min = 100, file = f).mark("opencode", b, first, lineStart(b)), Some(3004))
+
   test("another day parts at the date line; another client shares nothing"):
     val h = Heads(min = 100)
     h.mark("opencode", prompt(22, 1), first, lineStart(prompt(22, 1)))

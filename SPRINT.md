@@ -17,7 +17,11 @@ again (specs/agents-on-the-gateway.md, numbers from serve.log). In order:
   longer than `OKAY_MLX_BULK_AGE_SECONDS` (60) goes by arrival. Request classes (`X-Okay-Class: batch`,
   `OKAY_MLX_BATCH_CLIENTS`); interactive bulk first, batch never holds the room gate against interactive. Done when: fairness.sh, a batch queue of 4 + one
   interactive request: its first token within 2× unloaded. (Overlaps BACKLOG qwen4-shortest; this is its first slice.)
-- [~] **Agent system prompts warm** (CODED 2026-12-22: Heads.scala, HeadsSuite; promote + live check left). Found by
+- [x] **Agent system prompts warm** (LIVE 2026-12-22, stable fb06fbb+: a new directory's `opencode run` took
+  `13069 in (12799 cached)`, its prompt ready in 36 s against 327-538 s, the whole run 45 s against 5-7 min). The
+  shared head's mark is the FIRST (written to disk at once): in memory it was evicted before the next session (the
+  2 GB KV budget shared by the gateways holds three or four 13k Qwen4 states); heads kept in ~/.okay-mlx/heads/<model>.bin
+  across restarts. Found by
   capturing two `opencode run` first requests (a recording proxy): in ONE directory on one day the system prompt and
   the 12 tools are byte-identical (cached at the system mark already); opencode writes the DATE and the WORKING
   DIRECTORY at char 39024 of its 39752-char system message, before the tools — so another directory or day shares only

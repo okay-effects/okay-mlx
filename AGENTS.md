@@ -161,6 +161,18 @@ the watchdog (60 s): `Token.onEnd/end` now closes what a request's thread left o
   question (the base: a paragraph); derive `pairs` runs on both engines (untrained loops are noise: the map is for training
   with adapters); a program that delegates to `LmFamily.builtin` equals the base on Weft.
 
+## Agents on one gateway (2026-12-22, specs/agents-on-the-gateway.md)
+
+- The log names a request's client (`[opencode] 13069 in, ...`) and says the prompt's own work when most of the time
+  to the first token was waiting: `prefill 31813 ms (work 30292 ms)` (mlx-scala `Timing.prefillWorkNanos`).
+- The bulk lane: interactive before batch (`X-Okay-Class: batch`, `OKAY_MLX_BATCH_CLIENTS`), and a prompt read longer
+  than `OKAY_MLX_BULK_AGE_SECONDS` (60) goes by arrival — shortest-first alone starved opencode's 17k-token prompt for
+  ~50 min behind a batch of 4476-token prompts.
+- `Heads`: where a client's prompts part (opencode writes the date and the directory 12.8k tokens into a 13k system
+  part) is one more mark, the first (durable: on disk at once); heads in ~/.okay-mlx/heads/<model>.bin. `OKAY_MLX_HEADS=0`
+  off, `OKAY_MLX_HEAD_MIN` (2048).
+- `Switching.sessionKey` hashes the whole head (SHA-256): the first 4000 characters made two opencode sessions one.
+
 ## Parallel agents and the machine (2026-12-09)
 
 Findings (measured, Qwen4, 36 GB machine): a session decoding beside another's long prompt got ONE step per prefill

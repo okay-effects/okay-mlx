@@ -66,7 +66,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   // tokens, then starts it). The tokenizer keeps a word cache that is not thread safe, so one at a time here; the last
   // few asks' tokens are kept (by identity: the count and the start of a request are the same `Ask`)
   private val tokenizing = new Object
-  private val heads = Heads()
+  private lazy val heads = Heads(file = Heads.at(name))
   private val tokened = scala.collection.mutable.ArrayBuffer.empty[(Ask, Array[Int])]
   private def prompt(ask: Ask): Array[Int] = tokenizing.synchronized {
     tokened.find(_._1 eq ask).map(_._2).getOrElse {
