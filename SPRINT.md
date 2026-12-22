@@ -11,8 +11,10 @@ again (specs/agents-on-the-gateway.md, numbers from serve.log). In order:
 - [x] **Who asked, in the log** (LIVE 2026-12-22, stable 470b87b: "[Info] [flightcheck] 25 in, ..."): a generation's line names its client. Done when: the live log reads "[opencode] ...".
   (Checked first: shared work is already computed once — twins b69964d, adoption at marks 2fcc4dc; the 4476-token
   requests were DIFFERENT prompts, `(13 cached)` = the chat header. In-flight dedupe stays in BACKLOG, no evidence.)
-- [~] **Interactive before batch** (LIVE 2026-12-22 in stable 470b87b, LanesSuite +3; seen under a crowd: not
-  yet; the room gate's class NOT done): THE CAUSE found in `OnThread`: the bulk lane took the shortest prompt first, so opencode's 17k
+- [~] **Interactive before batch** (stable 20261222-174643-c9bb587: the room gate by class 0e4be4b, ControlSuite;
+  the class REACHES the bulk lane only since c9bb587 — BUGS batch-class-lost: it was read on the MLX thread, every
+  request was interactive. LEFT: `bench/classes.sh` on a quiet machine — the first run, 2026-12-22 17:13, was in swap
+  beside another session's MLX JVM, no measurement): THE CAUSE found in `OnThread`: the bulk lane took the shortest prompt first, so opencode's 17k
   prompt lost every turn to the batch's 4476-token chunks — starved. Now: interactive before batch, and a prompt read
   longer than `OKAY_MLX_BULK_AGE_SECONDS` (60) goes by arrival. Request classes (`X-Okay-Class: batch`,
   `OKAY_MLX_BATCH_CLIENTS`); interactive bulk first, batch never holds the room gate against interactive. Done when: fairness.sh, a batch queue of 4 + one
