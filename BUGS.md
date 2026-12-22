@@ -8,6 +8,20 @@ Found 2026-12-09 by a code review of the gateway (no user report behind them).
 
 FIX 2026-12-09: all thirteen entries are fixed in af5b99b, fa44c9a and 278fd60 (local, not pushed yet).
 
+## batch-class-lost — the bulk lane never saw a batch request: its class was read on the MLX thread
+<!-- status: fixed (see the commit after 0e4be4b)
+     lane: gateway
+     area: scheduling
+     gate: bench/classes.sh -->
+
+Found 2026-12-22 by `bench/classes.sh` (4 batch requests with `X-Okay-Class: batch`, then one interactive): after 27
+min the interactive prompt was read 525 of 2827 tokens, a batch one 4429 of 5743. `Switching.batch` is a ThreadLocal
+set by Main on the request's thread; the generation (`MlxBackend.startWith`) is made inside `mlx(...)`, on the MLX
+thread, where it is never set — every request was interactive to `OnThread.takeBulk`, so the order "interactive
+first" (LanesSuite) did nothing live. Fix: the class and the start time read on the request's thread and passed in
+(`startOn`). The same run was on a machine in swap (another session's MLX JVM, 32 hot experts): its times are no
+measurement; rerun `bench/classes.sh` on a quiet machine to close the SPRINT item.
+
 ## lanes-share-shortfall — `LanesSuite` shared-lane share test fails on unmodified HEAD
 <!-- status: open
      lane: gateway

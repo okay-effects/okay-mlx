@@ -206,7 +206,14 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     }
     startWith(ask, tokens, marks)
 
-  private def startWith(ask: Ask, tokens: Array[Int], marks: Seq[Int]): Llm.Generation = mlx(new MlxBackend.Cancellable:
+  // the request's class and time read HERE, on its thread: the generation is made on the MLX thread, where
+  // Switching.batch is never set (every request was interactive to the bulk lane: a batch queue starved an agent's
+  // prompt all the same)
+  private def startWith(ask: Ask, tokens: Array[Int], marks: Seq[Int]): Llm.Generation =
+    startOn(ask, tokens, marks, Switching.batch.get == java.lang.Boolean.TRUE, System.nanoTime())
+
+  private def startOn(ask: Ask, tokens: Array[Int], marks: Seq[Int], askedBatch: Boolean,
+      askedAt: Long): Llm.Generation = mlx(new MlxBackend.Cancellable:
     private val prefixes = caches.getOrElseUpdate(adapterNow, PrefixCache(cache.budget))
     // a prompt's prefixes kept across requests: an agent's system prompt, tools and the conversation so far
     // kept too: the state after the answer and after a tool call's opener (the next turn begins there); the model's
@@ -283,8 +290,8 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     // and a mask over the context: its time grows with both the tokens and the depth), at most `sharedChunk`
     private val chunker = Chunker(MlxBackend.minChunk, Session.chunk)
     // for the bulk lane: when this request began, and whether it is a batch job's (Switching.batch, set by Main)
-    private val born = System.nanoTime()
-    private val batchClass = Switching.batch.get == java.lang.Boolean.TRUE
+    private val born = askedAt
+    private val batchClass = askedBatch
     def next(): Option[String] =
       if !prefilled then
         // a follower: no reading of its own while its leader reads the same prompt (a leader gone releases it)
