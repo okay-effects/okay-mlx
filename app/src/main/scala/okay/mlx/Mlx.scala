@@ -124,17 +124,15 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     kept
   }
 
-  /** KEPT WARM: 16 tokens through the model on a state of their own, nothing kept — its GPU buffers (dense weights,
-   * hot experts) read again, so what the system paged out while idle comes back now, not in the next request's
-   * prefill (after an hour idle: 8.75 s, not 0.34). The buffers it freed given back. Seconds it took */
+  /** KEPT WARM: every buffer of the model's own read once (mlx-scala's `Model.touch` of `resident`: its weights but a
+   * mixture's experts — mapped, given up for free — and the hot experts' copies) and the newest
+   * OKAY_MLX_WARM_PREFIXES (4) snapshots of each prefix cache: what the system paged out while idle comes back now,
+   * not in the next request's prefill (after an hour idle: 8.75 s, not 0.34). 16 tokens through the model, as before,
+   * read only the experts they picked, and no snapshot. Seconds it took */
   def warm(): Double = mlx {
     val t = System.nanoTime()
-    val s = new _root_.mlx.Scope
-    val state = model.newState()
-    try
-      given _root_.mlx.Scope = s
-      model.logits(_root_.mlx.Mlx.ints(Array.tabulate(16)(i => 100 + i * 997), 1, 16), state).eval()
-    finally { state.close(); s.close() }
+    _root_.mlx.llm.Model.touch(model.resident)
+    caches.values.foreach(_.touch(MlxBackend.warmPrefixes))
     _root_.mlx.Mlx.clearCache()
     (System.nanoTime() - t) / 1e9
   }
@@ -370,6 +368,8 @@ object MlxBackend:
   /** a wired limit set by hand (POST /admin/wired): kept over OKAY_MLX_WIRED_LIMIT for the next loads too (a load
    * puts every weight in the residency set: a limit set later leaves the buffers already made out of it) */
   @volatile var wiredByHand: Option[Long] = None
+  /** the newest snapshots of each prefix cache read when the idle model is kept warm (OKAY_MLX_WARM_PREFIXES, 4) */
+  val warmPrefixes: Int = sys.env.get("OKAY_MLX_WARM_PREFIXES").flatMap(_.toIntOption).getOrElse(4)
 
   final case class CacheStats(memoryEntries: Int, memoryBytes: Long, diskEntries: Int, diskBytes: Long)
 

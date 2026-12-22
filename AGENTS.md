@@ -270,7 +270,8 @@ need two copies of the same big one.
   own buffers costs less than starving the rest of the machine.
 - KEPT WARM (2026-12-22, `MlxBackend.warm`, the idle thread of `Switching`): idle for OKAY_MLX_WARM_MINUTES (5; 0:
   never),
-  16 tokens go through the model on a state of their own, nothing kept, MLX's freed buffers given back — what the
+  every own buffer of the model is read once (mlx-scala `Model.touch(model.resident)`: weights but mapped experts, hot
+  experts' copies; Qwen3-4B 2.26 GB in 21 ms resident) and the newest OKAY_MLX_WARM_PREFIXES (4) snapshots — what the
   system paged out comes back then, not in a person's next prefill. Not a request: the unload clock, the pause and
   the interactive heartbeat untouched (a batch job may still take the room once the gateway is idle 10 min).
   Only at a normal pressure (1): under pressure it would fight a batch job for the same pages (swap both ways).
