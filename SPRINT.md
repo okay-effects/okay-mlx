@@ -28,11 +28,13 @@ again (specs/agents-on-the-gateway.md, numbers from serve.log). In order:
   ~9k tokens, and no mark is there (a linear layer cannot be cut back). Now the gateway keeps each client's recent
   heads and marks where a new prompt parts from them (backed off to its line's start). Done when: three
   `opencode run`s in three new directories — the third reads only the part after the shared head.
-- [ ] **A session's next turn reuses only the system part**: today's opencode NPV session, turns 5–9 each `(13041
-  cached)` of 14307..16669 — the state of the previous turn (its last mark, the answer, the tool call anchor) is not
-  found, each turn computes 1.3–3.6k tokens again (30–80 s on a crowded Qwen4). Find where turn k's prompt parts from
-  turn k-1's (OKAY_MLX_DUMP two turns, or the recording proxy in front of the gateway). Done when: the next turn's
-  `cached` is the previous prompt's length or the reason is written here.
+- [x] **A session's next turn reuses only the system part** (DONE 2026-12-22, mlx-scala c2ac52b, stable
+  20261222-165844-4000741): the prompts were fine (recorded through a proxy: each turn extends the one before); the
+  agent's OWN TOOL pushed the conversation out — `loop_solve` calls the same gateway with ~4k-token prompts (client
+  `?`), the 1 GB of prefixes in memory kept theirs, opencode's went, only the system mark (durable at once) was left.
+  mlx-scala's `PrefixCache` now writes a snapshot the budget pushes out to the disk store (`spill`, its KV blocks once
+  each). The same session after the loop's three calls: `14122 in (13985 cached)`, prefill 4.5 s (was `(13019 cached)`,
+  53 s).
 
 ## Now: self-learning (opened 2026-12-09, the owner: "lets plan it, start with the smallest")
 
