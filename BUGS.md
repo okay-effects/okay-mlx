@@ -181,3 +181,14 @@ lesson. Fix: a temp file and `Files.move(..., ATOMIC_MOVE)`.
 `Switching.state` reads `heavyWaiters.size` from an HTTP thread while requests enqueue and dequeue; the
 neighbouring `running` read is wrapped in try/catch for the same reason. Use an `AtomicInteger` or read
 under the lock.
+
+## session-key-prefix — two sessions with one beginning of their system prompt had one session key
+<!-- status: fixed
+     lane: gateway
+     area: scheduling
+     gate: app/src/test/scala/okay/mlx/GatewaySuite.scala -->
+
+`Switching.sessionKey` took the first 4000 characters of the first two messages; opencode's system prompt is longer
+and its sessions differ further in (working directory, date, tools), so two sessions shared a key — and a heavy request
+"asking again for its session" stops the other's waiting request and prefill. The test was left red in the main
+checkout (Dec 11). FIX 2026-12-22 (f610b76): the key is the client and the SHA-256 of the whole head.
