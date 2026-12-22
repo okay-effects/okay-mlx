@@ -179,12 +179,15 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     val tokens = prompt(ask)
     val marks = tokenizing.synchronized {
       val ms = chat.marks(tokens)
-      // where this client's prompts part (Heads): one more mark, after the others (the first stays the durable one)
+      // where this client's prompts part (Heads): one more mark, FIRST — a prompt's first mark is the durable one, its
+      // state written to the disk store at once. In memory it did not last to the next session: the KV budget
+      // (OKAY_MLX_PREFIX_GB 2, shared by the gateways alive) holds three or four 13k-token Qwen4 states, and one
+      // opencode request leaves that many. The system mark after it still kept in memory (and on disk in pauses)
       val learned = if !Heads.on || ms.isEmpty then None
         else heads.mark(Option(Switching.client.get).getOrElse("?"), tokens, ms.head,
           i => i > 0 && chat.tokenizer.decode(Seq(tokens(i - 1))).endsWith("\n"))
       learned.foreach(l => System.err.println(s"[Info] the head this client's prompts share: a state kept at $l"))
-      (ms ++ learned).distinct
+      (learned.toSeq ++ ms).distinct
     }
     startWith(ask, tokens, marks)
 
