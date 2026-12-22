@@ -17,9 +17,18 @@ again (specs/agents-on-the-gateway.md, numbers from serve.log). In order:
   longer than `OKAY_MLX_BULK_AGE_SECONDS` (60) goes by arrival. Request classes (`X-Okay-Class: batch`,
   `OKAY_MLX_BATCH_CLIENTS`); interactive bulk first, batch never holds the room gate against interactive. Done when: fairness.sh, a batch queue of 4 + one
   interactive request: its first token within 2× unloaded. (Overlaps BACKLOG qwen4-shortest; this is its first slice.)
-- [ ] **Agent system prompts warm**: why a new opencode session's 17k-token system prompt is not cached (dump two first
-  prompts, diff), then pin a client's common system prefix or report the difference. Done when: a second `opencode run`
-  finds it cached.
+- [~] **Agent system prompts warm** (CODED 2026-12-22: Heads.scala, HeadsSuite; promote + live check left). Found by
+  capturing two `opencode run` first requests (a recording proxy): in ONE directory on one day the system prompt and
+  the 12 tools are byte-identical (cached at the system mark already); opencode writes the DATE and the WORKING
+  DIRECTORY at char 39024 of its 39752-char system message, before the tools — so another directory or day shares only
+  ~9k tokens, and no mark is there (a linear layer cannot be cut back). Now the gateway keeps each client's recent
+  heads and marks where a new prompt parts from them (backed off to its line's start). Done when: three
+  `opencode run`s in three new directories — the third reads only the part after the shared head.
+- [ ] **A session's next turn reuses only the system part**: today's opencode NPV session, turns 5–9 each `(13041
+  cached)` of 14307..16669 — the state of the previous turn (its last mark, the answer, the tool call anchor) is not
+  found, each turn computes 1.3–3.6k tokens again (30–80 s on a crowded Qwen4). Find where turn k's prompt parts from
+  turn k-1's (OKAY_MLX_DUMP two turns, or the recording proxy in front of the gateway). Done when: the next turn's
+  `cached` is the previous prompt's length or the reason is written here.
 
 ## Now: self-learning (opened 2026-12-09, the owner: "lets plan it, start with the smallest")
 

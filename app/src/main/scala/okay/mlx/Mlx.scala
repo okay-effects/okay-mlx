@@ -66,6 +66,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   // tokens, then starts it). The tokenizer keeps a word cache that is not thread safe, so one at a time here; the last
   // few asks' tokens are kept (by identity: the count and the start of a request are the same `Ask`)
   private val tokenizing = new Object
+  private val heads = Heads()
   private val tokened = scala.collection.mutable.ArrayBuffer.empty[(Ask, Array[Int])]
   private def prompt(ask: Ask): Array[Int] = tokenizing.synchronized {
     tokened.find(_._1 eq ask).map(_._2).getOrElse {
@@ -176,7 +177,15 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
 
   def start(ask: Ask): Llm.Generation =
     val tokens = prompt(ask)
-    val marks = tokenizing.synchronized(chat.marks(tokens))
+    val marks = tokenizing.synchronized {
+      val ms = chat.marks(tokens)
+      // where this client's prompts part (Heads): one more mark, after the others (the first stays the durable one)
+      val learned = if !Heads.on || ms.isEmpty then None
+        else heads.mark(Option(Switching.client.get).getOrElse("?"), tokens, ms.head,
+          i => i > 0 && chat.tokenizer.decode(Seq(tokens(i - 1))).endsWith("\n"))
+      learned.foreach(l => System.err.println(s"[Info] the head this client's prompts share: a state kept at $l"))
+      (ms ++ learned).distinct
+    }
     startWith(ask, tokens, marks)
 
   private def startWith(ask: Ask, tokens: Array[Int], marks: Seq[Int]): Llm.Generation = mlx(new MlxBackend.Cancellable:
