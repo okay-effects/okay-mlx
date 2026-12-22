@@ -8,6 +8,18 @@ Found 2026-12-09 by a code review of the gateway (no user report behind them).
 
 FIX 2026-12-09: all thirteen entries are fixed in af5b99b, fa44c9a and 278fd60 (local, not pushed yet).
 
+## lanes-share-shortfall — `LanesSuite` shared-lane share test fails on unmodified HEAD
+<!-- status: open
+     lane: gateway
+     area: scheduling
+     gate: app/src/test/scala/okay/mlx/LanesSuite.scala -->
+
+Found 2026-12-11 on a shared machine (load ~8, production Qwen4 + sibling builds running). Repro on unmodified
+HEAD: `sbt 'appJVM/testOnly okay.mlx.LanesSuite'`; `steps beside a long prompt` reports only 18–21 steps in 4 s
+against `steps >= 30`, though `chunks >= 6` passes. Full suite has shown 18 steps. In a temporary experiment with
+caller sleep removed it passes, but quiet-hardware cause and test-vs-scheduler cause are not isolated; run
+`bench/fairness.sh` or this test on a quiet machine before changing `OnThread`. Other `LanesSuite` tests pass.
+
 ## switching-suite-red — two SwitchingSuite tests fail on master: they expect a switch that `lightStays` does not make
 <!-- status: fixed
      lane: gateway
