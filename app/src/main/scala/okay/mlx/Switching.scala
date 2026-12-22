@@ -454,7 +454,10 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           warmedAt = now
           try
             val took = current.nn.warm()
-            if took > 1.0 then System.err.println(f"[Info] kept warm: $took%.1f s (paged out while idle)")
+            Metrics.warms.incrementAndGet(); Metrics.warmMillis.addAndGet((took * 1000).toLong)
+            if took > 1.0 then
+              Metrics.warmsSlow.incrementAndGet()
+              System.err.println(f"[Info] kept warm: $took%.1f s (paged out while idle)")
           catch case e: Exception => System.err.println(s"[Warn] keeping warm: ${e.getMessage}")
       }
       // a generation running beats the heartbeat that tells a batch process a gateway is in use (BigLock)

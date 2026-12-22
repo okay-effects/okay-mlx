@@ -9,7 +9,8 @@ import okay.llm.{Http, Request}
  * server binds there).
  *
  *  - `GET /admin/status`: the model loaded (or none), the one loading, generations running, MLX's memory, the room the
- *    machine has and its pressure, the last generation's speeds, the self-unload's minutes;
+ *    machine has and its pressure, the last generation's speeds, the self-unload's minutes, `kept_warm` (times the idle
+ *    model was kept warm, how many over a second: paged out, the milliseconds);
  *  - `POST /admin/load {"model": "<repo>[+<adapter>]", "reload": false}`: that model in memory now (a switch waits for
  *    the generations running) — `reload` loads it again, its settings read anew;
  *  - `POST /admin/cancel`: every generation stopped, every request waiting dropped;
@@ -293,6 +294,8 @@ object Admin:
       "wired_limit_bytes" -> n(_root_.mlx.Mlx.wiredLimit),
       "memory_room_bytes" -> n(Memory.room), "memory_pressure" -> n(Memory.pressure),
       "unload_after_minutes" -> n(Settings.unloadAfter), "gateways" -> n(math.max(1, Peers.live)),
+      "kept_warm" -> Json.obj("times" -> n(Metrics.warms.get), "slow" -> n(Metrics.warmsSlow.get),
+        "millis" -> n(Metrics.warmMillis.get)),
       "last_generation" -> last,
       "memory_parts" -> memoryParts(st),
       "machine" -> Memory.machine.fold(Json.Null: Json)(m => Json.obj("free_bytes" -> n(m.free),

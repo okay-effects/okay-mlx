@@ -26,6 +26,9 @@ object Metrics:
   val dropped = counter("okay_mlx_dropped_total", "waiting requests dropped (asked again, or the client gone)")
   val cancelled = counter("okay_mlx_cancelled_total", "generations stopped (asked again, client gone, /admin/cancel)")
   val keepAlives = counter("okay_mlx_keepalives_total", "keep-alive comments sent to quiet streams")
+  val warms = counter("okay_mlx_warms_total", "times the idle model was kept warm")
+  val warmsSlow = counter("okay_mlx_warms_slow_total", "of those, over a second: its buffers had been paged out")
+  val warmMillis = counter("okay_mlx_warm_millis_total", "milliseconds spent keeping the idle model warm")
   val lightStays = counter("okay_mlx_light_stays_total", "light requests for another model served by the loaded one")
 
   /** a finished generation: its prompt, what the cache gave, the tokens and decode speed and time — kept */
