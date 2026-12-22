@@ -15,6 +15,8 @@ import mlx.llm.Models
   val repo = sys.env.getOrElse("MLX_MODEL", "mlx-community/Qwen3.5-4B-MLX-4bit")
   val platform = if System.getProperty("java.vm.name", "").contains("Scala Native") then "native" else "jvm"
   val stderr = (l: Level, m: String) => System.err.println(s"[$l] $m")
+  /** a request's entries, its client named first ("[Info] [opencode] 17013 in, ..."): a crowd is attributed */
+  def asking(client: String): (Level, String) => Unit = (l, m) => System.err.println(s"[$l] [$client] $m")
   // the gateway: the model a request names loaded in place of the one there (Switching); ask, bench: MLX_MODEL's
   lazy val switching = Switching(repo)
   val backend: Llm.Backend =
@@ -67,14 +69,15 @@ import mlx.llm.Models
           catch case _: java.io.IOException => () // the client went away: its stream ends
         else
           // the client this thread serves, for /admin/status's generations
-          Switching.client.set(Admin.clientOf(req))
+          val client = Admin.clientOf(req)
+          Switching.client.set(client)
           val token = Switching.Token()
           Switching.token.set(token)
           val streaming =
             try Json.fromText(req.body).field("stream").contains(Json.Bool(true)) catch case _: Exception => false
           val early = Early(out, token, streaming)
           try
-            run(Log.to(stderr, Level.Info)(Fresh.from(0)(Clock.system(Http.socket(early)(
+            run(Log.to(asking(client), Level.Info)(Fresh.from(0)(Clock.system(Http.socket(early)(
               Llm.on(backend)(Gateway.route[Gw](req)))))))
           catch
             case e: Ceiling.Refused if !early.started =>
