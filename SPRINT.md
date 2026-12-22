@@ -5,8 +5,9 @@
 Seen: an opencode agent waited ~50 min for its first token behind a benchmark's identical prompts computed again and
 again (specs/agents-on-the-gateway.md, numbers from serve.log). In order:
 
-- [~] **Waiting and work apart** (LIVE 2026-12-22: mlx-scala 0.1.0 republished from 1fcad35, okay-llm 0.1.0 from
-  f681d1d, stable 20261222-114919-470b87b; the "(work N ms)" not yet seen on a crowded request): mlx-scala `Timing.prefillWorkNanos` beside time to
+- [x] **Waiting and work apart** (DONE 2026-12-22: mlx-scala 0.1.0 republished from 1fcad35, okay-llm 0.1.0 from
+  f681d1d; seen on a crowded request, bench/classes.sh: "[classes-batch] 5743 in (13 cached), prefill 65524 ms
+  (work 15773 ms)"; GatewaySuite covers it): mlx-scala `Timing.prefillWorkNanos` beside time to
   first token; the gateway log and /admin/status show both. Done when: the live log reads "first token X s (prefill Y s of work)" and a suite covers it.
 - [x] **Who asked, in the log** (LIVE 2026-12-22, stable 470b87b: "[Info] [flightcheck] 25 in, ..."): a generation's line names its client. Done when: the live log reads "[opencode] ...".
   (Checked first: shared work is already computed once — twins b69964d, adoption at marks 2fcc4dc; the 4476-token
