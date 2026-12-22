@@ -17,6 +17,15 @@ class MlxBackendSuite extends munit.FunSuite:
     assert(f.reply.content.contains("Paris"), f.reply.content)
     assert(f.byStop)
 
+  test("kept warm: tokens through the model, nothing kept — the next question answered as before"):
+    assume(dir.isDefined, "mlx-community/Qwen3-4B-4bit is not in the HuggingFace cache")
+    val backend = MlxBackend.open("qwen3-4b", dir.get)
+    assert(backend.warm() > 0.0)
+    assert(_root_.mlx.Mlx.cacheMemory == 0L, "its buffers given back")
+    val f = run(Llm.on(backend)(Llm.complete[Llm](Programs.user("What is the capital of France? One word.")
+      .copy(maxTokens = 16))))
+    assert(f.reply.content.contains("Paris"), f.reply.content)
+
 /** parallel agents on one model: a session decoding keeps moving while another's long prompt is read */
 class ParallelSuite extends munit.FunSuite:
   override val munitTimeout = scala.concurrent.duration.Duration(10, "min")

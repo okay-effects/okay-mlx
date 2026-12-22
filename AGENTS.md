@@ -268,3 +268,10 @@ need two copies of the same big one.
   residency set does not keep it either (wired back to 2.5 GB, 5.2 GB swapped after 20 min). KEEP 0 until a clean A/B
   says otherwise: no gain shown, and 28 GB wired on a 36 GB machine starves the rest; Metal paging its
   own buffers costs less than starving the rest of the machine.
+- KEPT WARM (2026-12-22, `MlxBackend.warm`, the idle thread of `Switching`): idle for OKAY_MLX_WARM_MINUTES (5; 0:
+  never),
+  16 tokens go through the model on a state of their own, nothing kept, MLX's freed buffers given back — what the
+  system paged out comes back then, not in a person's next prefill. Not a request: the unload clock, the pause and
+  the interactive heartbeat untouched (a batch job may still take the room once the gateway is idle 10 min).
+  Only at a normal pressure (1): under pressure it would fight a batch job for the same pages (swap both ways).
+  Logged when it took over 1 s (`kept warm: N s`): that is how often idle buffers were paged.

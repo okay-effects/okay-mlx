@@ -60,6 +60,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   @volatile private var used = System.nanoTime()
   // MLX's buffers given back in this pause already (a request starts a new one)
   @volatile private var trimmed = false
+  @volatile private var warmedAt = 0L
   @volatile private var lastTiming: Option[(Timing, Long)] = None
   // when a generation's measurement was already acted on (epoch ms): one slow one walks the ladder down once
   @volatile private var judgedAt = 0L
@@ -441,6 +442,21 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           try current.nn.persist()
           catch case e: Exception => System.err.println(s"[Warn] prefixes not written: ${e.getMessage}")
       }
+      // KEPT WARM: idle, the model's GPU buffers are read again every OKAY_MLX_WARM_MINUTES (5; 0: never) — the system
+      // pages them out after a while idle and the next request read them back itself (prefill 8.75 s, not 0.34). Not a
+      // request: the unload clock, the pause and the interactive heartbeat stay as they are. Only at a normal pressure:
+      // under pressure it would page a batch job out to page itself in, the two fighting over the same memory
+      synchronized {
+        val now = System.nanoTime()
+        val every = Switching.warmEvery
+        if every > 0 && running.isEmpty && !switching && current != null && now - used > every &&
+            now - warmedAt > every && Memory.pressure == 1 then
+          warmedAt = now
+          try
+            val took = current.nn.warm()
+            if took > 1.0 then System.err.println(f"[Info] kept warm: $took%.1f s (paged out while idle)")
+          catch case e: Exception => System.err.println(s"[Warn] keeping warm: ${e.getMessage}")
+      }
       // a generation running beats the heartbeat that tells a batch process a gateway is in use (BigLock)
       if running.nonEmpty then BigLock.beat()
       if current != null then try BigLock.publish(mlx(_root_.mlx.Mlx.activeMemory)) catch case _: Exception => ()
@@ -699,6 +715,8 @@ object Switching:
   val abandoned: Long = 60L * 1000 * 1000 * 1000
   /** nothing generating for this long: a pause, MLX's buffers kept for reuse given back */
   val pause: Long = 60L * 1000 * 1000 * 1000
+  /** idle, the model kept warm this often (nanoseconds): OKAY_MLX_WARM_MINUTES, 5; 0 never */
+  val warmEvery: Long = (sys.env.get("OKAY_MLX_WARM_MINUTES").flatMap(_.toDoubleOption).getOrElse(5.0) * 60e9).toLong
   /** a heavy request waits for the room this long, then starts anyway (OKAY_MLX_GATE_SECONDS, 300) */
   def gateSeconds: Long = sys.env.get("OKAY_MLX_GATE_SECONDS").flatMap(_.toLongOption).getOrElse(300L)
 

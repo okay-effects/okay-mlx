@@ -124,6 +124,21 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     kept
   }
 
+  /** KEPT WARM: 16 tokens through the model on a state of their own, nothing kept — its GPU buffers (dense weights,
+   * hot experts) read again, so what the system paged out while idle comes back now, not in the next request's
+   * prefill (after an hour idle: 8.75 s, not 0.34). The buffers it freed given back. Seconds it took */
+  def warm(): Double = mlx {
+    val t = System.nanoTime()
+    val s = new _root_.mlx.Scope
+    val state = model.newState()
+    try
+      given _root_.mlx.Scope = s
+      model.logits(_root_.mlx.Mlx.ints(Array.tabulate(16)(i => 100 + i * 997), 1, 16), state).eval()
+    finally { state.close(); s.close() }
+    _root_.mlx.Mlx.clearCache()
+    (System.nanoTime() - t) / 1e9
+  }
+
   /** the prefix cache as it stands: snapshots and bytes in memory, files and bytes on disk */
   def cacheStats: MlxBackend.CacheStats =
     // read where we are, not through the MLX thread (a long prefill must not hold the status): NUMBERS only —
