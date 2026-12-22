@@ -17,6 +17,17 @@ class ControlSuite extends munit.FunSuite:
     assertEquals(Switching.pick(Seq.empty[String], identity, none), None)
   }
 
+  test("the next waiter: an interactive one before older batch ones; a priority still first") {
+    val ws = Seq("bench1", "bench2", "opencode", "bench3")
+    val batch = (w: String) => w.startsWith("bench")
+    assertEquals(Switching.pick(ws, identity, none, batch), Some("opencode"))
+    assertEquals(Switching.pick(Seq("bench1", "bench2"), identity, none, batch), Some("bench1"), "batch alone: the older")
+    assertEquals(Switching.pick(ws, identity, { case "bench2" => Switching.Control(priority = 1)
+      case _ => Switching.Control() }, batch), Some("bench2"), "a priority given wins over the class")
+    assertEquals(Switching.pick(ws, identity, { case "opencode" => Switching.Control(paused = true)
+      case _ => Switching.Control() }, batch), Some("bench1"))
+  }
+
   test("a client held and given a priority is in the state; back to the defaults, it is gone; the priority is clamped") {
     val sw = Switching("none/none")
     assertEquals(sw.control("opencode@a", Some(true), Some(3)), Switching.Control(true, 3))

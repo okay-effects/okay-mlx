@@ -49,7 +49,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     mine.size
   }
   /** the waiter to go next: not held, the highest priority, the oldest of those */
-  private def nextWaiter: Option[Waiter] = Switching.pick(heavyWaiters.toSeq, _.client, controlOf)
+  private def nextWaiter: Option[Waiter] = Switching.pick(heavyWaiters.toSeq, _.client, controlOf, _.batch)
   @volatile private var switching = false
   @volatile private var loading: Option[String] = None
 
@@ -292,7 +292,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         r.cancel()
       }
       notifyAll()
-      val ticket = Waiter(key, client)
+      val ticket = Waiter(key, client, Switching.batch.get == java.lang.Boolean.TRUE)
       heavyWaiters.enqueue(ticket)
       waitingCount.incrementAndGet()
       val deadline = System.nanoTime() + Switching.gateSeconds * 1000000000L
@@ -578,7 +578,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           snapshot = snapshot.nn.copy(adapter = a)
 
   /** a generation going on: its model and client, its prompt (and how much a cache gave), its tokens so far */
-  private final class Waiter(val key: String, val client: String):
+  private final class Waiter(val key: String, val client: String, val batch: Boolean = false):
     @volatile var superseded = false
 
   private final class Running(val model: String, val client: String, val onGuest: Boolean = false,
@@ -765,7 +765,10 @@ object Switching:
       waiters: Vector[(String, Boolean)] = Vector.empty, hot: Long = 0L, weights: Long = -1L)
   /** what is said of a client: held, and a priority (0 is none) */
   final case class Control(paused: Boolean = false, priority: Int = 0)
-  /** the waiter to go next, oldest first: not held, the highest priority, the oldest of those */
-  def pick[W](waiters: Seq[W], client: W => String, control: String => Control): Option[W] =
+  /** the waiter to go next, oldest first: not held, the highest priority, of those an interactive one before a batch
+   * one (`batch`: a queue of a benchmark's requests never holds the room against an agent's), the oldest of those */
+  def pick[W](waiters: Seq[W], client: W => String, control: String => Control,
+      batch: W => Boolean = (_: W) => false): Option[W] =
+    def rank(w: W) = (control(client(w)).priority, if batch(w) then 0 else 1)
     waiters.filterNot(w => control(client(w)).paused).reduceOption((a, b) =>
-      if control(client(b)).priority > control(client(a)).priority then b else a)
+      if summon[Ordering[(Int, Int)]].gt(rank(b), rank(a)) then b else a)
