@@ -660,8 +660,12 @@ object Switching:
   /** a request's session, as far as a gateway can tell: its client and the head of its conversation (the system prompt
    * and the first message: an agent resends them, and no other session of the agent has the same) */
   def sessionKey(client: String, ask: Ask): String =
-    // the whole head, not its 32-bit hash: a collision would cancel a live generation of another session
-    s"$client:${ask.messages.take(2).map(_.toString.take(4000)).mkString("\u0000")}"
+    // the WHOLE head, by its SHA-256: a collision would cancel a live generation of another session — a 32-bit hash
+    // could collide, and the first 4000 characters did (two opencode sessions' system prompts differ further in:
+    // the working directory, the date, the tools)
+    val sha = _root_.mlx.Sha256()
+    sha.update(ask.messages.take(2).map(_.toString).mkString("\u0000").getBytes("UTF-8"))
+    s"$client:${sha.digest().map(b => f"${b & 0xff}%02x").mkString}"
 
   /** OKAY_MLX_GUESTS=0: a request for another model always takes the place of the one loaded (no guest beside it) */
   def guestsOff: Boolean = sys.env.get("OKAY_MLX_GUESTS").contains("0")
