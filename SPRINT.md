@@ -1,5 +1,22 @@
 # SPRINT — okay-mlx
 
+## Now: agents on one gateway (opened 2026-12-22, the owner: "запиши всё в спринт ... и начинай")
+
+Seen: an opencode agent waited ~50 min for its first token behind a benchmark's identical prompts computed again and
+again (specs/agents-on-the-gateway.md, numbers from serve.log). In order:
+
+- [ ] **Waiting and work apart**: mlx-scala `Timing.prefillWorkNanos` beside time to first token; the gateway log and
+  /admin/status show both. Done when: the live log reads "first token X s (prefill Y s of work)" and a suite covers it.
+- [ ] **One prefix computed once** (in-flight marks in mlx-scala `PrefixCache`/`Session`; was BACKLOG "In-flight prefix
+  dedupe", now with the evidence). Done when: on 4B two identical prompts started together compute once (the second's
+  work < 10 %), outputs bit-identical, a follower of a cancelled leader still finishes.
+- [ ] **Interactive before batch**: request classes (`X-Okay-Class: batch`, `OKAY_MLX_BATCH_CLIENTS`); interactive bulk
+  first, batch never holds the room gate against interactive. Done when: fairness.sh, a batch queue of 4 + one
+  interactive request: its first token within 2× unloaded. (Overlaps BACKLOG qwen4-shortest; this is its first slice.)
+- [ ] **Agent system prompts warm**: why a new opencode session's 17k-token system prompt is not cached (dump two first
+  prompts, diff), then pin a client's common system prefix or report the difference. Done when: a second `opencode run`
+  finds it cached.
+
 ## Now: self-learning (opened 2026-12-09, the owner: "lets plan it, start with the smallest")
 
 Neurosymbolic self-learning: the agent extracts lessons from its own work, okay-mlx stores and serves them. Stages:

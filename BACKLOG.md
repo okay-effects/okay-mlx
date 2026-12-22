@@ -120,7 +120,7 @@ Found while looking at several agents' requests at once on Qwen4 (one model, one
   directory (or one shared budget) is worth checking against mlx-scala's `PrefixStore`. OBSERVED 2026-12-09: a test
   run crashed with `NoSuchFileException` on a prefix file between its lookup and its read — the eviction is not only
   theoretical.
-- **In-flight prefix dedupe** (to confirm in mlx-scala): two concurrent requests with the same system prompt may both
+- **In-flight prefix dedupe** (CONFIRMED live 2026-12-22, in SPRINT "agents on one gateway"): two concurrent requests with the same system prompt may both
   miss the cache and compute the same prefix twice. One computes, the other waits.
 - **Heterogeneous passes in a batch**: the first request keeps its drafts when a second joins; what a multi-token pass
   does to the second request's rows is worth checking (`Batch`, `Session`).
@@ -211,7 +211,7 @@ Slices: A spawn+release+idle-exit (DONE, tested 2026-12-11: spawn, share, releas
 - **The MLX donation patch**: `SliceUpdate` shares its input when donatable (parked 2026-12-11 until a native rebuild).
 - **The prefix store per channel**: :8090 and :8091 evict each other's snapshots (observed); a directory each, or one
   budget.
-- **In-flight prefix dedupe**: two requests with one system prompt compute it twice (a session adopts a longer prefix
+- **In-flight prefix dedupe** (in SPRINT 2026-12-22): two requests with one system prompt compute it twice (a session adopts a longer prefix
   mid-prefill already, 2fcc4dc).
 - **The orchestrator's exact subsystems**: calc from okay-teach's Rational/units/Expr (another agent did it), prog for
   simulations; the planner's routing measured (okay-orchestra/RESULTS.md).
@@ -358,3 +358,12 @@ Fixed: (1) `OnThread.submit` used CompletableFuture.get, which SPINS on Scala Na
 Left: the walk itself (`Trie.walk` → `ProgGrammar.feed`, immutable Lists/Sets, allocation + GC) ~0.5 s a round for 4-10
 sequences. Ideas: memoize the allowed set by grammar state (GrammarMode is immutable), walk only the first char's edges
 for a state's "next char" class, or let the grammar expose a compiled DFA over character classes.
+
+## Agents on one gateway, later (2026-12-22; the first slices are in SPRINT, specs/agents-on-the-gateway.md)
+
+- **A request's class from its client by itself**: a client that sends many identical prompts at a steady rate is
+  batch-like; classify without a header. Only after the explicit class is measured.
+- **Per-client share of the prefix store**: one client's answers' snapshots (a benchmark's 107 MB each) evict the
+  others' system prompts; a share per client, or the longest common prefix of a client kept apart from its answers.
+- **Time to first token as the gateway's own number**: /admin/status keeps its distribution per class, so a slow day is
+  seen without reading the log.
