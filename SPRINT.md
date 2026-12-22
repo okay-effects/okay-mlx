@@ -5,14 +5,14 @@
 Seen: an opencode agent waited ~50 min for its first token behind a benchmark's identical prompts computed again and
 again (specs/agents-on-the-gateway.md, numbers from serve.log). In order:
 
-- [~] **Waiting and work apart** (CODED 2026-12-22: mlx-scala 59802d6+, okay-llm e5168cb+, okay-mlx 7a9f98b on
-  branches `prefill-work`/`prefix-flight`; release + promote left): mlx-scala `Timing.prefillWorkNanos` beside time to
+- [~] **Waiting and work apart** (LIVE 2026-12-22: mlx-scala 0.1.0 republished from 1fcad35, okay-llm 0.1.0 from
+  f681d1d, stable 20261222-114919-470b87b; the "(work N ms)" not yet seen on a crowded request): mlx-scala `Timing.prefillWorkNanos` beside time to
   first token; the gateway log and /admin/status show both. Done when: the live log reads "first token X s (prefill Y s of work)" and a suite covers it.
-- [~] **Who asked, in the log** (CODED 2026-12-22, Main.asking; promote left): a generation's line names its client. Done when: the live log reads "[opencode] ...".
+- [x] **Who asked, in the log** (LIVE 2026-12-22, stable 470b87b: "[Info] [flightcheck] 25 in, ..."): a generation's line names its client. Done when: the live log reads "[opencode] ...".
   (Checked first: shared work is already computed once — twins b69964d, adoption at marks 2fcc4dc; the 4476-token
   requests were DIFFERENT prompts, `(13 cached)` = the chat header. In-flight dedupe stays in BACKLOG, no evidence.)
-- [~] **Interactive before batch** (CODED 2026-12-22, LanesSuite +3; promote + live check left; the room gate's
-  class NOT done): THE CAUSE found in `OnThread`: the bulk lane took the shortest prompt first, so opencode's 17k
+- [~] **Interactive before batch** (LIVE 2026-12-22 in stable 470b87b, LanesSuite +3; seen under a crowd: not
+  yet; the room gate's class NOT done): THE CAUSE found in `OnThread`: the bulk lane took the shortest prompt first, so opencode's 17k
   prompt lost every turn to the batch's 4476-token chunks — starved. Now: interactive before batch, and a prompt read
   longer than `OKAY_MLX_BULK_AGE_SECONDS` (60) goes by arrival. Request classes (`X-Okay-Class: batch`,
   `OKAY_MLX_BATCH_CLIENTS`); interactive bulk first, batch never holds the room gate against interactive. Done when: fairness.sh, a batch queue of 4 + one
