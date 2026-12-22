@@ -431,3 +431,73 @@ decoders (156-439-token prompts) got ~1 tok/s each; swap full; 64 hot experts. I
 - [ ] **Live activity** (specs/live-activity.md): `generation.progress` on /mcp, `GET /admin/live`, then request
   metadata (`Ask.meta`: role, task, node) echoed by the gateway. Done when: a 4B request on :8091 is watched in
   /admin/live with its meta, and the events are covered by a suite without a model.
+
+## Qwen4 parallel-request bottlenecks — sprint intake
+
+Full details + repro + measurements + Done-when: `specs/qwen4-parallel-bottlenecks.md`. Do not claim `[x]` without
+tests; Qwen4 A/B on a quiet machine where relevant; append measured refutations.
+
+- [x] **qwen4-parallel-inventory** — current source + verified + live checks; spec + SPRINT + BACKLOG written.
+
+### Promoted ready slices
+
+- [ ] **qwen4-lanes-repro** — `LanesSuite` shared-lane shortfall. Spec item 1.
+- [ ] **qwen4-prefill-decode** — Prefill against decode (existing SPRINT item). Spec item 2.
+- [ ] **qwen4-render-port** — move rendering/port construction off MLX; cache reusable port pieces. Spec item 3.
+- [ ] **qwen4-context-cap** — enforce context ceiling (existing SPRINT item). Spec item 10.
+- [ ] **qwen4-rendered-progress** — `rendered` progress + `prefill` observability. Spec item 11.
+- [ ] **qwen4-same-session** — session id + duplicate retry + concurrent agents. Spec item 13.
+- [ ] **qwen4-count-selection** — `count` no longer render-only. Spec item 14.
+- [ ] **qwen4-guest-room** — guest admission + reservation. Spec item 15.
+- [ ] **qwen4-guest-replace** — active guest replacement. Spec item 16.
+- [ ] **qwen4-stepmany-projections** — per-row projections (partly done; remaining). Spec item 19.
+- [ ] **qwen4-drafts** — MTP + prompt lookup after overlap. Spec item 30.
+- [ ] **qwen4-memory-admission** — per-request reservation + actual context. Spec item 34.
+- [ ] **qwen4-prefix-inflight** — in-flight prefix dedupe. Spec item 36.
+- [ ] **qwen4-prefix-disk** — `PrefixStore`, disk budget, disk value, shared stores. Spec item 40.
+
+### Full recommendation index (all items; promote small slices, don't implement groups)
+
+- [ ] **qwen4-lanes-repro** — `LanesSuite` shared-lane shortfall. Spec item 1.
+- [ ] **qwen4-prefill-decode** — Prefill against decode (existing SPRINT item). Spec item 2.
+- [ ] **qwen4-render-port** — move rendering/port construction off MLX; cache reusable port pieces. Spec item 3.
+- [ ] **qwen4-rendered-retokenize** — incremental rendered prompt/tokenization. Spec item 4.
+- [ ] **qwen4-tokenizer** — `tokenizing` rendering serialization / `Tokenizer` thread safety. Spec item 5.
+- [ ] **qwen4-chunk** — chunk scheduler details. Spec item 6.
+- [ ] **qwen4-shortest** — shortest-left-first + aging + per-client fairness. Spec item 7.
+- [ ] **qwen4-prefill-share** — `OnThread` share semantic verify. Spec item 8.
+- [ ] **qwen4-onemlx** — more than one MLX thread / lanes. Spec item 9.
+- [ ] **qwen4-context-cap** — enforce context ceiling (existing SPRINT item). Spec item 10.
+- [ ] **qwen4-rendered-progress** — `rendered` progress + `prefill` observability. Spec item 11.
+- [ ] **qwen4-non-streaming-gone** — non-streaming clients + cancellation. Spec item 12.
+- [ ] **qwen4-same-session** — session id + duplicate retry + concurrent agents. Spec item 13.
+- [ ] **qwen4-count-selection** — `count` no longer render-only. Spec item 14.
+- [ ] **qwen4-guest-room** — guest admission + reservation. Spec item 15.
+- [ ] **qwen4-guest-replace** — active guest replacement. Spec item 16.
+- [ ] **qwen4-model-switch** — model switching + rendered cache isolation. Spec item 17.
+- [ ] **qwen4-lightstays-count** — `lightStays`, `rendered`, count + model switching. Spec item 18.
+- [ ] **qwen4-stepmany-projections** — per-row projections (partly done; remaining). Spec item 19.
+- [ ] **qwen4-recurrence** — batched linear recurrence / convolution across rows. Spec item 20.
+- [ ] **qwen4-ple** — PLE per row + tiny reads. Spec item 21.
+- [ ] **qwen4-indexer** — indexer per row + block scores + masks. Spec item 22.
+- [ ] **qwen4-kv-read** — per-row full-depth KV read + selected gather. Spec item 23.
+- [ ] **qwen4-kv-donation** — MLX `SliceUpdate` donation. Spec item 24.
+- [ ] **qwen4-paged-kv** — paged attention + block sharing. Spec item 25.
+- [ ] **qwen4-kv8** — quantized live KV. Spec item 26.
+- [ ] **qwen4-kv-shared** — shared KV across sessions. Spec item 27.
+- [ ] **qwen4-moe** — per-layer MoE picks, hot cache, B×8. Spec item 28.
+- [ ] **qwen4-hot-experts** — hot-expert ladder, aggregate speed, running. Spec item 29.
+- [ ] **qwen4-drafts** — MTP + prompt lookup after overlap. Spec item 30.
+- [ ] **qwen4-port-batch** — ports + batched decode. Spec item 31.
+- [ ] **qwen4-heterogeneous** — heterogeneous passes / `rendered`. Spec item 32.
+- [ ] **qwen4-sampling** — concurrent RNG + per-session sampling correctness + performance. Spec item 33.
+- [ ] **qwen4-memory-admission** — per-request reservation + actual context. Spec item 34.
+- [ ] **qwen4-memory-room** — `Memory.room`, `Ceiling`, `Memory.pressure`, machine sharing. Spec item 35.
+- [ ] **qwen4-prefix-inflight** — in-flight prefix dedupe. Spec item 36.
+- [ ] **qwen4-prefix-fairness** — shared `PrefixCache` LRU + disk + per-session fairness. Spec item 37.
+- [ ] **qwen4-prefix-checkpoint** — checkpoints + marks + `Chat.anchors`. Spec item 38.
+- [ ] **qwen4-rendered-cache** — rendered prompt + cache correctness. Spec item 39.
+- [ ] **qwen4-prefix-disk** — `PrefixStore`, disk budget, disk value, shared stores. Spec item 40.
+- [ ] **qwen4-prefix-disk-sync** — synchronous disk I/O on MLX + `persist`. Spec item 41.
+- [ ] **qwen4-prefix-rendered** — `rendered` cache vs `PrefixCache` separate measure. Spec item 42.
+- [ ] **qwen4-weft** — `weft/<repo>` Qwen4 + `WeftBatch` + native-only features. Spec item 43.

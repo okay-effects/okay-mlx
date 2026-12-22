@@ -74,6 +74,9 @@ class GatewaySuite extends munit.FunSuite:
     assertNotEquals(Switching.sessionKey("opencode", ask("You write titles.", "first")), a)
     assertNotEquals(Switching.sessionKey("claude-cli", ask("You are an agent.", "first")), a)
     assertNotEquals(Switching.sessionKey("opencode", ask("You are an agent.", "another task")), a)
+    val shared = "x" * 4000
+    assertNotEquals(Switching.sessionKey("opencode", ask(shared, "first")),
+      Switching.sessionKey("opencode", ask(shared + "a", "first")))
 
   test("once: a body runs once, whichever thread gets there first"):
     val once = MlxBackend.Once()
