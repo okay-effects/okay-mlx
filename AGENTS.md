@@ -95,6 +95,14 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
   17, left beside the weights): with 4–5 requests at once 32 hot gave 7.3 tok/s each, 64 gave 4.3 with MLX at 34.4 of
   36 GB and swap full (all35 orchestra runs, 2026-12-15).
   MTP drafts and guesses are off on hot experts (a pass of seven tokens wants ~56 experts a layer).
+- QWEN4 IS NOT ON THIS LADDER since 2026-12-23: `Layered` (Layered.scala) keeps 32 hot experts on 0, 5, 10, 20 or 40
+  LAYERS, the others on the mapped file. It starts from the context about to run (`forContext`; `OKAY_MLX_APPS_GB`, 12,
+  left to the system and the apps), takes one step more when the machine reads back over `OKAY_MLX_PAGING_GBPS` (0.3)
+  while the model works (`vm_stat` pageins over busy seconds; not judged for 60 s after a load, 30 s after a pause),
+  one step back after two easy minutes. MTP drafts stay on up to 20 layers, so the answer is the same on any rung.
+  36 GB Mac, usual apps, a 200-token answer: 0 layers 45 tok/s, 5: 39, 10: 36, 20: 30, 40: 18-20; 4 GB more taken by
+  another process: still 0 layers, 33-46 tok/s, nothing read back (the apps were paged, not the model).
+  `POST /admin/slots {"slots":32,"layers":10,"hold":true}` sets it by hand and holds it (a measurement).
 - `OKAY_MLX_WIRED_LIMIT` (mlx-scala `Mlx.setWiredLimit`, okm_set_wired_limit): Metal's residency budget; "0" disables;
   unset leaves MLX's. Shown in /admin/status as `wired_limit_bytes`.
 - Channels (2026-12-09): `scripts/channels.sh` — STABLE (:8090, the service) and NEXT (:8091, small model, unloads idle) run from

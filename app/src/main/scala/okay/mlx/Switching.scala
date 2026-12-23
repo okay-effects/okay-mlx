@@ -66,6 +66,20 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   @volatile private var judgedAt = 0L
   // whether the last judged generation ran beside another (per-session speed then need not mean paging)
   @volatile private var lastConcurrent = false
+  // the hot experts set by hand and held: the ladder does not move them
+  @volatile private var held = false
+  // WHAT THE MACHINE READ BACK WHILE THE MODEL WORKED (`Layered`): the time something ran since the last look, and the
+  // machine's pageins then; not judged before `settled`: a model just loaded, or idle for minutes, reads its pages
+  // back once
+  private var busySince = 0L
+  private var busyNanos = 0L
+  private var pageinsThen = -1L
+  private var settled = 0L
+  private var quiet = Layered.easy
+  private var steppedBack = false
+  private def settle(seconds: Int): Unit =
+    settled = System.nanoTime() + seconds * 1_000_000_000L
+    pageinsThen = -1L
   @volatile private var snapshot: Switching.Loaded | Null = null
 
   // the first model: a model not there (deleted since) leaves the gateway up with none loaded; none after an idle
@@ -84,6 +98,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     val dir = Models.snapshot(repo).getOrElse(sys.error(s"$repo is not in the HuggingFace cache"))
     System.err.println(s"[Info] loading $repo" + (if asGuest then " (a guest)" else ""))
     loading = Some(repo)
+    if !asGuest then held = false
     // a benchmark or a trainer holding the big-model lock leaves for a gateway (BigLock)
     if Memory.bytes(dir) >= 8_000_000_000L then BigLock.reclaim()
     val found = Memory.room
@@ -96,7 +111,14 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       if !asGuest then changed = System.nanoTime()
       // room under the memory ceiling: idle holders (a Weft model) give back, or the load is refused saying who holds what
       if !asGuest then Ceiling.make(dir.toString, repo, Memory.bytes(dir))
-      val b = MlxBackend.open(repo, dir, mlx, hotNow)
+      // by layers (`Layered`): opened on copies (its experts' pages then read as they are used, not all
+      // ahead) and put on the layers it needs at once
+      val layered = !asGuest && hotNow.isEmpty && Memory.layered(dir) && Settings.expertSlotsSet(repo).isEmpty
+      val b = MlxBackend.open(repo, dir, mlx, if layered then Some(Layered.slots) else hotNow)
+      if layered && b.slots > 0 then
+        val n = Layered.forContext(Ceiling.physicalBytes, b.bytes, 0L)
+        b.reslot(if n == 0 then 0 else Layered.slots, Some(n))
+      if !asGuest then { settle(60); quiet = Layered.easy; steppedBack = false }
       // A HOT SET TOO BIG TO KEEP: its experts in memory take room that the model's own pages then want — Qwen4's 64
       // hot (21.1 GB of a 35.2 GB model that found 27 GB) left nothing, and a 27k-token prompt's prefill read them
       // back from the disk for 240 s, its decode 0.4 tok/s; 32 hot (10.6 GB) gave 32 tok/s (2026-12-04). Measured
@@ -113,7 +135,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         s"(${b.slots} hot experts a layer)")
       if !asGuest then
         last = (repo, b.adapter)
-        snapshot = Switching.Loaded(repo, b.adapter, b.bytes, b.mixture, b.slots, System.currentTimeMillis(), b.favour)
+        snapshot = Switching.Loaded(repo, b.adapter, b.bytes, b.mixture, b.slots, System.currentTimeMillis(), b.favour,
+          b.hotLayers)
         BigLock.own(dir.toString, b.bytes, mlx(_root_.mlx.Mlx.activeMemory))
       b
     finally loading = None
@@ -240,7 +263,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         val r = Running(g.name, client, onGuest = true)
         if reserve then
           guestUsed = System.nanoTime()
-          running += r
+          begin(r)
           if running.size > 1 then running.foreach(_.crowded = true)
         (g, r)
       case None =>
@@ -266,7 +289,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           if running.isEmpty then fitMemory(Memory.contextBytes(ask))
           used = System.nanoTime(); trimmed = false
           Option(Switching.token.get).foreach(t => t.attach(() => r.cancel()))
-          running += r
+          begin(r)
           if running.size > 1 then running.foreach(_.crowded = true)
         (current.nn, r)
   }
@@ -346,17 +369,20 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
 
   /** the hot experts a layer set by hand (0: all of them) — in place when the model can, else reloaded (its prefixes
    * written to disk first, read back after); refused while a generation runs. Until the memory changes: the idle
-   * fitting moves it again by the ladder */
-  def setSlots(n: Int): Either[String, Int] = synchronized {
+   * fitting moves it again by the ladder. `layers`: on that many layers alone; `hold`: the
+   * ladder leaves them so until the model is loaded again or they are
+   * set without it (a measurement: the ladder moved 32 to 16 at its first request) */
+  def setSlots(n: Int, layers: Option[Int] = None, hold: Boolean = false): Either[String, Int] = synchronized {
     while switching do wait(1000)
     val c = current
     if c == null then Left("no model loaded")
     else if !c.mixture then Left(s"${c.name} is not a mixture of experts")
     else if running.nonEmpty then Left(s"${running.size} generation(s) running")
-    else if c.slots == n then Right(n)
+    else if layers.nonEmpty && !c.reslot(n, layers) then Left(s"${c.name} cannot keep hot experts by layers")
     else
-      if c.reslot(n) then snapshot = snapshot.nn.copy(slots = c.slots)
-      else
+      held = hold
+      if layers.nonEmpty || c.reslot(n) then snapshot = snapshot.nn.copy(slots = c.slots, layers = c.hotLayers)
+      else if c.slots != n then
         val (name, a) = (c.name, c.adapter)
         free()
         current = load(name, Some(n))
@@ -554,7 +580,9 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       warned = tight
     else if BigLock.coHolders(Models.snapshot(c.name).map(_.toString).getOrElse("")) > 0 && c.slots == 0 then
       () // beside another process on the same weights: they stay shared, all experts from the mapped pages
-    else if Settings.expertSlotsSet(c.name).isEmpty then
+    else if held || Settings.expertSlotsSet(c.name).nonEmpty then ()
+    else if Models.snapshot(c.name).exists(Memory.layered) then fitLayers(c, extra)
+    else
       // use real room (not roomWith) to decide slots — the model's own memory shouldn't count as available
       val realRoom = Memory.room
       // a model whole in memory: its own pages are its room (the free room beside it is small by construction), else a
@@ -596,6 +624,34 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           current.nn.use(a)
           snapshot = snapshot.nn.copy(adapter = a)
 
+  private def begin(r: Running): Unit =
+    if running.isEmpty then busySince = System.nanoTime()
+    running += r
+  private def end(r: Running): Unit =
+    if running.remove(r) && running.isEmpty then busyNanos += System.nanoTime() - busySince
+
+  /** Qwen4's hot experts moved along the layers (`Layered`), nothing running: by what its work read back from the disk
+   * and by the context about to run */
+  private def fitLayers(c: MlxBackend, context: Long): Unit =
+    val now = System.nanoTime()
+    if context > 0 && now - used > 120_000_000_000L then settle(30)   // idle for minutes: its pages are read back once
+    val total = Layered.pageins
+    val busy = if pageinsThen < 0 || now < settled then 0.0 else busyNanos / 1e9
+    val read = if busy > 0 then (total - pageinsThen) / 1e9 / busy else 0.0
+    if pageinsThen < 0 || now < settled || busy >= Layered.enough then { pageinsThen = total; busyNanos = 0L }
+    val at = if c.slots == 0 then 0 else if c.hotLayers == 0 then Layered.rungs.last else c.hotLayers
+    val least = Layered.forContext(Ceiling.physicalBytes, c.bytes, context)
+    val want = Layered.wanted(at, least, read, busy, Memory.pressure, now - changed, quiet)
+    if want != at && c.reslot(if want == 0 then 0 else Layered.slots, Some(want)) then
+      if want > at then quiet = Layered.nextQuiet(quiet, steppedBack && now - changed < quiet)
+      steppedBack = want < at
+      changed = System.nanoTime()
+      Metrics.slotMoves.incrementAndGet()
+      snapshot = snapshot.nn.copy(slots = c.slots, layers = c.hotLayers)
+      System.err.println(f"[Info] memory: ${c.name} on copies of its hot experts in $want layers (were $at): " +
+        f"$read%.2f GB/s read back over $busy%.1f s of work, pressure ${Memory.pressure}, " +
+        f"${context / 1e9}%.1f GB of context coming")
+
   /** a generation going on: its model and client, its prompt (and how much a cache gave), its tokens so far */
   private final class Waiter(val key: String, val client: String, val batch: Boolean = false):
     @volatile var superseded = false
@@ -613,7 +669,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     @volatile var crowded = false
     @volatile var generation: Llm.Generation | Null = null
     def release(): Unit = Switching.this.synchronized {
-      running -= this
+      end(this)
       if onGuest then guestUsed = System.nanoTime()
       else { used = System.nanoTime(); trimmed = false }
       Switching.this.notifyAll() }
@@ -630,7 +686,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     def abandon(): Unit =
       val g = generation
       if g != null then g.close()
-      running -= this
+      end(this)
 
   /** the model a name asks for (else the one there) held while `f` uses it, as a generation holds it: a guest beside
    * the one loaded when small, the one loaded when a light request would only unload it */
@@ -762,9 +818,9 @@ object Switching:
     catch case _: Exception => None
 
   /** the model in memory: its name, adapter, weights' bytes, whether a mixture of experts and its hot experts a
-   * layer (0: whole), when it loaded (ms since the epoch) */
+   * layer (0: whole; on `layers` layers, 0: all), when it loaded (ms since the epoch) */
   final case class Loaded(model: String, adapter: Option[String], bytes: Long, mixture: Boolean, slots: Int,
-      since: Long, favour: Float = 0f)
+      since: Long, favour: Float = 0f, layers: Int = 0)
   /** `loaded`: none when unloaded; `last`: the model the next request loads by default; `loading`: one loading now;
    * `held`: MLX's active memory (bytes, -1 when the MLX thread is busy); the last generation's timing and when */
   /** the client of the request this thread serves (`Main` sets it from the request's User-Agent): the gateway runs a

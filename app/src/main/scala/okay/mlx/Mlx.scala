@@ -21,11 +21,17 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   // costs there, measured 1.0-1.09x); the text's repeats still checked (copying a file: 13-18 tok/s -> 47-94 on Qwen4)
   @volatile private var slotsNow = slotsAtLoad
   def slots: Int = slotsNow
-  private def guesses = if slotsNow > 0 && MlxBackend.hotGuessesOff then 0 else guessesSet
-  private def drafts = if slotsNow > 0 && !MlxBackend.hotDrafts then 0 else draftsSet
+  // the layers on hot experts, when not all of them are (mlx-scala's `reslot(slots, layers)`); 0 on none
+  @volatile private var hotLayersNow = 0
+  def hotLayers: Int = hotLayersNow
+  // copies on all the layers, or on most: with at most half of them the drafts pay as without copies, and the answer is
+  // the same whatever the layers (a draft's pass and a plain one differ in bf16's near ties)
+  private def onCopies = slotsNow > 0 && (hotLayersNow == 0 || hotLayersNow > 20)
+  private def guesses = if onCopies && MlxBackend.hotGuessesOff then 0 else guessesSet
+  private def drafts = if onCopies && !MlxBackend.hotDrafts then 0 else draftsSet
   // whether the model drafts its own (it has a draft layer, and drafts are wanted)
   private val canDraft = draftsSet > 0 && { val d = model.newDraft(); if d != null then d.close(); d != null }
-  private def drafting = canDraft && (slotsNow == 0 || MlxBackend.hotDrafts)
+  private def drafting = canDraft && (!onCopies || MlxBackend.hotDrafts)
 
   // THE ROUTER LEANT ON THE HOT CACHE now (Qwen4: mlx-scala's `favourLive`; 0 off, and for a model that cannot)
   @volatile private var favourNow = 0f
@@ -41,9 +47,9 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   /** its hot experts changed in place (mlx-scala's `Model.reslot`): `n` a layer, 0 all of them — the weights, the
    * prefix cache, the adapter kept; no generation may be running (the caller waits for them). False: the model
    * cannot (not a mixture, or not mapped) — the caller reloads instead */
-  def reslot(n: Int): Boolean = mlx {
-    val ok = model.reslot(n)
-    if ok then slotsNow = model.expertSlots
+  def reslot(n: Int, layers: Option[Int] = None): Boolean = mlx {
+    val ok = layers.fold(model.reslot(n))(model.reslot(n, _))
+    if ok then { slotsNow = model.expertSlots; hotLayersNow = model.hotLayers }
     if ok then measureHot()
     ok
   }
