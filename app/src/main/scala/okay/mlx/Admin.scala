@@ -94,7 +94,8 @@ object Admin:
       case ("POST", "/admin/slots") =>
         body.field("slots").collect { case Json.Num(v) => v.toInt } match
           case None => error(400, "{\"slots\": 0|16|32|64} is wanted (0: all the experts)")
-          case Some(k) => sw.setSlots(k) match
+          case Some(k) => sw.setSlots(k, body.field("layers").collect { case Json.Num(v) => v.toInt },
+              body.field("hold").contains(Json.Bool(true))) match
             case Right(now) => Http.json(200, Json.obj("expert_slots" -> n(now)))
             case Left(why) => error(409, why)
       case ("POST", "/admin/wired") =>
@@ -262,7 +263,8 @@ object Admin:
     val st = sw.state
     val loaded = st.loaded.fold(Json.Null: Json)(l => Json.obj("model" -> s(l.model),
       "adapter" -> l.adapter.fold(Json.Null: Json)(s), "bytes" -> n(l.bytes), "mixture" -> Json.Bool(l.mixture),
-      "expert_slots" -> n(l.slots), "expert_favour" -> Json.num(l.favour.toDouble), "since" -> n(l.since)))
+      "expert_slots" -> n(l.slots), "expert_layers" -> n(l.layers),
+      "expert_favour" -> Json.num(l.favour.toDouble), "since" -> n(l.since)))
     val last = st.lastTiming.fold(Json.Null: Json) { (t, at) =>
       Json.obj("prompt_tokens" -> n(t.promptTokens), "cached_tokens" -> n(t.cachedTokens),
         "prefill_ms" -> n(t.prefillNanos / 1000000), "prefill_work_ms" -> n(t.prefillWorkNanos / 1000000),

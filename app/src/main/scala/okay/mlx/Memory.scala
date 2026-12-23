@@ -191,6 +191,9 @@ object Memory:
 
   private def tables(dir: Path): Long = try _root_.mlx.llm.Qwen4Load.tableBytes(dir) catch case _: Exception => 0L
 
+  /** whether its hot experts are kept by layers (`Layered`) */
+  def layered(dir: Path): Boolean = modelType(dir).contains("qwen4_moe")
+
   private def modelType(dir: Path): Option[String] =
     val f = dir.resolve("config.json")
     if !Files.exists(f) then None else Json.fromText(Files.readString(f)).field("model_type").collect { case Json.Str(s) => s }
