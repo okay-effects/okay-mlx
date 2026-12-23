@@ -55,7 +55,7 @@ final class AbilityPort(on: Llm.Backend, readers: String => Models, reply: Strin
 
   /** the loop asks the same model by its plain name */
   private def of(model: String): Abilities = Abilities(Door.root, readers(model), Abilities.loop(door(), model),
-    reply(model))
+    reply(model), said => System.err.println(s"[Info] abilities: $said"))
 
   /** the tools for an MCP client: the model's own and a person's */
   def tools: Vector[Tool] = { val a = of(on.name); a.tools ++ a.managing }
