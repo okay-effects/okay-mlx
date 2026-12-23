@@ -35,7 +35,7 @@ final class AbilityPort(on: Llm.Backend, readers: String => Models, door: () => 
     val started = System.nanoTime()
     val seen = try abilities.look(text)
       catch case e: Exception => { System.err.println(s"[Warn] abilities: $e"); Seen.Nothing }
-    System.err.println(f"[Info] abilities: ${seen.getClass.getSimpleName.toLowerCase}, " +
+    System.err.println(f"[Info] abilities: ${seen.productPrefix.toLowerCase}, " +
       f"${(System.nanoTime() - started) / 1e9}%.1f s")
     seen match
       case Seen.Nothing => Abled.First.Pass
