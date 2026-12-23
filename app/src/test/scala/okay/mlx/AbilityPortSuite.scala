@@ -35,6 +35,10 @@ class AbilityPortSuite extends munit.FunSuite:
     def score(messages: Vector[Json], options: Vector[String]) =
       options.map(o => if o == "yes" || o == "printed" then 1.0 else 0.0)
 
+  private val chosen: weft.abilities.Abilities.Typed = (_, ty) => ty match
+    case weft.graph.loop.Ty.Enum(options) => options.find(_ == "yes").getOrElse(options.head)
+    case other => fail(other.name)
+
   private object guessing extends Llm.Backend:
     def name = "fake"
     def count(ask: Ask) = 1
@@ -54,7 +58,7 @@ class AbilityPortSuite extends munit.FunSuite:
     Json.fromText(Post.json(s"$url/v1/chat/completions", body.render))("choices").list.head("message")("content").string
 
   test("able/<model> computes, <model> is as it was; the same tools for an MCP client"):
-    val port = AbilityPort(guessing, _ => Fake(), _ => Fake().score, () => "")
+    val port = AbilityPort(guessing, _ => Fake(), _ => chosen, () => "")
     val url = gateway(port)
     assertEquals(said(url, "fake"), "I would guess.")
     assertEquals(said(url, "able/fake").linesIterator.toVector.last, "ANSWER: 14")
