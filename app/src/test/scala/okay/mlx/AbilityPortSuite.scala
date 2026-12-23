@@ -5,6 +5,7 @@ import okay.llm.*
 import okay.scala3.*
 import okay.scala3.std.*
 import weft.graph.Post
+import weft.graph.loop.Ty
 import weft.organs.door.Models
 
 /** `able/<model>` over the wire: a gateway with a fake model and a client of it */
@@ -35,9 +36,12 @@ class AbilityPortSuite extends munit.FunSuite:
     def score(messages: Vector[Json], options: Vector[String]) =
       options.map(o => if o == "yes" || o == "printed" then 1.0 else 0.0)
 
-  private val chosen: weft.abilities.Abilities.Typed = (_, ty) => ty match
-    case weft.graph.loop.Ty.Enum(options) => options.find(_ == "yes").getOrElse(options.head)
+  private def first(ty: Ty): String = ty match
+    case Ty.Enum(options) => options.find(_ == "yes").getOrElse(options.head)
     case other => fail(other.name)
+  private val chosen: weft.abilities.Abilities.Typed = (_, ty) => ty match
+    case Ty.Record(fields) => Json.Obj(fields.toVector.map((name, of) => name -> Json.Str(first(of)))).render
+    case other => first(other)
 
   private object guessing extends Llm.Backend:
     def name = "fake"
