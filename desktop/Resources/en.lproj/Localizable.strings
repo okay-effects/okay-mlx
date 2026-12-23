@@ -250,3 +250,14 @@
 "Prefix cache: %lld in memory (%@), %lld on disk (%@)" = "Prefix cache: %lld in memory (%@), %lld on disk (%@)";
 "Set the hot experts a layer by hand; the memory fitting may move them again." = "Set the hot experts a layer by hand; the memory fitting may move them again.";
 "Stop every generation and drop the requests waiting for room." = "Stop every generation and drop the requests waiting for room.";
+"Abilities" = "Abilities";
+"Calculators a model has made. One you have not confirmed is used too, and its answers say so." = "Calculators a model has made. One you have not confirmed is used too, and its answers say so.";
+"None yet: a model makes one when it is asked to learn a kind of question." = "None yet: a model makes one when it is asked to learn a kind of question.";
+"Not changed" = "Not changed";
+"The formula is right" = "The formula is right";
+"Do not use" = "Do not use";
+"Waits for you" = "Waits for you";
+"Confirmed" = "Confirmed";
+"Not used" = "Not used";
+"Not used: %@" = "Not used: %@";
+"confirm the calculator “%@”" = "confirm the calculator “%@”";

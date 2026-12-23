@@ -11,9 +11,10 @@ class TaughtCommandSuite extends munit.FunSuite:
     var said = Vector.empty[String]
     def run(typed: String, args: String*) =
       said = Vector.empty
-      assert(TaughtCommand.run(args.toList, taught, said :+= _, () => typed)); said.mkString("\n")
+      assert(TaughtCommand.run(args.toList, taught, said :+= _, () => Option(typed))); said.mkString("\n")
     def state = taught.catalogue.all.head.state
     assert(run("", "taught").contains("v * t"))
+    assert(run(null, "confirm", "travel-distance").contains("no terminal"))
     run("yes", "confirm", "travel-distance"); assertEquals(state, Made.State.Provisional)
     run("travel-distance", "confirm", "travel-distance"); assertEquals(state, Made.State.Confirmed)
     run("", "suspend", "travel-distance", "too", "far"); assertEquals(state, Made.State.Suspended)

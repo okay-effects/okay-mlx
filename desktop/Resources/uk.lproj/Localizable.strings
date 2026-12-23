@@ -250,3 +250,14 @@
 "Prefix cache: %lld in memory (%@), %lld on disk (%@)" = "Кеш префіксів: %lld у пам'яті (%@), %lld на диску (%@)";
 "Set the hot experts a layer by hand; the memory fitting may move them again." = "Задати гарячих експертів на шар вручну; підбір за пам'яттю може знову їх змінити.";
 "Stop every generation and drop the requests waiting for room." = "Зупинити всі генерації та зняти запити, що чекають на місце."; 
+"Abilities" = "Уміння";
+"Calculators a model has made. One you have not confirmed is used too, and its answers say so." = "Обчислювачі, які зробила модель. Непідтверджений теж працює, і в його відповідях це сказано.";
+"None yet: a model makes one when it is asked to learn a kind of question." = "Поки немає: модель робить обчислювач, коли її просять навчитися нового виду запитань.";
+"Not changed" = "Не змінено";
+"The formula is right" = "Формула правильна";
+"Do not use" = "Не використовувати";
+"Waits for you" = "Чекає на вас";
+"Confirmed" = "Підтверджено";
+"Not used" = "Не використовується";
+"Not used: %@" = "Не використовується: %@";
+"confirm the calculator “%@”" = "підтвердити обчислювач «%@»";
