@@ -36,7 +36,11 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
 - ORGANS on `/mcp` (2026-12-23, `OrganPort`, okay-weft `organs-door`, its specs/organs.md §23): `organ_ask`,
   `organ_list`, `organ_define`, `organ_grow`, `organ_calibrate` — facts and a question in, an answer derived by
   datalog out. The reader is `OKAY_ORGANS_READER` (Qwen3.5-4B, a guest beside a big model; `MlxBackend.score`), the
-  author `OKAY_ORGANS_AUTHOR` (the model loaded, through this door). `OKAY_ORGANS_LOG=1`: the options' scores.
+  author `OKAY_ORGANS_AUTHOR` (the model loaded). `OKAY_ORGANS_LOG=1`: the options' scores.
+- THE GATEWAY ASKING ITS OWN MODEL (`Inside`, 2026-12-23): the abilities, the organs and the loop call the backend in
+  this process, never through a port. Make it on the request's thread (`Inside.of`): the client, the class (batch or
+  not) and the token go with every question, on any thread, so a client gone or a time over stops it. In the log:
+  `[client] inside: …`. Only the MCP tools `models` and `model_run` (`ModelTools`) still go through the door.
 - `/mcp` (2026-11-23, `Events`): an MCP endpoint with the draft extension `io.modelcontextprotocol/events` — a `status`
   tool and push streams of `model.loaded`/`model.unloaded`, `memory.room {min_gb}`, `gpu.starved`/`gpu.freed`,
   `generation.done`; opencode ≥ 2.3 (`experimental.mcp_events`) sleeps on them; the machine an effect (`Gauge`).

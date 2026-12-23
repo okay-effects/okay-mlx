@@ -17,7 +17,9 @@ final class Heads(keep: Int = 8, min: Int = Heads.minTokens, file: java.nio.file
 
   def mark(client: String, tokens: Array[Int], firstMark: Int, lineStart: Int => Boolean): Option[Int] =
     val head = tokens.take(math.max(0, firstMark))
-    synchronized {
+    // too short to share `min` tokens: not remembered either (the gateway's own short questions, asked in the
+    // client's name, would push the client's real heads out of the few kept)
+    if firstMark < min then None else synchronized {
       val past = byClient.getOrElse(client, Vector.empty)
       val shared = past.iterator.map(Heads.common(_, tokens)).maxOption.getOrElse(0)
       val known = past.exists(java.util.Arrays.equals(_, head))

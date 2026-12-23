@@ -3,7 +3,6 @@ package okay.mlx
 import okay.effects.json.Json
 import okay.llm.{Abled, Ask, Llm, Own, ToolCall}
 import weft.abilities.{Abilities, Seen, Tool}
-import weft.graph.loop.{Ty, TyJson}
 import weft.organs.door.{Door, Models}
 
 /** ANY LOCAL MODEL WITH ABILITIES (okay-weft specs/abilities.md): `able/<model>` is that model, able to have things
@@ -13,9 +12,10 @@ import weft.organs.door.{Door, Models}
  * `plain/<model>` is the model as it is, OKAY_MLX_ABLE=0 leaves only the prefix.
  *
  * `on` answers; `readers` read (the options weighed by their logits) and write for the abilities, by the model's plain
- * name; `reply` writes a text of a type; `door` is where the loop asks. */
+ * name; `reply` writes a text of a type; `loop` solves a task of a few classes. All are made on the thread of the
+ * request they serve, and ask in its name (`Inside`). */
 final class AbilityPort(on: Llm.Backend, readers: String => Models, reply: String => Abilities.Typed,
-    door: () => String, agents: Boolean = true) extends Llm.Backend:
+    loop: String => (String, List[String]) => Json, agents: Boolean = true) extends Llm.Backend:
   import AbilityPort.*
 
   def name: String = on.name
@@ -54,8 +54,8 @@ final class AbilityPort(on: Llm.Backend, readers: String => Models, reply: Strin
       case Seen.Findings(words) => Abled.First.Told(ToolCall("solve", Json.obj("task" -> Json.Str(text))), words)
 
   /** the loop asks the same model by its plain name */
-  private def of(model: String): Abilities = Abilities(Door.root, readers(model), Abilities.loop(door(), model),
-    reply(model), said => System.err.println(s"[Info] abilities: $said"))
+  private def of(model: String): Abilities = Abilities(Door.root, readers(model), loop(model), reply(model),
+    said => System.err.println(s"[Info] abilities: $said"))
 
   /** the tools for an MCP client: the model's own and a person's */
   def tools: Vector[Tool] = { val a = of(on.name); a.tools ++ a.managing }
@@ -68,21 +68,16 @@ object AbilityPort:
   /** the port the gateway serves, whose tools are on its `/mcp`; none before it serves */
   @volatile var serving: Option[AbilityPort] = None
 
-  /** the gateway's own models, asked through its own door */
+  /** the gateway's own models, asked in this process */
   def of(on: Switching): AbilityPort =
-    AbilityPort(on, OrganPort.models(on, _), typed, () => s"http://127.0.0.1:${ModelTools.port}",
+    AbilityPort(on, OrganPort.models(on, _), typed(on, _), Inside.of(on).loop(_),
       !sys.env.get("OKAY_MLX_ABLE").contains("0"))
 
   /** a reply under the grammar of its type: what comes before it is read once and kept, and it is decoded beside other
    * requests; `Models.score` reads it all again each time and holds the model alone */
-  private def typed(model: String): Abilities.Typed = (messages, ty) =>
-    val (name, kind) = ty match
-      case Ty.Enum(options) => ("options", options.mkString(","))
-      case other => ("schema", TyJson.kind(List(other)))
-    ModelTools.complete(Json.obj("model" -> Json.Str(model), "messages" -> Json.Arr(messages),
-      "max_tokens" -> Json.num(700), "temperature" -> Json.num(0), "stream" -> Json.Bool(false),
-      "response_format" -> Json.obj("type" -> Json.Str("weft_grammar"), "name" -> Json.Str(name),
-        "kind" -> Json.Str(kind))).render).fold(why => sys.error(why), _.trim)
+  private def typed(on: Llm.Backend, model: String): Abilities.Typed =
+    val inside = Inside.of(on)
+    (messages, ty) => inside.typed(messages, 700, Some(model), List(ty))._1
 
   private def own(t: Tool): Own = Own(Json.obj("type" -> Json.Str("function"), "function" -> Json.obj(
     "name" -> Json.Str(t.name), "description" -> Json.Str(t.description), "parameters" -> t.schema)), t.call)

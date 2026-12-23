@@ -38,3 +38,11 @@ class HeadsSuite extends munit.FunSuite:
     val tiny = Heads(min = 5000)
     tiny.mark("x", a, first, lineStart(a))
     assertEquals(tiny.mark("x", prompt(22, 2), first, lineStart(prompt(22, 2))), None)
+
+  test("short prompts of a client do not push its real heads out"):
+    val h = Heads(min = 100)
+    val a = prompt(22, 1)
+    h.mark("opencode", a, first, lineStart(a))
+    for k <- 1 to 20 do h.mark("opencode", Array.fill(80)(k), 50, _ => true)
+    val b = prompt(22, 2)
+    assertEquals(h.mark("opencode", b, first, lineStart(b)), Some(3004))
