@@ -72,7 +72,7 @@ class AbilityPortSuite extends munit.FunSuite:
 
     AbilityPort.serving = Some(port)
     try
-      assertEquals(AbilityPort.specs.map(_("name").string), Vector("solve", "compute", "teach", "abilities", "confirm"))
+      assertEquals(AbilityPort.specs.map(_("name").string), Vector("solve", "compute", "teach", "abilities", "suspend"))
       "compute" match
         case AbilityPort.Call(answer) =>
           assert(answer(Json.obj("program" -> Json.Str("print(6*7)")))._1.startsWith("PRINTED: 42"))

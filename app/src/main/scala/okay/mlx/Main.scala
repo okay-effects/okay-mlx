@@ -8,10 +8,13 @@ import okay.effects.json.Json
 import mlx.llm.Models
 
 /** okay-llm on MLX: `ask <question>` — one answer; `bench [runs] [source file]` — prefill and decode speed at three
- * prompt sizes; `serve [port]` — the gateway (OpenAI's and Anthropic's APIs, 127.0.0.1:8090). The model: MLX_MODEL
+ * prompt sizes; `serve [port]` — the gateway (OpenAI's and Anthropic's APIs, 127.0.0.1:8090);
+ * `taught`, `confirm <name>`, `suspend <name> <why>` — what models were taught (TaughtCommand). The model: MLX_MODEL
  * (a HuggingFace repository in the cache), mlx-community/Qwen3.5-4B-MLX-4bit by default — the gateway's
  * first, a request naming another (its `model`) loading that one in its place */
-@main def okayMlx(args: String*): Unit =
+@main def okayMlx(args: String*): Unit = if !TaughtCommand.run(args.toList) then serveOrAsk(args)
+
+private def serveOrAsk(args: Seq[String]): Unit =
   val repo = sys.env.getOrElse("MLX_MODEL", "mlx-community/Qwen3.5-4B-MLX-4bit")
   val platform = if System.getProperty("java.vm.name", "").contains("Scala Native") then "native" else "jvm"
   val stderr = (l: Level, m: String) => System.err.println(s"[$l] $m")
