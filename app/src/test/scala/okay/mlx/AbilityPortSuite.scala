@@ -54,7 +54,7 @@ class AbilityPortSuite extends munit.FunSuite:
     Json.fromText(Post.json(s"$url/v1/chat/completions", body.render))("choices").list.head("message")("content").string
 
   test("able/<model> computes, <model> is as it was; the same tools for an MCP client"):
-    val port = AbilityPort(guessing, _ => Fake(), () => "")
+    val port = AbilityPort(guessing, _ => Fake(), _ => Fake().score, () => "")
     val url = gateway(port)
     assertEquals(said(url, "fake"), "I would guess.")
     assertEquals(said(url, "able/fake").linesIterator.toVector.last, "ANSWER: 14")

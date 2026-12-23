@@ -11,8 +11,9 @@ import weft.organs.door.{Door, Models}
  * abilities itself. Without the prefix a model is as it was.
  *
  * `on` answers; `readers` read (the options weighed by their logits) and write for the abilities, by the model's plain
- * name; `door` is where the loop asks. */
-final class AbilityPort(on: Llm.Backend, readers: String => Models, door: () => String) extends Llm.Backend:
+ * name; `choice` takes one option of a few; `door` is where the loop asks. */
+final class AbilityPort(on: Llm.Backend, readers: String => Models, choice: String => Abilities.Score,
+    door: () => String) extends Llm.Backend:
   import AbilityPort.*
 
   def name: String = on.name
@@ -43,7 +44,8 @@ final class AbilityPort(on: Llm.Backend, readers: String => Models, door: () => 
       case Seen.Findings(words) => Abled.First.Told(ToolCall("solve", Json.obj("task" -> Json.Str(text))), words)
 
   /** the loop asks the same model by its plain name */
-  private def of(model: String): Abilities = Abilities(Door.root, readers(model), Abilities.loop(door(), model))
+  private def of(model: String): Abilities = Abilities(Door.root, readers(model), Abilities.loop(door(), model),
+    choice(model))
 
   /** the tools for an MCP client: the model's own and a person's */
   def tools: Vector[Tool] = { val a = of(on.name); a.tools ++ a.managing }
@@ -56,7 +58,16 @@ object AbilityPort:
 
   /** the gateway's own models, asked through its own door */
   def of(on: Switching): AbilityPort =
-    AbilityPort(on, OrganPort.models(on, _), () => s"http://127.0.0.1:${ModelTools.port}")
+    AbilityPort(on, OrganPort.models(on, _), choose, () => s"http://127.0.0.1:${ModelTools.port}")
+
+  /** one option of a few written under a grammar: what comes before it is read once and kept, and it is decoded beside
+   * other requests; `Models.score` reads it all again each time and holds the model alone */
+  private def choose(model: String): Abilities.Score = (messages, options) =>
+    val said = ModelTools.complete(Json.obj("model" -> Json.Str(model), "messages" -> Json.Arr(messages),
+      "max_tokens" -> Json.num(24), "temperature" -> Json.num(0), "stream" -> Json.Bool(false),
+      "response_format" -> Json.obj("type" -> Json.Str("weft_grammar"), "name" -> Json.Str("options"),
+        "kind" -> Json.Str(options.mkString(",")))).render).fold(why => sys.error(why), _.trim)
+    options.map(o => if o == said then 1.0 else 0.0)
 
   private def own(t: Tool): Own = Own(Json.obj("type" -> Json.Str("function"), "function" -> Json.obj(
     "name" -> Json.Str(t.name), "description" -> Json.Str(t.description), "parameters" -> t.schema)), t.call)
