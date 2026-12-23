@@ -52,8 +52,10 @@ class AbilityPortSuite extends munit.FunSuite:
 
   private val question =
     "What does this print?\n```python\nx = 5\nfor i in range(4):\n    x = x * 3 % 17\nprint(x)\n```"
-  private def said(url: String, model: String): String =
-    val body = Json.obj("model" -> Json.Str(model), "messages" -> Json.arr(
+  private val tool = Json.fromText("""{"type":"function","function":{"name":"read","description":"a file",
+    "parameters":{"type":"object","properties":{}}}}""")
+  private def said(url: String, model: String, tools: Vector[Json] = Vector.empty): String =
+    val body = Json.obj("model" -> Json.Str(model), "tools" -> Json.Arr(tools), "messages" -> Json.arr(
       Json.obj("role" -> Json.Str("user"), "content" -> Json.Str(question))))
     Json.fromText(Post.json(s"$url/v1/chat/completions", body.render))("choices").list.head("message")("content").string
 
@@ -62,6 +64,11 @@ class AbilityPortSuite extends munit.FunSuite:
     val url = gateway(port)
     assertEquals(said(url, "fake"), "I would guess.")
     assertEquals(said(url, "able/fake").linesIterator.toVector.last, "ANSWER: 14")
+    // an agent, a request with tools, has them by default; `plain/` or the setting takes them away
+    assertEquals(said(url, "fake", Vector(tool)).linesIterator.toVector.last, "ANSWER: 14")
+    assertEquals(said(url, "plain/fake", Vector(tool)), "I would guess.")
+    val asked = gateway(AbilityPort(guessing, _ => Fake(), _ => chosen, () => "", agents = false))
+    assertEquals(said(asked, "fake", Vector(tool)), "I would guess.")
 
     AbilityPort.serving = Some(port)
     try
