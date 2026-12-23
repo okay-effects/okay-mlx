@@ -299,7 +299,8 @@ object Mcp:
           (Vector(statusTool, lessonsTool, lessonsAddTool, lessonsProposeTool, lessonsApproveTool, lessonsRejectTool,
           lessonsConfirmTool, lessonsRemoveTool,
           lessonsReviewTool, lessonsRefineTool, lessonsReplaceTool, lessonsRetireTool, lessonsMergeTool,
-          workshopCreateTool, workshopJobsTool, ModelTools.modelsTool, ModelTools.modelRunTool) ++ WorkshopPort.specs ++ OrganPort.specs)*))))
+          workshopCreateTool, workshopJobsTool, ModelTools.modelsTool, ModelTools.modelRunTool) ++ WorkshopPort.specs ++
+          AbilityPort.specs ++ OrganPort.specs.filter(_("name") == s("organ_calibrate")))*))))
         case Some("tools/call") =>
           val name = params.field("name").collect { case Json.Str(x) => x }.getOrElse("")
           name match
@@ -442,6 +443,10 @@ object Mcp:
               val (text, bad) = OrganPort.call(n, params.field("arguments").getOrElse(Json.obj()))
               Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj("type" -> s("text"), "text" -> s(text))),
                 "isError" -> Json.Bool(bad))))
+            case AbilityPort.Call(answer) =>
+              val (text, bad) = answer(params.field("arguments").getOrElse(Json.obj()))
+              Http.json[R](200, reply(id, Json.obj(
+                "content" -> Json.arr(Json.obj("type" -> s("text"), "text" -> s(text))), "isError" -> Json.Bool(bad))))
             case n if WorkshopPort.names(n) =>
               val (text, bad) = WorkshopPort.call(n, params.field("arguments").getOrElse(Json.obj()))
               Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj("type" -> s("text"), "text" -> s(text))),

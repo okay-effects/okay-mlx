@@ -35,6 +35,7 @@ ThisBuild / Compile / packageDoc / publishArtifact := false
 val nativeLib = sys.env.get("MLX_SCALA_LIB").map(file).getOrElse(file("../mlx-scala/native-lib/out/lib"))
   .getAbsoluteFile
 val okayLlm = sys.env.getOrElse("OKAY_LLM_VERSION", "0.1.0")   // the same for okay-llm
+val weftAbilities = sys.env.getOrElse("WEFT_ABILITIES_VERSION", "0.1.0")   // the same for okay-weft's abilities
 val mlxScala = sys.env.getOrElse("MLX_SCALA_VERSION", "0.1.0")   // a local dev build: publishLocal under its own version
 val macosTarget = sys.env.getOrElse("MACOSX_DEPLOYMENT_TARGET", "14.0")
 
@@ -56,13 +57,17 @@ lazy val app = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pur
     libraryDependencies ++= Seq("io.github.sergey-scherbina" %%% "mlx-scala-llm" % mlxScala,
       "io.github.okay-effects" %%% "okay-llm" % okayLlm,
       "io.github.okay-effects" %%% "okay-weft-llm" % "0.1.0",
-      "io.github.okay-effects" %%% "okay-weft-organs-door" % "0.1.0",
+      "io.github.okay-effects" %%% "okay-weft-organs-door" % weftAbilities,
+      "io.github.okay-effects" %%% "okay-weft-abilities" % weftAbilities,
+      "io.github.okay-effects" %%% "okay-weft-graph" % weftAbilities,
       "io.github.okay-effects" %%% "okay-effects-json-value" % "0.1.1",
       "org.scalameta" %%% "munit" % "1.2.3" % Test),
     // a dev build of mlx-scala (MLX_SCALA_VERSION) or okay-llm (OKAY_LLM_VERSION) beats the release the weft jars
     // ask for
     dependencyOverrides ++= Seq("io.github.sergey-scherbina" %%% "mlx-scala" % mlxScala,
-      "io.github.sergey-scherbina" %%% "mlx-scala-llm" % mlxScala, "io.github.okay-effects" %%% "okay-llm" % okayLlm))
+      "io.github.sergey-scherbina" %%% "mlx-scala-llm" % mlxScala, "io.github.okay-effects" %%% "okay-llm" % okayLlm) ++
+      Seq("okay-weft", "okay-weft-graph", "okay-weft-organs", "okay-weft-organs-engines", "okay-weft-organs-door")
+        .map(m => "io.github.okay-effects" %%% m % weftAbilities))
   .jvmSettings(jvmNative)
   .nativeSettings(nativeLinking)
   // weft's typed loop reads dates (java.time) and the transitive dependency does not reach this link

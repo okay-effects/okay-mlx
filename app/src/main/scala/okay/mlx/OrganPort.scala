@@ -45,6 +45,9 @@ object OrganPort:
         "stream" -> Json.Bool(false))).render
       ModelTools.complete(body).fold(why => sys.error(why), identity)
 
+  /** the two models organs need: a reader, an author */
+  def models(on: Switching): Models = Gateway(on)
+
   /** (text, is it an error) */
   def call(name: String, args: Json): (String, Boolean) =
     val on = switching

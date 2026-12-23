@@ -40,6 +40,7 @@ import mlx.llm.Models
     case "serve" :: rest =>
       Weft.models   // asked now (the JVM takes seconds): the list of /v1/models has the weft/ models at the first look
       val port = rest.headOption.flatMap(_.toIntOption).getOrElse(8090)
+      val able = AbilityPort(switching)   // `able/<model>`: any model with abilities
       OrganPort.switching = switching   // the MCP tools `organ_*` read on this gateway's models
       ModelTools.port = port   // the MCP tools `models` and `model_run` call this gateway's own door
       Peers.join(port)   // the gateways alive share the machine's KV budget (the heartbeat this process leaves)
@@ -80,7 +81,7 @@ import mlx.llm.Models
           val early = Early(out, token, streaming)
           try
             run(Log.to(asking(client), Level.Info)(Fresh.from(0)(Clock.system(Http.socket(early)(
-              Llm.on(backend)(Gateway.route[Gw](req)))))))
+              Llm.on(able)(Gateway.route[Gw](req)))))))
           catch
             case e: Ceiling.Refused if !early.started =>
               // no room under the memory ceiling: 503 with who holds what (the client may retry when it frees)
