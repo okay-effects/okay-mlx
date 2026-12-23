@@ -63,7 +63,7 @@ private def serveOrAsk(args: Seq[String]): Unit =
         })
         door.setDaemon(true); door.setName("monitor-door"); door.start()
       }
-      Server.run(port) { (req, out) =>
+      Server.watched(port) { (req, out, leaving) =>
         if !req.path.startsWith("/admin/") then Spawn.touch()   // the idle clock of a forked child
         // the gateway managed (Admin): the model loaded, unloaded, the state read
         if Admin.handles(req) then run(Http.socket(out)(Admin.route[Http](req, switching)))
@@ -80,6 +80,8 @@ private def serveOrAsk(args: Seq[String]): Unit =
           Switching.batch.set(Switching.isBatch(client, req.headers.get("x-okay-class")))
           val token = Switching.Token()
           Switching.token.set(token)
+          // at once, streaming or not: a write that fails tells of it late, or never
+          leaving.onGone(() => token.cancel())
           val streaming =
             try Json.fromText(req.body).field("stream").contains(Json.Bool(true)) catch case _: Exception => false
           val early = Early(out, token, streaming)
