@@ -23,11 +23,11 @@ object OrganPort:
   val names: Set[String] = Door.names
 
   /** the models of one call: `reader` is what scored it */
-  private final class Gateway(on: Switching) extends Models:
+  private final class Gateway(on: Switching, only: Option[String] = None) extends Models:
     private var last = ""
     private val log = sys.env.contains("OKAY_ORGANS_LOG")
     def reader = last
-    private val wanted = sys.env.get("OKAY_ORGANS_READER").orElse(Some(preferred))
+    private val wanted = only.orElse(sys.env.get("OKAY_ORGANS_READER").orElse(Some(preferred)))
 
     def score(messages: Vector[Json], options: Vector[String]): Vector[Double] =
       on.using(wanted) { backend =>
@@ -39,14 +39,14 @@ object OrganPort:
       }
 
     def write(messages: Vector[Json], attempt: Int): String =
-      val author = sys.env.get("OKAY_ORGANS_AUTHOR").map(m => "model" -> Json.Str(m)).toVector
-      val body = Json.Obj(author ++ Vector("messages" -> Json.Arr(messages), "max_tokens" -> Json.num(400),
+      val author = only.orElse(sys.env.get("OKAY_ORGANS_AUTHOR")).map(m => "model" -> Json.Str(m)).toVector
+      val body = Json.Obj(author ++ Vector("messages" -> Json.Arr(messages), "max_tokens" -> Json.num(700),
         "temperature" -> Json.num(if attempt == 1 then 0.0 else 0.7), "seed" -> Json.num(attempt * 1000),
         "stream" -> Json.Bool(false))).render
       ModelTools.complete(body).fold(why => sys.error(why), identity)
 
-  /** the two models organs need: a reader, an author */
-  def models(on: Switching): Models = Gateway(on)
+  /** one model as both the reader and the author */
+  def models(on: Switching, model: String): Models = Gateway(on, Some(model))
 
   /** (text, is it an error) */
   def call(name: String, args: Json): (String, Boolean) =

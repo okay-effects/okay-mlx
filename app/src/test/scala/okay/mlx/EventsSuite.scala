@@ -94,9 +94,9 @@ class EventsSuite extends munit.FunSuite:
         "lessons_review", "lessons_refine", "lessons_replace", "lessons_retire", "lessons_merge",
         "workshop_create", "workshop_jobs", "models", "model_run",
         "workshop_info", "workshop_check", "workshop_commit", "workshop_run", "workshop_compare", "workshop_promote", "workshop_rollback",
-        "workshop_aliases", "workshop_log",
-        // solve, teach, abilities and confirm are listed by a gateway that serves
-        "organ_calibrate"))
+        "workshop_aliases", "workshop_log") ++
+        // solve, compute, teach, abilities and confirm are listed by a gateway that serves
+        OrganPort.specs.map(_("name").string))
     val status = call("""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status"}}""")
     assertEquals(status("result")("content").list.head("text").string, """{"model":"Qwen4"}""")
     val lessons = call("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"lessons"}}""")

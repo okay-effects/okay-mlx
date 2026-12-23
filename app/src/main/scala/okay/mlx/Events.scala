@@ -300,7 +300,7 @@ object Mcp:
           lessonsConfirmTool, lessonsRemoveTool,
           lessonsReviewTool, lessonsRefineTool, lessonsReplaceTool, lessonsRetireTool, lessonsMergeTool,
           workshopCreateTool, workshopJobsTool, ModelTools.modelsTool, ModelTools.modelRunTool) ++ WorkshopPort.specs ++
-          AbilityPort.specs ++ OrganPort.specs.filter(_("name") == s("organ_calibrate")))*))))
+          AbilityPort.specs ++ OrganPort.specs)*))))
         case Some("tools/call") =>
           val name = params.field("name").collect { case Json.Str(x) => x }.getOrElse("")
           name match
