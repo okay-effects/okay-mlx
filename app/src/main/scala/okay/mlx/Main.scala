@@ -10,8 +10,7 @@ import mlx.llm.Models
 /** okay-llm on MLX: `ask <question>` — one answer; `bench [runs] [source file]` — prefill and decode speed at three
  * prompt sizes; `serve [port]` — the gateway (OpenAI's and Anthropic's APIs, 127.0.0.1:8090). The model: MLX_MODEL
  * (a HuggingFace repository in the cache), mlx-community/Qwen3.5-4B-MLX-4bit by default — the gateway's
- * first, a request naming another (its `model`) loading that one in its place; `able [port] [url]` — the abilities
- * (`able/<model>`, and `/mcp`) before a gateway that runs, 127.0.0.1:8096 before :8090: no model of its own */
+ * first, a request naming another (its `model`) loading that one in its place */
 @main def okayMlx(args: String*): Unit =
   val repo = sys.env.getOrElse("MLX_MODEL", "mlx-community/Qwen3.5-4B-MLX-4bit")
   val platform = if System.getProperty("java.vm.name", "").contains("Scala Native") then "native" else "jvm"
@@ -20,7 +19,7 @@ import mlx.llm.Models
   def asking(client: String): (Level, String) => Unit = (l, m) => System.err.println(s"[$l] [$client] $m")
   // the gateway: the model a request names loaded in place of the one there (Switching); ask, bench: MLX_MODEL's
   lazy val switching = Switching(repo)
-  lazy val backend: Llm.Backend =
+  val backend: Llm.Backend =
     if args.headOption.contains("serve") then switching
     else
       val dir = Models.snapshot(repo).getOrElse(sys.error(s"$repo is not in the HuggingFace cache"))
@@ -41,7 +40,7 @@ import mlx.llm.Models
     case "serve" :: rest =>
       Weft.models   // asked now (the JVM takes seconds): the list of /v1/models has the weft/ models at the first look
       val port = rest.headOption.flatMap(_.toIntOption).getOrElse(8090)
-      val able = AbilityPort.inside(switching)   // `able/<model>`: any model with abilities
+      val able = AbilityPort.of(switching)   // `able/<model>`: any model with abilities
       AbilityPort.serving = Some(able)
       OrganPort.switching = switching   // the MCP tools `organ_*` read on this gateway's models
       ModelTools.port = port   // the MCP tools `models` and `model_run` call this gateway's own door
@@ -101,16 +100,4 @@ import mlx.llm.Models
             early.close()
             token.end()
       }
-    case "able" :: rest =>
-      val able = AbilityPort.before(rest.lift(1).getOrElse("http://127.0.0.1:8090").stripSuffix("/"))
-      AbilityPort.serving = Some(able)
-      type Gw[X] = (Llm + Http + Clock + Fresh + Log)[X]
-      Server.run(rest.headOption.flatMap(_.toIntOption).getOrElse(8096)) { (req, out) =>
-        try
-          if Mcp.handles(req) then run(Http.socket(out)(AbilityPort.mcp[Http](req)))
-          else run(Log.to(asking(Admin.clientOf(req)), Level.Info)(Fresh.from(0)(Clock.system(Http.socket(out)(
-            Llm.on(able)(Gateway.route[Gw](req)))))))
-        catch case _: java.io.IOException => () // the client went away
-      }
-    case _ => System.err.println(
-      "usage: ask <question> | bench [runs] [source file] | serve [port] | able [port] [url]")
+    case _ => System.err.println("usage: ask <question> | bench [runs] [source file] | serve [port]")
