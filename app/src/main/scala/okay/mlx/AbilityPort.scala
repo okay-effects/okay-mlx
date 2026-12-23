@@ -2,8 +2,10 @@ package okay.mlx
 
 import okay.effects.json.Json
 import okay.llm.{Abled, Ask, Llm, Own, ToolCall}
-import weft.abilities.{Abilities, Seen, Tool}
+import weft.abilities.{Abilities, Seen, Tool, Usage}
 import weft.organs.door.{Door, Models}
+
+import java.nio.file.Path
 
 /** ANY LOCAL MODEL WITH ABILITIES (okay-weft specs/abilities.md): `able/<model>` is that model, able to have things
  * done exactly — a client names it and configures nothing. What a user's message holds that can be computed is computed
@@ -13,9 +15,10 @@ import weft.organs.door.{Door, Models}
  *
  * `on` answers; `readers` read (the options weighed by their logits) and write for the abilities, by the model's plain
  * name; `reply` writes a text of a type; `loop` solves a task of a few classes. All are made on the thread of the
- * request they serve, and ask in its name (`Inside`). */
+ * request they serve, and ask in its name (`Inside`). `root`: the folder of what was taught and how it is used. */
 final class AbilityPort(on: Llm.Backend, readers: String => Models, reply: String => Abilities.Typed,
-    loop: String => (String, List[String]) => Json, agents: Boolean = true) extends Llm.Backend:
+    loop: String => (String, List[String]) => Json, agents: Boolean = true, val root: Path = Door.root)
+    extends Llm.Backend:
   import AbilityPort.*
 
   def name: String = on.name
@@ -53,9 +56,37 @@ final class AbilityPort(on: Llm.Backend, readers: String => Models, reply: Strin
       case Seen.Answer(words) => Abled.First.Said(words)
       case Seen.Findings(words) => Abled.First.Told(ToolCall("solve", Json.obj("task" -> Json.Str(text))), words)
 
+  private val usage = Usage(root)
+
   /** the loop asks the same model by its plain name */
-  private def of(model: String): Abilities = Abilities(Door.root, readers(model), loop(model), reply(model),
-    said => System.err.println(s"[Info] abilities: $said"))
+  private def of(model: String): Abilities =
+    val client = Option(Switching.client.get).getOrElse("?")
+    Abilities(root, readers(model), loop(model), reply(model), said => System.err.println(s"[Info] abilities: $said"),
+      // a count that cannot be kept is no reason to lose the answer
+      used => try usage.add(used.copy(client = client))
+        catch case e: java.io.IOException => System.err.println(s"[Warn] abilities: a use is not counted: $e"))
+
+  /** every calculator with its state and its uses, for the panel and okay-remote (`GET /admin/calculators`) */
+  def calculators: Json = of(on.name).overview(usage.all)
+
+  /** what may be asked of the calculators by a request (`POST /admin/calculators`): `try` one on values, `make` one
+   * for a question. What confirms, switches or removes one is not here: any program can send a request, and that word
+   * is a person's (okay-weft specs/abilities.md §4.2) */
+  def calculator(asked: Json): Either[String, Json] =
+    def text(key: String) = asked.field(key).collect { case Json.Str(s) => s.trim }.filter(_.nonEmpty)
+    (text("action"), text("name"), text("question")) match
+      case (Some("try"), Some(name), _) =>
+        val values = asked.field("values").toVector.flatMap {
+          case Json.Obj(fs) => fs.toVector.collect { case (k, Json.Str(v)) => k -> v }
+          case _ => Vector.empty }
+        // a value it does not take is an answer too, for the person who tries
+        val (key, said) = of(on.name).taught.attempt(name, values).fold("wrong" -> _, "gives" -> _)
+        Right(Json.obj(key -> Json.Str(said)))
+      case (Some("make"), _, Some(question)) =>
+        Right(Json.obj("said" -> Json.Str(of(on.name).make(question, text("answer")))))
+      case _ => Left("{\"action\": \"try\", \"name\", \"values\": {}} or {\"action\": \"make\", \"question\", " +
+        "\"answer\"?} is wanted; to confirm, switch or remove one is a person's: in the panel, in a terminal " +
+        "(okay-mlx confirm) or in okay-remote")
 
   /** the tools for an MCP client: the model's own and a person's */
   def tools: Vector[Tool] = { val a = of(on.name); a.tools ++ a.managing }

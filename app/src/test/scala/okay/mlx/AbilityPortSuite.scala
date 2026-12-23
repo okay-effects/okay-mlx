@@ -54,6 +54,8 @@ class AbilityPortSuite extends munit.FunSuite:
       def byStop = true
       def close() = ()
 
+  private val root = java.nio.file.Files.createTempDirectory("organs")
+
   private val question =
     "What does this print?\n```python\nx = 5\nfor i in range(4):\n    x = x * 3 % 17\nprint(x)\n```"
   private val tool = Json.fromText("""{"type":"function","function":{"name":"read","description":"a file",
@@ -64,14 +66,15 @@ class AbilityPortSuite extends munit.FunSuite:
     Json.fromText(Post.json(s"$url/v1/chat/completions", body.render))("choices").list.head("message")("content").string
 
   test("able/<model> computes, <model> is as it was; the same tools for an MCP client"):
-    val port = AbilityPort(guessing, _ => Fake(), _ => chosen, _ => (_, _) => fail("no loop"))
+    val port = AbilityPort(guessing, _ => Fake(), _ => chosen, _ => (_, _) => fail("no loop"), root = root)
     val url = gateway(port)
     assertEquals(said(url, "fake"), "I would guess.")
     assertEquals(said(url, "able/fake").linesIterator.toVector.last, "ANSWER: 14")
     // an agent, a request with tools, has them by default; `plain/` or the setting takes them away
     assertEquals(said(url, "fake", Vector(tool)).linesIterator.toVector.last, "ANSWER: 14")
     assertEquals(said(url, "plain/fake", Vector(tool)), "I would guess.")
-    val asked = gateway(AbilityPort(guessing, _ => Fake(), _ => chosen, _ => (_, _) => fail("no loop"), agents = false))
+    val asked = gateway(AbilityPort(guessing, _ => Fake(), _ => chosen, _ => (_, _) => fail("no loop"), agents = false,
+      root = root))
     assertEquals(said(asked, "fake", Vector(tool)), "I would guess.")
 
     AbilityPort.serving = Some(port)
@@ -83,3 +86,22 @@ class AbilityPortSuite extends munit.FunSuite:
         case other => fail(other)
       assertEquals(AbilityPort.Call.unapply("no").isEmpty, true)
     finally AbilityPort.serving = None
+
+  test("the calculators are listed with their uses; one is tried on values, and no request confirms one"):
+    val port = AbilityPort(guessing, _ => Fake(), _ => chosen, _ => (_, _) => fail("no loop"),
+      root = java.nio.file.Files.createTempDirectory("organs"))
+    val taught = weft.abilities.Taught(port.root)
+    taught.catalogue.put(weft.abilities.Made("travel-distance", "motion", "how far a body goes at a steady speed",
+      Vector(weft.abilities.Place("v", "the speed", "m/s"), weft.abilities.Place("t", "the time", "s")),
+      weft.abilities.Place("d", "the distance", "m"), "v * t"))
+    def entry(name: String) = port.calculators("calculators").list.find(_("name").string == name).get
+    said(gateway(port), "able/fake")
+    assertEquals(port.calculators("messages")("looked"), Json.num(1L))
+    assertEquals(entry("run-program")("usage")("uses"), Json.num(1L))
+    assertEquals(entry("travel-distance")("state").string, "waiting")
+    def asked(json: String) = port.calculator(Json.fromText(json))
+    assertEquals(asked("""{"action":"try","name":"travel-distance","values":{"v":"10 m/s","t":"3 s"}}""")
+      .map(_("gives").string), Right("30 m"))
+    List("confirm", "suspend", "remove").foreach(action =>
+      assert(asked(s"""{"action":"$action","name":"travel-distance"}""").isLeft))
+    assertEquals(entry("travel-distance")("state").string, "waiting")

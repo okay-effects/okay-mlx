@@ -94,6 +94,10 @@ okay-mlx confirm kinetic-energy        # shows the formula and an example, asks 
 okay-mlx suspend kinetic-energy "why"  # not used any more
 ```
 
+The panel's **Abilities** tab has all the calculators, built in and made: how often each is used, how it ends and how long
+it takes (counted, never the message's words); confirm, take out of use, remove, switch off, try on values, make a new
+one. okay-remote has the same on a phone. `GET /admin/calculators` is what both read.
+
 How it works and what was measured: `specs/abilities.md` in okay-weft.
 
 ## Get it

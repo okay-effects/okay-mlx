@@ -23,6 +23,9 @@ import okay.llm.{Http, Request}
  *  - `POST /admin/favour {"favour": 0.2}`: the router leans on the hot cache (Qwen4; 0: off), at once;
  *  - `POST /admin/prefixes {"action": "persist"|"clear"}`: the prefix cache to disk now, or the memory's copies dropped;
  *  - `POST /admin/unload {"force": false}`: no model in memory (refused while a generation runs, unless `force`);
+ *  - `GET /admin/calculators`: every calculator of the abilities, its state and how it is used (okay-weft
+ *    specs/abilities.md §4.2); `POST {"action": "try", "name", "values": {"v": "95 km/h"}}` works one out on values,
+ *    `{"action": "make", "question", "answer"?}` has the model make one. Confirming is no request's: a person's alone;
  *  - `GET /admin/lessons`: the lessons learned (the agent's own mistakes and what worked);
  *  - `GET /admin/lessons/review`: the lessons needing review (NeedsReview, stale, or harmful > helpful);
  *  - `POST /admin/lessons {"action": "add"|"propose"|"approve"|"reject"|"remove"|"confirm"|"refine"|
@@ -120,6 +123,12 @@ object Admin:
         sw.prefixes(body.field("action").collect { case Json.Str(a) => a }.getOrElse("")) match
           case Right(what) => Http.json(200, Json.obj("result" -> s(what)))
           case Left(why) => error(409, why)
+      case ("GET", "/admin/calculators") =>
+        AbilityPort.serving.fold(error(503, "no abilities are served here"))(p => Http.json(200, p.calculators))
+      case ("POST", "/admin/calculators") =>
+        AbilityPort.serving.toRight("no abilities are served here").flatMap(_.calculator(body)) match
+          case Right(said) => Http.json(200, said)
+          case Left(why) => error(400, why)
       case ("GET", "/admin/workshop") => Http.json(200, Workshop.json)
       case ("POST", "/admin/workshop") => Workshop.create(body) match
         case Right(job) => Http.json(202, Workshop.started(job))

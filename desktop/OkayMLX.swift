@@ -145,7 +145,7 @@ struct ControlPanel: View {
                     await refreshAll()
                 }
                 case .clients: ClientsView(status: status, library: library)
-                case .abilities: TaughtView()
+                case .abilities: CalculatorsView(endpoint: status.endpoint)
                 case .resources: ResourcesView(pid: status.pid, history: hub.history)
                 case .log: log(status)
                 }

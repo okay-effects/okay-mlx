@@ -80,6 +80,64 @@ struct Admin: Sendable {
         try await call("GET", "/admin/status", nil, timeout: 3)
     }
 
+    /// A calculator of the abilities (okay-weft specs/abilities.md §4.2) with how it is used. `kind`: made by a model, a
+    /// relation taught, a domain, a solver, a program; `state`: waiting, confirmed, suspended, or on and off.
+    struct Calculator: Decodable, Sendable, Identifiable {
+        struct Place: Decodable, Sendable { let name, means, unit: String }
+        struct Case: Decodable, Sendable { let question: String; let values: [String: String]; let gives: String? }
+        struct Made: Decodable, Sendable {
+            let formula: String
+            let inputs: [Place]
+            let output: Place
+            let cases: [Case]
+            let suspended: String?
+        }
+        let name, kind, about, state: String
+        let usage: Usage
+        let definition: String?
+        let made: Made?
+        var id: String { "\(kind)/\(name)" }
+    }
+
+    struct Client: Decodable, Sendable { let client: String; let uses: Int }
+
+    /// The uses of one calculator: how they were asked and ended, the usual time, the last, each of the last days.
+    struct Usage: Decodable, Sendable {
+        let uses, answered, program, refused, whole, part, asked: Int
+        let millis, last: Int64
+        let days: [Int]
+        let clients: [Client]
+    }
+
+    /// The messages the abilities looked at, and what came of them.
+    struct Messages: Decodable, Sendable {
+        let looked, nothing, answer, findings: Int
+        let nothing_millis, answer_millis, findings_millis, since: Int64
+        let days: [Int]
+        let clients: [Client]
+    }
+
+    struct Calculators: Decodable, Sendable { let messages: Messages; let calculators: [Calculator] }
+
+    func calculators() async throws -> Calculators {
+        try await call("GET", "/admin/calculators", nil, timeout: 5)
+    }
+
+    /// A made calculator worked out on values, no model asked.
+    func tryCalculator(_ name: String, _ values: [String: String]) async throws -> Result<String, InstallFailure> {
+        let said: [String: String] = try await call("POST", "/admin/calculators",
+                                                    ["action": "try", "name": name, "values": values], timeout: 10)
+        return said["gives"].map { .success($0) } ?? .failure(InstallFailure(said["wrong"] ?? ""))
+    }
+
+    /// The model asked to make a calculator for a question of a kind; what it says of it.
+    func makeCalculator(_ question: String, _ answer: String) async throws -> String {
+        var body = ["action": "make", "question": question]
+        if !answer.isEmpty { body["answer"] = answer }
+        let said: [String: String] = try await call("POST", "/admin/calculators", body, timeout: 600)
+        return said["said"] ?? ""
+    }
+
     /// The models the gateway runs on Weft (okay-weft): `weft/<repo>` ids of its /v1/models, none when it has no Weft.
     func weftModels() async -> [String] {
         guard let url = URL(string: endpoint + "/v1/models") else { return [] }
@@ -129,7 +187,7 @@ struct Admin: Sendable {
         let (data, response) = try await URLSession.shared.data(for: request)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else {
-            if code == 404 && path == "/admin/status" {
+            if code == 404 && (path == "/admin/status" || path == "/admin/calculators") {
                 throw InstallFailure(String(localized: "This server is older than the panel: update the server."))
             }
             let message = (try? JSONDecoder().decode(Failure.self, from: data))?.error ?? "HTTP \(code)"
