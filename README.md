@@ -76,6 +76,26 @@ over the model's generation_config.json, under a request's own fields; read when
  "mlx-community/Qwen3.6-35B-A3B-4bit": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "presence_penalty": 0}}
 ```
 
+## Abilities: what a local model has computed exactly
+
+An agent's request (one with tools) and any model named `able/<model>` gets **abilities**: before the model answers, it
+says which of the gateway's calculators gives what the message asks, fills it in from the message, and the calculator
+computes. The answer shows how the message was understood (`UNDERSTOOD`) and how far to trust it (`SURE`). What no
+calculator takes is computed by a short program, or left to the model. Nothing is configured in the agent.
+
+- `plain/<model>`: the model as it is. `OKAY_MLX_ABLE=0`: abilities only by the `able/` prefix.
+- `teach` (a tool of the model, and on `/mcp`) with a question alone has the model write a **new calculator**: a formula
+  with typed inputs. Code checks the units and compares it with a formula written apart; until a person confirms it, every
+  answer of it says so. In a terminal:
+
+```
+okay-mlx taught                        # what was taught, and what waits for you
+okay-mlx confirm kinetic-energy        # shows the formula and an example, asks for the name typed again
+okay-mlx suspend kinetic-energy "why"  # not used any more
+```
+
+How it works and what was measured: `specs/abilities.md` in okay-weft.
+
 ## Get it
 
 ```scala
