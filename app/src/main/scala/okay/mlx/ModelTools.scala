@@ -63,6 +63,17 @@ object ModelTools:
         if size == 0 then done = true else { out.append(raw.substring(nl + 2, nl + 2 + size)); i = nl + 2 + size + 2 }
     out.toString
 
+  /** one completion through the gateway's own door: the answer's text, its reasoning cut; or why there is none */
+  def complete(body: String): Either[String, String] =
+    try
+      val (status, resp) = call("POST", "/v1/chat/completions", body, 600000)
+      if status / 100 != 2 then Left(s"the gateway answered $status: ${resp.take(300)}")
+      else
+        Json.fromText(resp).field("choices").flatMap(_.list.headOption).flatMap(_.field("message"))
+          .flatMap(_.field("content")).collect { case Json.Str(x) => x.split("</think>").last.trim }
+          .toRight("the model answered nothing")
+    catch case e: Exception => Left(s"the model did not answer: ${e.getMessage}")
+
   /** (text, is an error) */
   def models(): (String, Boolean) =
     try

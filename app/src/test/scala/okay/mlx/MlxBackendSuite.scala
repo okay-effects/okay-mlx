@@ -17,6 +17,15 @@ class MlxBackendSuite extends munit.FunSuite:
     assert(f.reply.content.contains("Paris"), f.reply.content)
     assert(f.byStop)
 
+  test("options weighed: the right one is likelier, and an option of several tokens does not depend on its neighbours"):
+    assume(dir.isDefined, "mlx-community/Qwen3-4B-4bit is not in the HuggingFace cache")
+    val backend = MlxBackend.open("qwen3-4b", dir.get)
+    val asked = Programs.user("What is the capital of France? Answer with the city's name only.").messages
+    val long = "Saint Petersburg on the Neva" // several tokens: goes on from the snapshot
+    val Vector(paris, rome, far) = backend.score(asked, Vector("Paris", "Rome", long)): @unchecked
+    assert(paris > rome && paris > far, s"$paris $rome $far")
+    assertEqualsDouble(backend.score(asked, Vector(long)).head, far, 1e-3)
+
   test("kept warm: tokens through the model, nothing kept — the next question answered as before"):
     assume(dir.isDefined, "mlx-community/Qwen3-4B-4bit is not in the HuggingFace cache")
     val backend = MlxBackend.open("qwen3-4b", dir.get)

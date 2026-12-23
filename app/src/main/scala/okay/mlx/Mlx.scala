@@ -2,6 +2,7 @@ package okay.mlx
 
 import java.nio.file.Path
 import java.util.concurrent.ExecutionException
+import okay.effects.json.Json
 import okay.llm.{Ask, Llm, Timing}
 import mlx.llm.{Adaptable, Batch, Chat, Lora, Model, Port, PrefixCache, PrefixStore, Quote, Sampling, Session}
 
@@ -85,6 +86,48 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
       s.frequencyPenalty.getOrElse(defaults.frequencyPenalty))
 
   def count(ask: Ask): Int = prompt(ask).length
+
+  /** EACH OPTION'S mean log-probability a token as the next words after the messages: what an organ's reader weighs
+   * (okay-weft organs). The messages are read once; an option of several tokens goes on from a snapshot of that */
+  def score(messages: Vector[Json], options: Vector[String]): Vector[Double] =
+    val (context, encoded) = tokenizing.synchronized {
+      (chat.prompt(messages, Vector.empty, Map("enable_thinking" -> false)),
+        options.map(o => chat.tokenizer.encode(o).toArray))
+    }
+    require(context.nonEmpty && encoded.forall(_.nonEmpty), "a context and every option have at least one token")
+    mlx {
+      import _root_.mlx.{Dtype, Mlx, Scope}
+      val scope = new Scope
+      try
+        given Scope = scope
+        /** the log probabilities of the token after position `i` of `logits` [1, n, V] */
+        def after(logits: _root_.mlx.Arr, i: Int): Array[Float] =
+          val v = logits.dim(-1)
+          val row = Mlx.astype(Mlx.reshape(Mlx.slice(logits, Seq(0, i, 0), Seq(1, i + 1, v)), v), Dtype.Float32)
+          val all = row.toFloats
+          val sum = Mlx.logsumexp(row, 0).itemFloat
+          all.map(_ - sum)
+        val state = model.newState()
+        try
+          val last = model.logits(Mlx.ints(context, 1, context.length), state)
+          val first = after(last, last.dim(1) - 1)
+          val snapshot = if encoded.forall(_.length == 1) then null else state.snapshot()
+          try
+            encoded.map { tokens =>
+              var sum = first(tokens(0)).toDouble
+              if tokens.length > 1 then
+                val on = model.restore(snapshot.nn)
+                try
+                  val rest = tokens.dropRight(1)
+                  val logits = model.logitsAll(Mlx.ints(rest, 1, rest.length), on)
+                  for i <- rest.indices do sum += after(logits, i)(tokens(i + 1))
+                finally on.close()
+              sum / tokens.length
+            }
+          finally if snapshot != null then snapshot.nn.close()
+        finally state.close()
+      finally scope.close()
+    }
 
   // THE BATCH of the requests decoding on this model, and how many are open now (both on the MLX thread alone)
   private val batch = Batch(model)

@@ -40,6 +40,7 @@ import mlx.llm.Models
     case "serve" :: rest =>
       Weft.models   // asked now (the JVM takes seconds): the list of /v1/models has the weft/ models at the first look
       val port = rest.headOption.flatMap(_.toIntOption).getOrElse(8090)
+      OrganPort.switching = switching   // the MCP tools `organ_*` read on this gateway's models
       ModelTools.port = port   // the MCP tools `models` and `model_run` call this gateway's own door
       Peers.join(port)   // the gateways alive share the machine's KV budget (the heartbeat this process leaves)
       Spawn.watchSelf()  // a forked child (OKAY_MLX_PARENT) leaves when idle

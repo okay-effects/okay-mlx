@@ -33,6 +33,10 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
   `POST /admin/unload {"force"}`. `Switching` can hold no model (the next request loads the one it names, else the
   last); a startup model that does not load leaves the gateway up. `Settings`: `"hidden": true` by model (not in
   /v1/models), `"*": {"unload_after_minutes": N}` (OKAY_MLX_UNLOAD_AFTER) — unloaded by itself when idle.
+- ORGANS on `/mcp` (2026-12-23, `OrganPort`, okay-weft `organs-door`, its specs/organs.md §23): `organ_ask`,
+  `organ_list`, `organ_define`, `organ_grow`, `organ_calibrate` — facts and a question in, an answer derived by
+  datalog out. The reader is `OKAY_ORGANS_READER` (Qwen3.5-4B, a guest beside a big model; `MlxBackend.score`), the
+  author `OKAY_ORGANS_AUTHOR` (the model loaded, through this door). `OKAY_ORGANS_LOG=1`: the options' scores.
 - `/mcp` (2026-11-23, `Events`): an MCP endpoint with the draft extension `io.modelcontextprotocol/events` — a `status`
   tool and push streams of `model.loaded`/`model.unloaded`, `memory.room {min_gb}`, `gpu.starved`/`gpu.freed`,
   `generation.done`; opencode ≥ 2.3 (`experimental.mcp_events`) sleeps on them; the machine an effect (`Gauge`).

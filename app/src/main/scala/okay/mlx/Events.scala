@@ -299,7 +299,7 @@ object Mcp:
           (Vector(statusTool, lessonsTool, lessonsAddTool, lessonsProposeTool, lessonsApproveTool, lessonsRejectTool,
           lessonsConfirmTool, lessonsRemoveTool,
           lessonsReviewTool, lessonsRefineTool, lessonsReplaceTool, lessonsRetireTool, lessonsMergeTool,
-          workshopCreateTool, workshopJobsTool, ModelTools.modelsTool, ModelTools.modelRunTool) ++ WorkshopPort.specs)*))))
+          workshopCreateTool, workshopJobsTool, ModelTools.modelsTool, ModelTools.modelRunTool) ++ WorkshopPort.specs ++ OrganPort.specs)*))))
         case Some("tools/call") =>
           val name = params.field("name").collect { case Json.Str(x) => x }.getOrElse("")
           name match
@@ -436,6 +436,10 @@ object Mcp:
               "type" -> s("text"), "text" -> s(Workshop.json.render))))))
             case "models" | "model_run" =>
               val (text, bad) = if name == "models" then ModelTools.models() else ModelTools.run(params.field("arguments").getOrElse(Json.obj()))
+              Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj("type" -> s("text"), "text" -> s(text))),
+                "isError" -> Json.Bool(bad))))
+            case n if OrganPort.names(n) =>
+              val (text, bad) = OrganPort.call(n, params.field("arguments").getOrElse(Json.obj()))
               Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj("type" -> s("text"), "text" -> s(text))),
                 "isError" -> Json.Bool(bad))))
             case n if WorkshopPort.names(n) =>

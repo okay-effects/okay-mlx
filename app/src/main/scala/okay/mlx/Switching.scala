@@ -632,6 +632,12 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       if g != null then g.close()
       running -= this
 
+  /** the model a name asks for (else the one there) held while `f` uses it, as a generation holds it: a guest beside
+   * the one loaded when small, the one loaded when a light request would only unload it */
+  def using[A](model: Option[String])(f: MlxBackend => A): A =
+    val (b, r) = hold(Ask(Vector.empty, model = model))
+    try f(b) finally r.release()
+
   def count(ask: Ask): Int =
     if Weft.handles(ask.model) then return Weft.count(ask)
     val (b, _) = hold(ask, reserve = false)
