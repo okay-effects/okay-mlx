@@ -144,6 +144,12 @@ class SettingsSuite extends munit.FunSuite:
     assertEquals(Settings.expertFavour("c/d", Some(j)), 0.2f)
     assertEquals(Settings.expertFavour("c/d", Some(okay.effects.json.Json.fromText("{}"))), 0f)
 
+  test("a prompt's chunk: by model, else 2048; nonsense is not used"):
+    val j = okay.effects.json.Json.fromText("""{"a/b": {"prefill_chunk": 512}, "e/f": {"prefill_chunk": 0}}""")
+    assertEquals(Settings.prefillChunk("a/b", Some(j)), 512)
+    assertEquals(Settings.prefillChunk("c/d", Some(j)), 2048)
+    assertEquals(Settings.prefillChunk("e/f", Some(j)), 2048)
+
   test("guesses: by model, else 6"):
     val j = okay.effects.json.Json.fromText("""{"a/b": {"guesses": 0}}""")
     assertEquals(Settings.guesses("a/b", Some(j)), 0)

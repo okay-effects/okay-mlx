@@ -61,6 +61,14 @@ object Settings:
     Seq(name, "*").flatMap(k => settings.flatMap(_.field(k)).flatMap(_.field("drafts"))).headOption.map(_.int)
       .orElse(sys.env.get("OKAY_MLX_DRAFTS").flatMap(_.toIntOption)).getOrElse(2)
 
+  /** A PROMPT'S CHUNK at most, tokens, when it is read alone: `"prefill_chunk"` by model (or `"*"`), else
+   * OKAY_MLX_PREFILL_CHUNK, else 2048. Read at each request. A bigger one reads the weights fewer times, a smaller one
+   * holds less while it runs (2048 on Qwen4: 5 GB, taken from the weights' own pages) */
+  def prefillChunk(name: String, settings: Option[Json] = read()): Int =
+    Seq(name, "*").flatMap(k => settings.flatMap(_.field(k)).flatMap(_.field("prefill_chunk"))).headOption.map(_.int)
+      .orElse(sys.env.get("OKAY_MLX_PREFILL_CHUNK").flatMap(_.toIntOption)).filter(_ > 0)
+      .getOrElse(_root_.mlx.llm.Session.chunk)
+
   /** THE LESSON CONSTRAINTS mask the next token (specs/decode-port-lessons.md): the Active lessons' `constraints`
    * as a decode port — `"lesson_constraints"` in `"*"` (or by model), else OKAY_MLX_LESSON_CONSTRAINTS, else true
    * (on: the constraints only bite when a lesson explicitly carries them). A plan grammar or a quote wins over it. */

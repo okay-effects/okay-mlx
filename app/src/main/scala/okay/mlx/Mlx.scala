@@ -335,7 +335,8 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     private var deciding = false   // counted in `mlx.decoders` (once)
     // the chunk in tokens: kept at about `chunkTargetMs` of work while others are going (a chunk is a read of the weights
     // and a mask over the context: its time grows with both the tokens and the depth), at most `sharedChunk`
-    private val chunker = Chunker(MlxBackend.minChunk, Session.chunk)
+    private val aloneChunk = Settings.prefillChunk(name)
+    private val chunker = Chunker(MlxBackend.minChunk, aloneChunk)
     // for the bulk lane: when this request began, and whether it is a batch job's (Switching.batch, set by Main)
     private val born = askedAt
     private val batchClass = askedBatch
@@ -350,7 +351,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
           BigLock.yieldToPeer()
           // others on ANY model of this process (a guest's steps wait on this thread too: `live` is this model's)
           val shared = live > 1 || mlx.decoders.get > 0
-          val cap = if shared then MlxBackend.sharedChunk else Session.chunk
+          val cap = if shared then MlxBackend.sharedChunk else aloneChunk
           val target = if shared then MlxBackend.chunkTargetMs else MlxBackend.aloneChunkMs
           val use = math.min(chunker.size, cap)
           // the chunk's own run time, measured inside its task: the wall time of the call includes the steps that ran
