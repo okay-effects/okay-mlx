@@ -63,7 +63,7 @@ object Settings:
 
   /** A PROMPT'S CHUNK at most, tokens, when it is read alone: `"prefill_chunk"` by model (or `"*"`), else
    * OKAY_MLX_PREFILL_CHUNK, else 2048. Read at each request. A bigger one reads the weights fewer times, a smaller one
-   * holds less while it runs (2048 on Qwen4: 5 GB, taken from the weights' own pages) */
+   * holds less while it runs, taken from the weights' own pages (Qwen4 at 2048: 36 GB at most, at 512: 28.5) */
   def prefillChunk(name: String, settings: Option[Json] = read()): Int =
     Seq(name, "*").flatMap(k => settings.flatMap(_.field(k)).flatMap(_.field("prefill_chunk"))).headOption.map(_.int)
       .orElse(sys.env.get("OKAY_MLX_PREFILL_CHUNK").flatMap(_.toIntOption)).filter(_ > 0)

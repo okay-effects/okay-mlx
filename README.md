@@ -179,6 +179,11 @@ in one pass — an agent rewriting what it has read goes faster (Qwen3.6-35B, a 
 tok/s, greedy; 142 drawn), the draws' distribution unchanged. `"guesses"` by model in models.json, or
 `OKAY_MLX_GUESSES` (0: none); the log says how many were taken.
 
+`"prefill_chunk"` by model (else 2048): how many tokens of a prompt are read at a time. Qwen4-35B on 36 GB, 2026-12-24,
+one process, sizes alternated: 5.7k tokens at 2048 / 1024 / 512 / 256 — 311 / 338 / 357 / 339 tok/s, the most MLX held
+36 / 30 / 28.5 / 26 GB; 19k tokens at 2048 / 512 — 213 / 245 tok/s, 37.4 / 29.5 GB. So 512 is set for it here: what a
+chunk holds while it runs is taken from the pages of the mapped weights.
+
 Requests are served at once: every MLX call runs on one thread of the backend's own, the generations taking turns a
 token at a time — a short request does not wait for a long one. Tokens drawn as a request says (`temperature`,
 `top_p`, `top_k`, `seed`, `presence_penalty`, `frequency_penalty`), else as the model's generation_config.json
