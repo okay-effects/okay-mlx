@@ -106,6 +106,10 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     // our own — every expert read from the mapped weights (0 hot)
     val shared = Memory.bytes(dir) >= 8_000_000_000L && !asGuest && BigLock.coHolders(dir.toString) > 0
     val hotNow = if shared then Some(0) else hot
+    BigLock.beside(shared, BigLock.peerBusy(), BigLock.service).foreach { why =>
+      loading = None
+      throw Ceiling.Refused(s"$repo is not loaded: $why")
+    }
     if shared then System.err.println(s"[Info] $repo is held by another process: its weights are shared, no hot copies of ours")
     try
       if !asGuest then changed = System.nanoTime()
@@ -430,6 +434,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   private val idle = Thread(() =>
     while true do
       Thread.sleep(30000)
+      try HeapBack.tick(math.max(used, changed), running.nonEmpty || Weft.busy(HeapBack.every * 1_000_000_000L))
+      catch case e: Exception => System.err.println(s"[Warn] the heap not given back: ${e.getMessage}")
       // THE KV BUDGET, SHARED: how many gateways are alive; a change (one started or stopped) resizes the snapshots'
       // budget now — alone, the whole configured one (mlx-scala's PrefixCache.trim drops the excess)
       val peers = math.max(1, Peers.live)
@@ -579,7 +585,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           s"${c.name} may page")
       warned = tight
     else if BigLock.coHolders(Models.snapshot(c.name).map(_.toString).getOrElse("")) > 0 && c.slots == 0 then
-      () // beside another process on the same weights: they stay shared, all experts from the mapped pages
+      settle(30) // (what is read back meanwhile is the two processes', not a sign for `Layered`)
+      // beside another process on the same weights: they stay shared, all experts from the mapped pages
     else if held || Settings.expertSlotsSet(c.name).nonEmpty then ()
     else if Models.snapshot(c.name).exists(Memory.layered) then fitLayers(c, extra)
     else

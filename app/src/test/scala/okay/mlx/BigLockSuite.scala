@@ -31,6 +31,12 @@ class BigLockSuite extends munit.FunSuite:
       assert(gateway.isAlive, "a gateway is never asked to leave")
     finally gateway.destroy()
 
+  test("a big model another gateway answers with is not loaded beside it, but by the service"):
+    assert(BigLock.beside(shared = true, busy = true, service = false).nonEmpty)
+    assertEquals(BigLock.beside(shared = true, busy = true, service = true), None)
+    assertEquals(BigLock.beside(shared = true, busy = false, service = false), None)
+    assertEquals(BigLock.beside(shared = false, busy = sys.error("not asked"), service = false), None)
+
   test("coHolders: other live processes holding the same model, by label; a dead one, our own, another model do not count"):
     val dir = Files.createTempDirectory("biglock")
     val lock = dir.resolve("big-model.lock")

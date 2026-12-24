@@ -69,7 +69,19 @@ lazy val app = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pur
       Seq("okay-weft", "okay-weft-graph", "okay-weft-organs", "okay-weft-organs-engines", "okay-weft-organs-door")
         .map(m => "io.github.okay-effects" %%% m % weftAbilities))
   .jvmSettings(jvmNative)
+  .jvmSettings(Compile / unmanagedSourceDirectories += file("app/src/main/scala-jvm").getAbsoluteFile)
   .nativeSettings(nativeLinking)
+  // okay_heap.c and its door: the heap's free pages given back
+  .nativeSettings(Compile / unmanagedSourceDirectories += file("app/src/main/scala-native").getAbsoluteFile,
+    Compile / unmanagedResourceDirectories += file("app/src/main/native-resources").getAbsoluteFile,
+    // the headers of the very collector that is linked
+    nativeConfig := {
+      val jar = (Compile / externalDependencyClasspath).value.map(_.data).find(_.getName.startsWith("nativelib_"))
+        .getOrElse(sys.error("no nativelib on the class path"))
+      val dir = target.value / "gc-headers" / jar.getName.stripSuffix(".jar")
+      if (!dir.exists) IO.unzip(jar, dir, new SimpleFilter(n => n.startsWith("scala-native/gc/") && n.endsWith(".h")))
+      nativeConfig.value.withCompileOptions(_ :+ s"-I$dir/scala-native/gc")
+    })
   // weft's typed loop reads dates (java.time) and the transitive dependency does not reach this link
   .nativeSettings(libraryDependencies += "io.github.cquiroz" %%% "scala-java-time" % "2.6.0")
 

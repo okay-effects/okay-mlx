@@ -139,6 +139,16 @@ object BigLock:
         }
       finally files.close()
     catch case _: Exception => false
+  /** why a big model another process holds is not loaded here too: that one is answering now, and the two do not fit —
+   * the mapped weights are shared, but each one's own memory (contexts, buffers, heap) puts the weights' pages out: a
+   * second Qwen4 for a measurement took a person's request from 25 tok/s to 0.5 for five minutes (2026-12-24). The
+   * service itself (launchd's, of normal priority) is never refused: it is the one a person waits on */
+  def beside(shared: Boolean, busy: => Boolean, service: Boolean): Option[String] =
+    Option.when(shared && !service && busy)("another gateway is answering with this model now, and two of them do " +
+      "not fit in memory: ask again when it is idle")
+  /** whether this process is the service a person waits on */
+  def service: Boolean = !low && sys.env.get("XPC_SERVICE_NAME").exists(_.contains("okay-mlx"))
+
   /** a low-priority gateway before a prompt's chunk: waits while a normal peer generates (at most `maxWaitMs`);
    * the milliseconds waited */
   def yieldToPeer(maxWaitMs: Long = 1500L): Long =
