@@ -292,3 +292,12 @@ need two copies of the same big one.
   the interactive heartbeat untouched (a batch job may still take the room once the gateway is idle 10 min).
   Only at a normal pressure (1): under pressure it would fight a batch job for the same pages (swap both ways).
   Logged when it took over 1 s (`kept warm: N s`): that is how often idle buffers were paged.
+
+## The heap given back
+
+Scala Native's collector never returns a page its heap touched: 3.4 GB held after an agent's hour with the model
+unloaded, 4.8 GB while an 85k prompt was read (2026-12-24). `HeapBack` collects and gives the free blocks' pages back
+every `OKAY_MLX_HEAP_BACK_SECONDS` (30; 0: never) while requests come and once after the last one. `okay_heap.c` does it
+under the block allocator's lock, compiled against the headers of the nativelib that is linked (`build.sbt` unpacks
+them); without the collector's define it does not compile, rather than doing nothing. A lower
+`GC_MAXIMUM_HEAP_SIZE` is not the way: 1 GB crashed on a 20k prompt.

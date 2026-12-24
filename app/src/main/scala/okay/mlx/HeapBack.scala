@@ -17,13 +17,15 @@ object HeapBack:
   def tick(used: Long, running: Boolean): Unit =
     if due(System.nanoTime(), last, used, running, every) then
       last = System.nanoTime() // before the work: a request ending meanwhile is given back the next time
-      val (bytes, took) = now()
-      if took > 500 then
-        System.err.println(f"[Warn] the heap given back (${bytes / 1e9}%.1f GB of free blocks) took $took ms")
+      val (bytes, collected, released) = now()
+      if bytes > 1_000_000_000L || collected + released > 500 then
+        System.err.println(f"[Info] the heap: ${bytes / 1e9}%.1f GB of free blocks given back " +
+          s"(collected in $collected ms, given back in $released ms)")
 
-  /** collected and given back: the bytes of the free blocks and the milliseconds it took */
-  def now(): (Long, Long) =
+  /** collected and given back: the bytes of the free blocks, the milliseconds of the one and of the other */
+  def now(): (Long, Long, Long) =
     val t = System.nanoTime()
     System.gc()
+    val c = System.nanoTime()
     val bytes = HeapPages.release()
-    (bytes, (System.nanoTime() - t) / 1_000_000)
+    (bytes, (c - t) / 1_000_000, (System.nanoTime() - c) / 1_000_000)
