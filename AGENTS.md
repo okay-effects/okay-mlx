@@ -301,3 +301,9 @@ every `OKAY_MLX_HEAP_BACK_SECONDS` (30; 0: never) while requests come and once a
 under the block allocator's lock, compiled against the headers of the nativelib that is linked (`build.sbt` unpacks
 them); without the collector's define it does not compile, rather than doing nothing. A lower
 `GC_MAXIMUM_HEAP_SIZE` is not the way: 1 GB crashed on a 20k prompt.
+Live on Qwen4, requests of 3–4k tokens one after another: 1.0–1.7 GB given back a time, 0.14–0.15 s to collect and
+0.02 s to return; between two times the heap grows again (0.8–2.4 GB seen).
+
+`cache_gb` on Qwen4 (2026-12-24, eight prompts of 3–4k, mixed order): 0.25 against 1 GB holds 0.5–0.9 GB less after a
+request at the same speed (decode 31 and 32 tok/s, within the noise); 0 decodes at 25. The peak in a prefill did not
+change.
