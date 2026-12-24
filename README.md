@@ -162,7 +162,8 @@ for a fifth more than it for ten minutes. (Seen: macOS's pressure said normal wh
 Hot is the last resort: a prompt's prefill reads the mapped experts whole — measured on Qwen3.6-35B, memory tight,
 500 new tokens on 2.7k cached took 8.5 s hot against 0.4 s whole, decode 10 against 110 tok/s.
 
-WHAT MLX KEEPS BEYOND THE WEIGHTS, bounded: its freed buffers at most 1 GB (`OKAY_MLX_CACHE_GB`; MLX's own default
+WHAT MLX KEEPS BEYOND THE WEIGHTS, bounded: its freed buffers at most 1 GB (`"cache_gb"` by
+model in models.json, read at each request, else `OKAY_MLX_CACHE_GB`; MLX's own default
 keeps a long prompt's buffers whole), the prefixes in memory at most 1.5 GB (`OKAY_MLX_PREFIX_GB`; they are on disk
 too, an evicted one comes back from there; 4 GB with `OKAY_MLX_PREFIXES=off`). Unbounded, one 16k prompt on
 Qwen3.6-35B left 23 GB active and 5–7 GB kept on a 38 GB machine with an IDE and a browser: it paged — 208 new tokens

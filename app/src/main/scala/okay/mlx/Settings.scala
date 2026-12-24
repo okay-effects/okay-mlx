@@ -61,6 +61,13 @@ object Settings:
     Seq(name, "*").flatMap(k => settings.flatMap(_.field(k)).flatMap(_.field("drafts"))).headOption.map(_.int)
       .orElse(sys.env.get("OKAY_MLX_DRAFTS").flatMap(_.toIntOption)).getOrElse(2)
 
+  /** MLX'S FREED BUFFERS KEPT FOR REUSE at most, bytes: `"cache_gb"` by model (or `"*"`), else OKAY_MLX_CACHE_GB,
+   * else 1 GB. Read at each request */
+  def cacheBytes(name: String, settings: Option[Json] = read()): Long =
+    Seq(name, "*").flatMap(k => settings.flatMap(_.field(k)).flatMap(_.field("cache_gb")))
+      .collectFirst { case Json.Num(v) if v >= 0 => (v * 1e9).toLong }
+      .getOrElse(Memory.gigabytes("OKAY_MLX_CACHE_GB", 1.0))
+
   /** A PROMPT'S CHUNK at most, tokens, when it is read alone: `"prefill_chunk"` by model (or `"*"`), else
    * OKAY_MLX_PREFILL_CHUNK, else 2048. Read at each request. A bigger one reads the weights fewer times, a smaller one
    * holds less while it runs, taken from the weights' own pages (Qwen4 at 2048: 36 GB at most, at 512: 28.5) */

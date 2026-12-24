@@ -165,7 +165,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
           false
     }
 
-  /** MLX's freed buffers kept for reuse (up to OKAY_MLX_CACHE_GB) given back — the model and its prefixes kept: for
+  /** MLX's freed buffers kept for reuse (up to `Settings.cacheBytes`) given back — the model and its prefixes kept: for
    * a pause with nothing generating. The bytes given back */
   def trim(): Long = mlx {
     val kept = _root_.mlx.Mlx.cacheMemory
@@ -337,6 +337,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     // and a mask over the context: its time grows with both the tokens and the depth), at most `sharedChunk`
     private val aloneChunk = Settings.prefillChunk(name)
     private val chunker = Chunker(MlxBackend.minChunk, aloneChunk)
+    private val keep = Settings.cacheBytes(name)
     // for the bulk lane: when this request began, and whether it is a batch job's (Switching.batch, set by Main)
     private val born = askedAt
     private val batchClass = askedBatch
@@ -357,7 +358,9 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
           // the chunk's own run time, measured inside its task: the wall time of the call includes the steps that ran
           // first (the bulk lane's wait), and read as the chunk's cost it shrank every chunk to the floor. Alone too:
           // at 150k depth a 2048-token chunk is seconds, and a request arriving then waited for all of them
-          val (m, nanos) = mlx.bulk({ val t = System.nanoTime(); val r = session.prefillStep(use); (r, System.nanoTime() - t) },
+          val (m, nanos) = mlx.bulk({
+              _root_.mlx.Mlx.setCacheLimit(keep) // each time: the limit is the process's, another model sets its own
+              val t = System.nanoTime(); val r = session.prefillStep(use); (r, System.nanoTime() - t) },
             math.max(0, session.promptLength - session.prefillAt), born, batchClass)
           more = m
           val ms = math.max(1.0, nanos / 1e6)
@@ -486,7 +489,7 @@ object MlxBackend:
       // what MLX keeps beyond the weights, bounded: its freed buffers (a long prompt's, gigabytes, else kept whole) and
       // the prefixes in memory (on disk too: one evicted comes back from there) — unbounded, a 16k prompt on
       // Qwen3.6-35B left 23 GB active + 5 GB kept on a 38 GB machine: it paged, 0.2 tok/s until restarted
-      _root_.mlx.Mlx.setCacheLimit(Memory.gigabytes("OKAY_MLX_CACHE_GB", 1.0))
+      _root_.mlx.Mlx.setCacheLimit(Settings.cacheBytes(name))
       val prefixes = Peers.share(Memory.gigabytes("OKAY_MLX_PREFIX_GB", if store == null then 4.0 else 1.5))
       val sampling = Settings.of(name, Sampling.of(dir))
       System.err.println(s"[Info] $name samples as $sampling")

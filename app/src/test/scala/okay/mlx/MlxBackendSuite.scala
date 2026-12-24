@@ -150,6 +150,14 @@ class SettingsSuite extends munit.FunSuite:
     assertEquals(Settings.prefillChunk("c/d", Some(j)), 2048)
     assertEquals(Settings.prefillChunk("e/f", Some(j)), 2048)
 
+  test("MLX's kept buffers: by model, else 1 GB; 0 keeps none, nonsense is not used"):
+    val j = okay.effects.json.Json.fromText("""{"a/b": {"cache_gb": 0.25}, "e/f": {"cache_gb": 0},
+      "g/h": {"cache_gb": -1}}""")
+    assertEquals(Settings.cacheBytes("a/b", Some(j)), 250_000_000L)
+    assertEquals(Settings.cacheBytes("c/d", Some(j)), 1_000_000_000L)
+    assertEquals(Settings.cacheBytes("e/f", Some(j)), 0L)
+    assertEquals(Settings.cacheBytes("g/h", Some(j)), 1_000_000_000L)
+
   test("guesses: by model, else 6"):
     val j = okay.effects.json.Json.fromText("""{"a/b": {"guesses": 0}}""")
     assertEquals(Settings.guesses("a/b", Some(j)), 0)
