@@ -36,14 +36,15 @@ final class Inside private (on: Llm.Backend, client: Option[String], batch: java
       finally g.close()
     }
 
-  /** a reply that can only be of one of these types */
+  /** a reply that can only be of one of these types; `temperature` over 0 for one asked anew, when the likeliest was no
+   * good */
   def typed(messages: Vector[Json], max: Int, model: Option[String], shape: List[Ty],
-      until: Option[Long] = None): (String, Int) =
+      until: Option[Long] = None, temperature: Double = 0): (String, Int) =
     val format = shape match
       case Nil => None
       case List(Ty.Enum(options)) => Some(Inside.grammar("options", options.mkString(",")))
       case types => Some(Inside.grammar("schema", TyJson.kind(types)))
-    ask(messages, max, model, format, until = until)
+    ask(messages, max, model, format, Sampling(temperature = Some(temperature)), until)
 
   /** the loop on a task of one of `classes`, for `seconds` at most: past them it asks nothing more, and what it is
    * asking then is stopped */
