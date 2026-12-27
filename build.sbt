@@ -14,6 +14,7 @@ ThisBuild / resolvers ++= Seq(Resolver.defaultLocal, "mlx-scala" at "https://ser
   "okay-datalog" at "https://okay-effects.github.io/okay-datalog/maven",
   "okay-frames" at "https://okay-effects.github.io/okay-frames/maven",
   "okay-mcp" at "https://okay-effects.github.io/okay-mcp/maven",
+  "okay-proof" at "https://okay-effects.github.io/okay-proof/maven",
   "okay-scala" at "https://okay-effects.github.io/okay-scala/maven",
   "okay-simple" at "https://okay-effects.github.io/okay-simple/maven")
 ThisBuild / licenses := List("Apache-2.0" -> url("https://www.apache.org/licenses/LICENSE-2.0.txt"))
