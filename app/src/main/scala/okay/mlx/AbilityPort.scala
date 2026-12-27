@@ -2,7 +2,7 @@ package okay.mlx
 
 import okay.effects.json.Json
 import okay.llm.{Abled, Ask, Llm, Own, ToolCall}
-import weft.abilities.{Abilities, Seen, Tool, Usage}
+import weft.abilities.{Abilities, Proved, Seen, Tool, Usage}
 import weft.organs.door.{Door, Models}
 
 import java.nio.file.Path
@@ -14,10 +14,12 @@ import java.nio.file.Path
  * `plain/<model>` is the model as it is, OKAY_MLX_ABLE=0 leaves only the prefix.
  *
  * `on` answers; `readers` read (the options weighed by their logits) and write for the abilities, by the model's plain
- * name; `reply` writes a text of a type; `loop` solves a task of a few classes. All are made on the thread of the
+ * name; `reply` writes a text of a type; `loop` solves a task of a few classes; `proved` a task of conditions, every
+ * step proved. All are made on the thread of the
  * request they serve, and ask in its name (`Inside`). `root`: the folder of what was taught and how it is used. */
 final class AbilityPort(on: Llm.Backend, readers: String => Models, reply: String => Abilities.Typed,
-    loop: String => (String, List[String]) => Json, agents: Boolean = true, val root: Path = Door.root)
+    loop: String => (String, List[String]) => Json, agents: Boolean = true, val root: Path = Door.root,
+    proved: String => Option[Proved] = _ => None)
     extends Llm.Backend:
   import AbilityPort.*
 
@@ -64,7 +66,8 @@ final class AbilityPort(on: Llm.Backend, readers: String => Models, reply: Strin
     Abilities(root, readers(model), loop(model), reply(model), said => System.err.println(s"[Info] abilities: $said"),
       // a count that cannot be kept is no reason to lose the answer
       used => try usage.add(used.copy(client = client))
-        catch case e: java.io.IOException => System.err.println(s"[Warn] abilities: a use is not counted: $e"))
+        catch case e: java.io.IOException => System.err.println(s"[Warn] abilities: a use is not counted: $e"),
+      proved = proved(model))
 
   /** every calculator with its state and its uses, for the panel and okay-remote (`GET /admin/calculators`) */
   def calculators: Json = of(on.name).overview(usage.all)
@@ -102,7 +105,13 @@ object AbilityPort:
   /** the gateway's own models, asked in this process */
   def of(on: Switching): AbilityPort =
     AbilityPort(on, OrganPort.models(on, _), typed(on, _), Inside.of(on).loop(_),
-      !sys.env.get("OKAY_MLX_ABLE").contains("0"))
+      !sys.env.get("OKAY_MLX_ABLE").contains("0"), proved = m => Some(proof(on, m)))
+
+  /** the solver of tasks of conditions: it reads by the same model, and stops when the client is gone */
+  private def proof(on: Llm.Backend, model: String): Proved =
+    val inside = Inside.of(on)
+    Proved((system, user, ty, temperature) => inside.typed(Vector(Inside.message("system", system),
+      Inside.message("user", user)), 1500, Some(model), List(ty), temperature = temperature)._1, () => inside.stop())
 
   /** a reply under the grammar of its type: what comes before it is read once and kept, and it is decoded beside other
    * requests; `Models.score` reads it all again each time and holds the model alone */

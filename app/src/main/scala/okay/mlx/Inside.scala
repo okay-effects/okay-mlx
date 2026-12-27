@@ -15,11 +15,15 @@ import java.util.concurrent.CancellationException
 final class Inside private (on: Llm.Backend, client: Option[String], batch: java.lang.Boolean | Null,
     token: Switching.Token | Null):
 
+  /** throws once nobody waits for this request, for work done between the questions */
+  def stop(): Unit =
+    if token != null && token.nn.cancelled then throw new CancellationException("the client is gone")
+
   /** the reply, its reasoning cut, and the tokens it cost. `until` (nanoTime): it is stopped there */
   def ask(messages: Vector[Json], max: Int, model: Option[String], format: Option[Json] = None,
       sampling: Sampling = Sampling(temperature = Some(0)), until: Option[Long] = None): (String, Int) =
     def stopped(): Unit =
-      if token != null && token.nn.cancelled then throw new CancellationException("the client is gone")
+      stop()
       if until.exists(_ - System.nanoTime() < 0) then throw new CancellationException("out of time")
     named {
       stopped()
