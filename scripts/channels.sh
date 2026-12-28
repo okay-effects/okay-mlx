@@ -4,7 +4,9 @@
 #
 #   channels.sh setup      once: adopt the installed binary as the first stable version, make the service run from
 #                          channels/stable, add the next service (8091, small model, unloads when idle)
-#   channels.sh build      build from the sources, store as a new version, point next at it, restart next, check
+#   channels.sh build      build from the sources, store as a new version, point next at it, restart next, check.
+#                          On the PUBLISHED mlx-scala, okay-llm and okay-weft, fetched anew: a publishLocal of the same
+#                          version, or an older copy in the cache, does not get in. LOCAL=1: with what is on this machine
 #   channels.sh promote    stable := next's version (the old one kept as previous), restart stable, check;
 #                          if the new stable does not answer, the old one is put back at once;
 #                          refused when next is older than stable (FORCE=1: promoted all the same)
@@ -34,6 +36,13 @@ die() { echo "channels: $*" >&2; exit 1; }
 target() { [ -L "$C/$1" ] && basename "$(readlink "$C/$1")" || echo "-"; }
 point() { mkdir -p "$C"; ln -sfn "../versions/$2" "$C/$1"; }   # point <channel> <id>
 
+# the log of a service grown over 50 MB is packed beside it (.<time>.gz) and begun anew: launchd holds the file open
+trim_log() {
+  local log; log="$($PB -c "Print :StandardErrorPath" "$PLIST_DIR/$1.plist" 2>/dev/null)" || return 0
+  [ -f "$log" ] && [ "$(stat -f %z "$log")" -gt 50000000 ] || return 0
+  gzip -c "$log" > "$log.$(date +%Y%m%d-%H%M%S).gz" && : > "$log"
+}
+
 health() {   # health <port> [seconds]
   for _ in $(seq 1 "${2:-40}"); do curl -sf -m 2 "http://127.0.0.1:$1/health" >/dev/null && return 0; sleep 1; done
   return 1
@@ -41,6 +50,7 @@ health() {   # health <port> [seconds]
 # restart <label>. AbandonProcessGroup: launchd leaves the processes the service started (the forked model gateways of
 # /admin/spawn) running when the service restarts — a promotion does not kill the children, the next gateway adopts them
 restart() {
+  trim_log "$1"
   local pl="$PLIST_DIR/$1.plist"
   if [ -f "$pl" ] && ! $PB -c "Print :AbandonProcessGroup" "$pl" >/dev/null 2>&1; then
     $PB -c "Add :AbandonProcessGroup bool true" "$pl"
@@ -116,7 +126,13 @@ build() {
   export MLX_SCALA_LIB="${MLX_SCALA_LIB:-$ROOT/../mlx-scala/native-lib/out/lib}"
   # a big model in memory and the native build page each other: the NEXT one is small, so only it is unloaded
   curl -s -m 60 -X POST "http://127.0.0.1:$PORT_NEXT/admin/unload" -d '{"force":false}' >/dev/null || true
-  (cd "$ROOT" && sbt -batch "appNative/nativeLink")
+  local sbt=(sbt -batch)
+  if [ -z "${LOCAL:-}${MLX_SCALA_VERSION:-}${OKAY_LLM_VERSION:-}${WEFT_ABILITIES_VERSION:-}" ]; then
+    # their versions do not change when they are published again: no local ones, and no copy kept of them
+    rm -rf "$HOME_DIR"/build/cache/https/{sergey-scherbina,okay-effects}.github.io
+    sbt=(env "COURSIER_CACHE=$HOME_DIR/build/cache" sbt -batch "-Dsbt.ivy.home=$HOME_DIR/build/ivy")
+  fi
+  (cd "$ROOT" && "${sbt[@]}" "appNative/nativeLink")
   # the native weft (OKAY_MLX_WEFT_PROC=1 runs it as a child) is relinked with it, so it never goes stale: incremental, quick when unchanged
   if [ -x "$ROOT/../okay-weft/run/.native/target/scala-3.3.8/okay-weft-run" ]; then
     (cd "$ROOT/../okay-weft" && sbt -batch "appNative/nativeLink") || echo "channels: the native weft did not relink (kept as it was)" >&2

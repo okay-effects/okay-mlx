@@ -281,6 +281,14 @@ need two copies of the same big one.
   Qwen4's vocabulary (`JUMP_BENCH=<tokenizer.json>`, JumpBench). The text differs from a run without the jump at
   temperature 0 (the forced text is tokenized canonically, not as the model would split it) and stays valid.
 
+## Several at once, measured (2026-12-28)
+- Qwen4 on an idle 36 GB machine, short prompts, all writing, twice in turned order: 70, 95, 121, 140 tok/s in total for
+  1, 2, 3, 4 requests. The 26-30 each of three seen in real work the same day is prompts being read beside (the share)
+  and longer contexts, not the batch.
+- `channels.sh build` builds on the PUBLISHED mlx-scala, okay-llm, okay-weft fetched anew (`~/.okay-mlx/build`): the
+  local 0.1.0 of mlx-scala was a day older than the published 0.1.0. `LOCAL=1`: with what is on this machine.
+- The log's lines begin with their local time (`Stamped`); a log over 50 MB is packed beside itself at a restart.
+
 ## JSON schemas (2026-12-28)
 - `response_format: json_schema | json_object` holds the answer (`JsonSchema` → `PlanPort`; before, it was ignored in
   silence). Fields in the schema's order, optional ones may be left out; an object that names its fields has no others

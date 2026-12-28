@@ -89,6 +89,16 @@ class GatewaySuite extends munit.FunSuite:
     assertNotEquals(Switching.requestKey("opencode", a.copy(maxTokens = a.maxTokens + 1)), key)
     assertNotEquals(Switching.requestKey("claude-cli", a), key)
 
+  test("the log's lines begin with their time, a line of several threads is never cut"):
+    val out = java.io.ByteArrayOutputStream()
+    val log = Stamped(java.io.PrintStream(out, true, "UTF-8"))
+    val ts = Vector.tabulate(4)(i => Thread(() => (0 until 50).foreach(_ => log.println(s"[Info] ${s"$i" * 40} ш"))))
+    ts.foreach(_.start()); ts.foreach(_.join())
+    val lines = out.toString("UTF-8").linesIterator.toVector
+    assertEquals(lines.size, 200)
+    val whole = """[A-Z][a-z]{2} \d\d \d\d:\d\d:\d\d \[Info\] (\d)\1{39} ш""".r
+    lines.foreach(l => assert(whole.matches(l), l))
+
   test("once: a body runs once, whichever thread gets there first"):
     val once = MlxBackend.Once()
     val runs = java.util.concurrent.atomic.AtomicInteger(0)

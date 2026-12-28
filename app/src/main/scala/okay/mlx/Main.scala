@@ -14,6 +14,14 @@ import mlx.llm.Models
  * first, a request naming another (its `model`) loading that one in its place */
 @main def okayMlx(args: String*): Unit = if !TaughtCommand.run(args.toList) then serveOrAsk(args)
 
+/** the gateway's log: each line begins with its local time and is written whole */
+private[mlx] final class Stamped(to: java.io.PrintStream) extends java.io.PrintStream(to, true):
+  override def println(line: String | Null): Unit =
+    // Date's own text, `Mon Dec 28 10:05:03 CET 2026`: the local time without a time zone database on Native
+    val bytes = s"${java.util.Date().toString.substring(4, 19)} $line\n".getBytes("UTF-8")
+    to.synchronized { to.write(bytes, 0, bytes.length); to.flush() }
+  override def println(x: Any | Null): Unit = println(String.valueOf(x))
+
 private def serveOrAsk(args: Seq[String]): Unit =
   val repo = sys.env.getOrElse("MLX_MODEL", "mlx-community/Qwen3.5-4B-MLX-4bit")
   val platform = if System.getProperty("java.vm.name", "").contains("Scala Native") then "native" else "jvm"
@@ -41,6 +49,7 @@ private def serveOrAsk(args: Seq[String]): Unit =
       go(Programs.ask[App]("Say hello.", 8))     // warm-up: the kernels compiled
       go(Programs.bench[App](s"okay-mlx-$platform", text, Seq(400, 16000, 32000), runs, 256))
     case "serve" :: rest =>
+      System.setErr(Stamped(System.err))
       Weft.models   // asked now (the JVM takes seconds): the list of /v1/models has the weft/ models at the first look
       val port = rest.headOption.flatMap(_.toIntOption).getOrElse(8090)
       val able = AbilityPort.of(switching)   // `able/<model>`: any model with abilities
