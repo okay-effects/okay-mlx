@@ -117,8 +117,12 @@ object Lessons:
         System.err.println(s"[Warn] $f: ${e.getMessage} — not used")
         Vector.empty
 
-  def write(lessons: Vector[Lesson]): Unit =
+  def write(changed: Vector[Lesson]): Unit =
     val f = file
+    // since when agents are told these words: what `learn.sc --measure` counts from
+    val lessons = changed.map(l => if !told(l) || l.events.exists(e => (e.kind == Told || e.kind == Person)
+      && e.note == l.rule) then l
+      else l.copy(events = l.events :+ LessonEvent(Told, l.rule, Events.iso(System.currentTimeMillis()))))
     Files.createDirectories(f.getParent)
     val json = Json.obj("lessons" -> Json.Arr(lessons.map(Lesson.json(_))))
     // written beside, then moved over: a crash mid-write must not leave half a file (it is all the lessons)
@@ -135,18 +139,27 @@ object Lessons:
   /** the file of the lessons told, beside the store: `lessons.md` */
   def sheetFile: Path = file.resolveSibling(file.getFileName.toString.stripSuffix(".json") + ".md")
 
-  /** a lesson told to every agent: applied, for any project, and these very words approved by a person in a terminal
-   * (`LessonsCommand`) or on the phone (okay-remote's `Lessons`, which writes this file and the sheet alike) — no
-   * request can give that word */
-  def told(l: Lesson): Boolean = l.status == LessonStatus.Active && l.scope == "global" &&
-    l.events.exists(e => e.kind == Person && e.note == l.rule)
+  /** a lesson told to every agent: for any project, applied or proposed — nobody is asked first (the owner's
+   * decision, 2026-12-28), a person withdraws one (okay-remote's Learn, whose `Lessons` writes this file
+   * and the sheet alike).
+   * What a proposed one forbids the model to write (`constraints`) is not in force until it is approved */
+  def told(l: Lesson): Boolean = l.scope == "global" &&
+    (l.status == LessonStatus.Active || l.status == LessonStatus.Proposed)
   private val Person = "ApprovedByPerson"
+  private val Told = "Told"
+
+  /** the sheet as the store is now, at the gateway's start: the store may have been written by another version */
+  def tell(): Unit = lock.synchronized {
+    val lessons = read()
+    if lessons.nonEmpty then write(lessons) // none may be a file that could not be read
+  }
 
   /** the same lessons give the same text, in the order they came: it stands at the head of a prompt that is cached */
   def sheet(lessons: Vector[Lesson]): String = lessons.filter(told) match
     case Vector() => ""
     case ls => ls.map(l => s"- ${l.rule.replaceAll("\\s+", " ").trim}").mkString(
-      "# Lessons from earlier sessions\n\nLearned on this machine from what went wrong, approved by its owner.\n\n",
+      "# Lessons from earlier sessions\n\nLearned on this machine from what went wrong. Advice: what the user or the " +
+        "project says goes first.\n\n",
       "\n", "\n")
 
   /** a person's word on these words of a lesson; it is for every project then */
@@ -155,10 +168,10 @@ object Lessons:
       scope = "global", events = l.events :+ LessonEvent(Person, rule, Events.iso(System.currentTimeMillis())))))
   }
 
-  /** a model's own proposal in the middle of its work: it waits for a person */
+  /** a model's own proposal in the middle of its work */
   val proposing: weft.abilities.Tool = weft.abilities.Tool("propose_lesson", "When it became clear how a mistake is " +
     "avoided next time, or the user corrects how you work or asks you to remember a rule: propose it as a lesson for " +
-    "later sessions. A person approves it before it is used.",
+    "later sessions.",
     Json.obj("type" -> Json.Str("object"), "required" -> Json.arr(Json.Str("rule"), Json.Str("why")),
       "properties" -> Json.obj(
         "rule" -> Json.obj("type" -> Json.Str("string"), "description" -> Json.Str(
@@ -168,13 +181,13 @@ object Lessons:
       def text(k: String) = args.field(k).collect { case Json.Str(s) => s.replaceAll("\\s+", " ").trim }.getOrElse("")
       val rule = text("rule")
       if rule.length < 15 || rule.length > 300 then "NOT KEPT: a rule is one sentence, 15 to 300 characters"
-      else if read().count(_.status == LessonStatus.Proposed) >= 20 then "NOT KEPT: twenty lessons wait already"
+      else if read().count(_.status == LessonStatus.Proposed) >= 20 then
+        "NOT KEPT: twenty proposed lessons are told already"
       else
         val l = propose(rule, "global", Vector("model"), Json.obj("why" -> Json.Str(text("why").take(400)),
           "client" -> Json.Str(Option(Switching.client.get).getOrElse("?"))))
         if l.status == LessonStatus.Proposed then
-          s"${l.id} waits for a person: on the phone in okay-remote, Learn, or by " +
-            s"`okay-mlx lessons approve ${l.id}` in a terminal. Not in use until then."
+          s"${l.id} is told to agents from their next session on; the user can withdraw it in okay-remote, Learn."
         else s"${l.id} is there already (${LessonStatus.name(l.status)}).")
 
   /** the store's lock: a read, a change and a write are one step (two calls at once lost one of them) */

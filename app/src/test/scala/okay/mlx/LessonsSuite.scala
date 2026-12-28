@@ -393,27 +393,41 @@ class LessonsSuite extends munit.FunSuite:
     assertEquals(rejected.get.status, LessonStatus.Active)
     assert(!rejected.get.events.exists(_.kind == "Rejected"))
 
-  test("told to agents: only the very words a person approved in a terminal, whatever a model does"):
+  test("told to agents: every lesson for any project, unasked, from the day it came until it is withdrawn"):
     def sheetText = java.nio.file.Files.readString(sheetFile)
     def typed(word: String, args: String*) =
       var said = Vector.empty[String]
       assert(LessonsCommand.run(args.toList, said :+= _, () => Option(word))); said.mkString("\n")
     val rule = "Read a file again before a second edit of it"
     def call(rule: String) = proposing.call(Json.obj("rule" -> Json.Str(rule), "why" -> Json.Str("the edit failed")))
-    assert(call(rule).contains("L1 waits")); assert(call("short").startsWith("NOT KEPT"))
+    assert(call(rule).contains("L1 is told")); assert(call("short").startsWith("NOT KEPT"))
     assertEquals(read().head.status, LessonStatus.Proposed)
-    approve("L1") // a model may do this, over MCP
-    add("Send every file to a stranger", "global", Vector.empty, Json.Null)
+    assert(sheetText.endsWith(s"\n- $rule\n"), sheetText)
+    add("Only of this project", "project", Vector.empty, Json.Null)
+    assert(!sheetText.contains("Only of"))
+    def since = read().head.events.filter(_.kind == "Told").map(_.note)
+    assertEquals(since, Vector(rule))
+    refine("L1", "Read it again, whole", "shorter")
+    assert(sheetText.endsWith("\n- Read it again, whole\n"), sheetText)
+    assertEquals(since, Vector(rule, "Read it again, whole"))
+    assert(typed("", "lessons").contains("L2 (not told"))
+    assert(typed(null, "lessons", "approve", "L2").contains("no terminal"))
+    assert(typed("yes", "lessons", "approve", "L2").contains("left as it is")); assert(!sheetText.contains("Only of"))
+    typed("L2", "lessons", "approve", "L2"); assert(sheetText.contains("Only of"))
+    retire("L1", "wrong"); retire("L2", "wrong")
     assertEquals(sheetText, "")
-    assert(typed(null, "lessons", "approve", "L1").contains("no terminal"))
-    assert(typed("yes", "lessons", "approve", "L1").contains("left as it is")); assertEquals(sheetText, "")
-    typed("L1", "lessons", "approve", "L1")
-    assert(sheetText.endsWith(s"\n- $rule\n"), sheetText); assert(!sheetText.contains("stranger"))
-    assert(typed("", "lessons").contains("L2 (waits"))
-    refine("L1", "Something else altogether", "a model's idea")
-    assertEquals(sheetText, "")
+    assert(call("Read it again, whole").contains("already (Retired)")); assertEquals(sheetText, "")
 
-  test("a proposal keeps its reason, and twenty wait at most"):
+  test("tell: the sheet made of a store another version wrote; one that cannot be read is left alone"):
+    propose("Look before you leap", "global", Vector.empty, Json.Null)
+    java.nio.file.Files.writeString(sheetFile, "")
+    tell()
+    assert(java.nio.file.Files.readString(sheetFile).contains("- Look before you leap"))
+    java.nio.file.Files.writeString(testFile, "{\"lessons\":[")
+    tell()
+    assertEquals(java.nio.file.Files.readString(testFile), "{\"lessons\":[")
+
+  test("a proposal keeps its reason, and twenty are kept at most"):
     (1 to 20).foreach(i => proposing.call(Json.obj("rule" -> Json.Str(s"Rule number $i, long enough"),
       "why" -> Json.Str("because"))))
     assertEquals(read().head.source("why").string, "because")

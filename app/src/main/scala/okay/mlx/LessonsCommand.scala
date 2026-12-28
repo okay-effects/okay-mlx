@@ -1,9 +1,8 @@
 package okay.mlx
 
-/** A PERSON'S WORD ON A LESSON, in a terminal: `lessons` lists what models are told and what waits, `lessons approve
- * <id>` shows one and asks for its id typed again. Only what was approved here stands in `lessons.md`, the text an
- * agent reads at the start of every session: any model may propose a lesson or add one to the store (over MCP), and
- * what moved it to may be a page of the web. A rule worded anew is approved anew */
+/** A PERSON'S WORD ON A LESSON, in a terminal: `lessons` lists what agents are told (`Lessons.told`: all that are
+ * for any project, nobody asked) and what they are not, `lessons approve <id>` shows one of the others, or a proposed
+ * one with constraints, and asks for its id typed again: it is applied, in every project, then */
 object LessonsCommand:
   import Lessons.*
 
@@ -14,11 +13,10 @@ object LessonsCommand:
       val (told, rest) = all.filter(l => l.status == LessonStatus.Active || l.status == LessonStatus.Proposed)
         .partition(Lessons.told)
       told.foreach(l => say(s"${l.id} (told to agents)\n  ${l.rule}"))
-      rest.foreach(l => say(s"${l.id} (waits: okay-mlx lessons approve ${l.id})\n  ${l.rule}"))
-      if rest.isEmpty then say("Nothing waits for a person.")
+      rest.foreach(l => say(s"${l.id} (not told: okay-mlx lessons approve ${l.id})\n  ${l.rule}"))
       true
     case "lessons" :: "approve" :: id :: Nil =>
-      Lessons.read().find(l => l.id == id && !Lessons.told(l) &&
+      Lessons.read().find(l => l.id == id && (!Lessons.told(l) || l.status == LessonStatus.Proposed) &&
         (l.status == LessonStatus.Active || l.status == LessonStatus.Proposed)) match
         case None => say(s"no lesson waits under $id")
         case Some(l) =>
