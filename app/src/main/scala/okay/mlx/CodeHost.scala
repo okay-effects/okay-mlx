@@ -12,6 +12,8 @@ trait CodeHost extends AutoCloseable:
   def changed: Either[String, Vector[String]]
   /** the answers to a goal over symdex's index, each its names and values */
   def query(goal: String): Either[String, Vector[Map[String, String]]]
+  /** a file that is there now, not one deleted */
+  def exists(file: String): Boolean
   /** the sources edited since they were compiled, by their time: a file written again as it was counts too */
   def edited: Either[String, Vector[String]]
   /** the last commit and all that differs from it, as one word */
@@ -34,7 +36,10 @@ final class LocalCode(root: Path) extends CodeHost:
     for
       tracked <- git("diff", "--name-only", "--no-renames", "--relative", "-z", "HEAD")
       fresh <- git("ls-files", "--others", "--exclude-standard", "-z")
-    yield (tracked ++ fresh).distinct.sorted
+    // symdex's own files, where no .gitignore speaks of them
+    yield (tracked ++ fresh).filterNot(_.startsWith(".symdex/")).distinct.sorted
+
+  def exists(file: String): Boolean = Files.exists(root.resolve(file))
 
   def query(goal: String): Either[String, Vector[Map[String, String]]] =
     for

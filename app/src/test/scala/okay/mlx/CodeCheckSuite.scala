@@ -14,6 +14,7 @@ class CodeCheckSuite extends munit.FunSuite:
     var ran = Vector.empty[String]
     def changed = Right(files)
     def edited = Right(Vector.empty)
+    def exists(file: String) = !file.contains("gone")
     var now = "one"
     def state = Right(now)
     def query(goal: String) =
@@ -74,6 +75,13 @@ class CodeCheckSuite extends munit.FunSuite:
     val none = check(commands.copy(skip = Vector("p.ASuite", "p.BSuite")), h)
     assert(none.text.startsWith("COMPILES, NOT TESTED") && none.text.contains("p.ASuite, p.BSuite"), none.text)
     assertEquals(h.ran.last, "compile")
+
+  test("a source the index has nothing of: not known, and not \"no test\"; a deleted one is no such source"):
+    def of(file: String) = check(commands, Fake(Vector(file), Map(s"""defined_in(S, "$file")""" -> Vector()),
+      Map("compile" -> (0, "")))).text
+    assert(of("src/main/B.scala").startsWith("NOT CHECKED"), of("src/main/B.scala"))
+    assert(of("src/main/gone.scala").startsWith("COMPILES, NOT TESTED"), of("src/main/gone.scala"))
+    assert(of("README.md").startsWith("COMPILES, NOT TESTED"), of("README.md"))
 
   test("a suite that changed is run itself"):
     val s = "src/test/ASuite.scala"

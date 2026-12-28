@@ -94,7 +94,11 @@ object CodeCheck:
     verdict.fold(Verdict.Unknown(_), identity)
 
   private def tested(commands: Commands, host: CodeHost, chosen: Chosen): Either[String, Verdict] =
-    if chosen.tests.isEmpty then Right(Verdict.Untested(chosen))
+    // a source the index should hold and does not: that no test comes to it was not found out
+    val lost = chosen.unknown.filter(f => f.endsWith(".scala") && host.exists(f))
+    if chosen.tests.isEmpty && lost.nonEmpty then
+      Left(s"it compiles, but the index has nothing of ${lost.mkString(", ")}: which tests reach it is not known")
+    else if chosen.tests.isEmpty then Right(Verdict.Untested(chosen))
     else host.run(commands.test.map(_.replace("{tests}", chosen.tests.mkString(" "))), commands.seconds).flatMap {
       (code, out) =>
         // asked for a class that is none, sbt says success: what ran is what is seen to have run
