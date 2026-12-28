@@ -81,9 +81,12 @@ object PlanPort:
    * caller's tokenizer lock) turns jump-forward on */
   def apply(tokenizer: Tokenizer, stops: Set[Int], name: String, kind: String = "",
       encode: Option[String => Array[Int]] = None): Option[PlanPort] =
+    start(name, kind).map(of(tokenizer, stops, _, encode))
+
+  /** the port of a grammar at `mode` */
+  def of(tokenizer: Tokenizer, stops: Set[Int], mode: GrammarMode, encode: Option[String => Array[Int]]): PlanPort =
     val text = (t: Int) => tokenizer.decode(Vector(t))
-    start(name, kind).map(m =>
-      new PlanPort(text, tokenizer.size, stops, m, Some(trieOf(tokenizer, stops, text)), encode))
+    new PlanPort(text, tokenizer.size, stops, mode, Some(trieOf(tokenizer, stops, text)), encode)
 
   /** the trie of a tokenizer, built ONCE (150k decodes: seconds and tens of MB — a port a request, ten requests a second
    * each built its own, and a batch of ten spent its time there: 0.4 tok/s); read-only after, so shared by every request */

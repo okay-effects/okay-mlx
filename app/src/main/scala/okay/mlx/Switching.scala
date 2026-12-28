@@ -273,7 +273,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           if running.size > 1 then running.foreach(_.crowded = true)
         (g, r)
       case None =>
-        val key = Switching.sessionKey(client, ask)
+        val key = Switching.requestKey(client, ask)
         // A LIGHT REQUEST FOR ANOTHER MODEL that cannot be a guest (a title, a summary an agent asks of a small model)
         // is served by the model there, when it was used lately: a switch is a reload and the conversation's prefixes
         // out of memory (236 loads of a 4B beside Qwen4 in a week, 0 guests); a heavy one is a real choice of model
@@ -335,16 +335,18 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
    * logged. Called holding the lock: `wait` gives it up, a released generation wakes this one. */
   private def awaitRoom(client: String, key: String, model: MlxBackend, heavy: Boolean): Unit =
     if heavy then
-      // the same agent session asking again (its client timed out and retried) means the older request is abandoned:
-      // one still waiting is dropped, one still prefilling stopped — else the retries queue behind their own ghosts
-      // (a request waits 300 s for a ghost, its own client gone by then, and a ghost's prefill runs for minutes)
+      // the same request asked again (its client timed out and retried) means the older one is abandoned: one still
+      // waiting is dropped, one still prefilling stopped — else the retries queue behind their own ghosts (a request
+      // waits 300 s for a ghost, its own client gone by then, and a ghost's prefill runs for minutes). Not the other
+      // answers of this very request (`n`): they have its token
+      val mine = Switching.token.get
       heavyWaiters.filter(_.key == key).foreach { w =>
-        System.err.println(s"[Info] $client: a request of the same session waiting is dropped (asked again)")
+        System.err.println(s"[Info] $client: the same request, waiting, is dropped (asked again)")
         w.superseded = true
         Metrics.dropped.incrementAndGet()
       }
-      running.filter(r => r.key == key && !r.onGuest).foreach { r =>
-        System.err.println(s"[Info] $client: a generation of the same session is stopped (asked again)")
+      running.filter(r => r.key == key && !r.onGuest && (mine == null || (r.token ne mine))).foreach { r =>
+        System.err.println(s"[Info] $client: the same request, running, is stopped (asked again)")
         Metrics.cancelled.incrementAndGet()
         r.cancel()
       }
@@ -358,7 +360,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       try
         while ticket.superseded || controlOf(client).paused || !nextWaiter.exists(_ eq ticket) || blocked do
           if ticket.superseded then
-            throw new java.util.concurrent.CancellationException("asked again by the same session")
+            throw new java.util.concurrent.CancellationException("asked again by the same client")
           if Option(Switching.token.get).exists(_.cancelled) then
             Metrics.dropped.incrementAndGet()
             throw new java.util.concurrent.CancellationException("the client is gone")
@@ -696,6 +698,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   private final class Running(val model: String, val client: String, val onGuest: Boolean = false,
       val heavy: Boolean = false, val key: String = ""):
     val started: Long = System.nanoTime()
+    val token: Switching.Token | Null = Switching.token.get
     @volatile var tokens = 0
     @volatile var prompt = -1
     @volatile var cached = 0
@@ -777,12 +780,20 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
 object Switching:
   /** a request's session, as far as a gateway can tell: its client and the head of its conversation (the system prompt
    * and the first message: an agent resends them, and no other session of the agent has the same) */
-  def sessionKey(client: String, ask: Ask): String =
+  def sessionKey(client: String, ask: Ask): String = keyOf(client, ask.messages.take(2).map(_.toString))
+
+  /** THE SAME REQUEST ASKED AGAIN (a client that timed out and retries): the client and ALL it asks. By the session's
+   * head alone two agents begun with one task, or an agent and its parallel step, stopped each other; a client that
+   * went away is seen by its connection (`Server.watched`), whatever it asks next */
+  def requestKey(client: String, ask: Ask): String = keyOf(client, ask.messages.map(_.toString) :+
+    ask.copy(messages = Vector.empty[okay.effects.json.Json]).toString)
+
+  private def keyOf(client: String, parts: Vector[String]): String =
     // the WHOLE head, by its SHA-256: a collision would cancel a live generation of another session — a 32-bit hash
     // could collide, and the first 4000 characters did (two opencode sessions' system prompts differ further in:
     // the working directory, the date, the tools)
     val sha = _root_.mlx.Sha256()
-    sha.update(ask.messages.take(2).map(_.toString).mkString("\u0000").getBytes("UTF-8"))
+    sha.update(parts.mkString("\u0000").getBytes("UTF-8"))
     s"$client:${sha.digest().map(b => f"${b & 0xff}%02x").mkString}"
 
   /** OKAY_MLX_GUESTS=0: a request for another model always takes the place of the one loaded (no guest beside it) */

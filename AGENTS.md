@@ -86,8 +86,9 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
   Disk budget per model `OKAY_MLX_PREFIX_DISK_GB` (12). A lookup already read the store: unload + load → 17k tokens
   cached again, 1.3 s instead of 72 s (Qwen4, 2026-12-08). A prefix must be SHORTER than the prompt (an agent's next turn
   is; the very same request is not).
-- `Switching.sessionKey` (client + the first two messages): a heavy request asking again for its session drops the
-  waiting one and stops (`MlxBackend.Cancellable`) the generation still prefilling — no ghosts.
+- `Switching.requestKey` (client + ALL the request; the session's head alone until 2026-12-28, when parallel agents begun
+  alike stopped each other): a heavy request asked again drops the waiting one and stops (`MlxBackend.Cancellable`) the
+  generation still prefilling — no ghosts. A client that went away is seen by its connection (`Server.watched`).
 
 ## The ladder of hot experts (2026-12-07/08)
 
@@ -279,6 +280,14 @@ need two copies of the same big one.
   `OKAY_MLX_JUMP=0` off. Measured: Qwen3-4B plan grammar 57–77 → 114–128 tok/s; `forced` 0.1–0.4 ms a step on
   Qwen4's vocabulary (`JUMP_BENCH=<tokenizer.json>`, JumpBench). The text differs from a run without the jump at
   temperature 0 (the forced text is tokenized canonically, not as the model would split it) and stays valid.
+
+## JSON schemas (2026-12-28)
+- `response_format: json_schema | json_object` holds the answer (`JsonSchema` → `PlanPort`; before, it was ignored in
+  silence). Fields in the schema's order, optional ones may be left out; an object that names its fields has no others
+  unless `additionalProperties` says so. After the thinking (`Thinking`), when the model thinks; with tools, a tool
+  call may come instead. `pattern`, `format`, `minimum`... are not held to (logged); a shape it cannot read (`not`,
+  `patternProperties`, `prefixItems`, a `$ref` outside) and a `weft/` model get HTTP 400 with the reason, before a
+  model loads. Only on /v1/chat/completions: okay-llm drops the Responses API's `text.format`.
 
 ## The wired limit measured (2026-12-21)
 - Qwen4 on the 36 GB machine with ~12 GB of other apps: at `OKAY_MLX_WIRED_LIMIT=0` the gateway's own GPU buffers

@@ -254,3 +254,23 @@ under the lock.
 and its sessions differ further in (working directory, date, tools), so two sessions shared a key — and a heavy request
 "asking again for its session" stops the other's waiting request and prefill. The test was left red in the main
 checkout (Dec 11). FIX 2026-12-22 (f610b76): the key is the client and the SHA-256 of the whole head.
+
+## json-schema-ignored — `response_format: json_schema` and `json_object` were ignored in silence
+<!-- status: fixed
+     lane: gateway
+     area: decoding
+     gate: app/src/test/scala/okay/mlx/JsonSchemaSuite.scala -->
+
+The request was answered 200 with free text. FIX 2026-12-28: `JsonSchema` reads the schema into a grammar and the
+answer is held to it; a shape it cannot read is refused with 400 and the reason. Left: the Responses API's
+`text.format` (okay-llm's `Responses.chat` does not pass it).
+
+## parallel-agents-cancelled — agents of one client begun alike stopped each other's heavy requests
+<!-- status: fixed
+     lane: gateway
+     area: scheduling
+     gate: app/src/test/scala/okay/mlx/GatewaySuite.scala -->
+
+"Asked again" was judged by the client and the first two messages, so a parallel step of an agent (and each of the `n`
+answers of one heavy request) stopped the one before. FIX 2026-12-28: by the whole request (`Switching.requestKey`), the
+answers of one request apart; a client that hung up is seen by its connection.

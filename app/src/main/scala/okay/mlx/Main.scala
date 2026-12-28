@@ -86,11 +86,17 @@ private def serveOrAsk(args: Seq[String]): Unit =
           Switching.token.set(token)
           // at once, streaming or not: a write that fails tells of it late, or never
           leaving.onGone(() => token.cancel())
-          val streaming =
-            try Json.fromText(req.body).field("stream").contains(Json.Bool(true)) catch case _: Exception => false
-          val early = Early(out, token, streaming)
+          val asked = try Json.fromText(req.body) catch case _: Exception => Json.Null
+          val early = Early(out, token, asked.field("stream").contains(Json.Bool(true)))
+          val refused = JsonSchema.refused(asked)
           try
-            run(Log.to(asking(client), Level.Info)(Fresh.from(0)(Clock.system(Http.socket(early)(
+            if refused.nonEmpty then
+              // a shape the model could not be held to is said, not answered with some other text
+              System.err.println(s"[Warn] [$client] ${refused.get}")
+              run(Http.socket(early)(Http.json(400, Json.obj("error" -> Json.obj(
+                "type" -> Json.Str("invalid_request_error"), "param" -> Json.Str("response_format"),
+                "message" -> Json.Str(refused.get))))))
+            else run(Log.to(asking(client), Level.Info)(Fresh.from(0)(Clock.system(Http.socket(early)(
               Llm.on(able)(Gateway.route[Gw](req)))))))
           catch
             case e: Ceiling.Refused if !early.started =>

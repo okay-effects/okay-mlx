@@ -78,6 +78,17 @@ class GatewaySuite extends munit.FunSuite:
     assertNotEquals(Switching.sessionKey("opencode", ask(shared, "first")),
       Switching.sessionKey("opencode", ask(shared + "a", "first")))
 
+  test("the request key: only the very same request is one asked again"):
+    val a = ask("You are an agent.", "first")
+    val key = Switching.requestKey("opencode", a)
+    assertEquals(Switching.requestKey("opencode", ask("You are an agent.", "first")), key)
+    // two agents begun alike, or one agent's parallel steps: the same head, another end
+    val next = a.copy(messages = a.messages :+ Json.obj("role" -> Json.Str("user"), "content" -> Json.Str("and then")))
+    assertEquals(Switching.sessionKey("opencode", next), Switching.sessionKey("opencode", a))
+    assertNotEquals(Switching.requestKey("opencode", next), key)
+    assertNotEquals(Switching.requestKey("opencode", a.copy(maxTokens = a.maxTokens + 1)), key)
+    assertNotEquals(Switching.requestKey("claude-cli", a), key)
+
   test("once: a body runs once, whichever thread gets there first"):
     val once = MlxBackend.Once()
     val runs = java.util.concurrent.atomic.AtomicInteger(0)

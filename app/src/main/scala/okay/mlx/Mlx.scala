@@ -278,10 +278,34 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     // Weft's own engine has - a model that plans can only write a valid plan, one that writes a program a valid one
     // JUMP-FORWARD (Settings.jump): what the grammar allows only one way is fed without a pick; the tokenizer is shared,
     // so its text is tokenized under the same lock as the prompts
-    private val grammar: Port | Null = ask.format.filter(f => f.field("type").exists(_.string == "weft_grammar"))
-      .flatMap(f => PlanPort(chat.tokenizer, chat.stops, f.field("name").map(_.string).getOrElse(""),
-        f.field("kind").map(_.string).getOrElse(""),
-        Option.when(Settings.jump)((s: String) => tokenizing.synchronized(chat.tokenizer.encode(s))))).orNull
+    private val encode: Option[String => Array[Int]] =
+      Option.when(Settings.jump)((s: String) => tokenizing.synchronized(chat.tokenizer.encode(s)))
+    private val grammar: Port | Null = ask.format.flatMap(f =>
+      if f.field("type").exists(_.string == "weft_grammar") then
+        PlanPort(chat.tokenizer, chat.stops, f.field("name").map(_.string).getOrElse(""),
+          f.field("kind").map(_.string).getOrElse(""), encode)
+      else JsonSchema.of(f).flatMap((node, unheld) => schemaPort(node, unheld))).orNull
+    /** THE ANSWER A JSON VALUE of the shape asked (`response_format: json_schema | json_object`, JsonSchema): after the
+     * thinking when the model thinks first; with tools, a tool call may come instead */
+    private def schemaPort(node: JsonSchema.Node, unheld: Set[String]): Option[Port] =
+      def token(s: String): Option[Int] =
+        val ts = tokenizing.synchronized(chat.tokenizer.encode(s))
+        Option.when(ts.length == 1)(ts(0))
+      if unheld.nonEmpty then
+        System.err.println(s"[Warn] $name: the schema's ${unheld.toVector.sorted.mkString(", ")} not held to")
+      if ask.tools.nonEmpty && token("<tool_call>").isEmpty then
+        System.err.println(s"[Warn] $name: tools and a JSON schema together: its tool calls are not known, not held to")
+        None
+      else
+        val port = PlanPort.of(chat.tokenizer, chat.stops,
+          JsonSchema.start(node, Option.when(ask.tools.nonEmpty)("<tool_call>")), encode)
+        val thinking = for
+          o <- token("<think>")
+          c <- token("</think>")
+          open = tokens.lastIndexOf(o) > tokens.lastIndexOf(c) && tokens.length - tokens.lastIndexOf(o) <= 4
+          if open || ask.thinking
+        yield Thinking(o, c, open)
+        Some(thinking.fold(port: Port)(Ports.andThen(_, port)))
     // THE LESSON CONSTRAINTS when there are any (specs/decode-port-lessons.md): the Active lessons' constraints as a
     // mask over the next token — the model cannot write what the lessons forbid. Read per request: a retired or
     // superseded lesson's constraint disappears on the next request. Composes with a grammar or a quote (Ports.both):
