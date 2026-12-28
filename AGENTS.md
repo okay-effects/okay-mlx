@@ -377,5 +377,10 @@ change.
 - `scripts/learn.sc` reads opencode 2's `session_part` and Claude Code's transcripts (it read a table not written since
   December: nothing). `--compose`: the loaded model writes lessons from the failures that repeat, proposed; `--measure`:
   a lesson's failure in 100 calls of its tool, before it was told and since. A lesson is measured by a signal
-  `error:<tool>:<how the message begins>`. At the start, 16 days: 68 failures in 14620 calls, 14 of them an edit's
+  `error:<tool>:<how the message begins>`. It reads `checks.jsonl` too, as calls of `code_check`: a lesson is made of a
+  fault that an agent's edit mended, three times alike; a test that passed with nothing edited, or a fault left for an
+  hour, is none. `--measure --retire` withdraws one that did not help (10 failures to be expected since, and as many
+  came), never one a person approved. A failure whose lesson a person withdrew gets no other.
+  At the start, 16 days: 68 failures in 14620 calls,
+  14 of them an edit's
   oldString not found.
