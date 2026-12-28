@@ -29,9 +29,10 @@ object CodeCheck:
       case Passed(ran, silent, c) => (Vector(s"PASSED: it compiles, and the tests that reach the change pass: " +
           ran.mkString(", ")) ++ Option.when(silent.nonEmpty)(s"No tests of their own: ${silent.mkString(", ")}") ++
           rest(c) :+ "What no test looks at was not checked.").mkString("\n")
-      case Untested(c) => ("COMPILES, NOT TESTED: no test reaches the change. Write one, or say that it is not " +
-          "tested." +: rest(c)).mkString("\n")
-      case Unchanged => "NOTHING TO CHECK: no file differs from the last commit"
+      case Untested(c) => (Vector("COMPILES, NOT TESTED: no test reaches the change. Write one, or say that it is " +
+          "not tested.") ++ rest(c)).mkString("\n")
+      case Unchanged => "NOTHING TO CHECK: no file differs from the last commit, and what is committed " +
+        "was not looked at. Check before you commit."
       case Unknown(why) => s"NOT CHECKED: $why\nThis is no yes: say that the change was not checked."
 
   private[mlx] def rest(c: Chosen): Vector[String] =
@@ -91,11 +92,12 @@ object CodeCheck:
   private def plain(out: String): Vector[String] =
     out.replaceAll("\u001b\\[[0-9;?]*[A-Za-z]", "").linesIterator.map(_.stripTrailing).filter(_.nonEmpty).toVector
 
+  private val noise = raw"-explain|elapsed time|^\[error\][\s|]*$$".r
   private val telltale = raw"^\[error\]|^==> X|\berror:|\bFAILED\b".r
   /** the lines that say what is wrong, else the last ones; a model's context is not for a whole log */
   private def telling(out: String): Vector[String] =
     val lines = plain(out)
-    val wrong = lines.filter(l => telltale.findFirstIn(l).isDefined && !l.matches("""\[error\]\s*"""))
+    val wrong = lines.filter(l => telltale.findFirstIn(l).isDefined && noise.findFirstIn(l).isEmpty)
     val (shown, more) = (if wrong.nonEmpty then wrong else lines.takeRight(30)).splitAt(40)
     shown.map(_.take(300)) ++ Option.when(more.nonEmpty)(s"... and ${more.length} more lines")
 
