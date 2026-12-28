@@ -1,0 +1,189 @@
+package okay.mlx
+
+import okay.effects.json.Json
+import weft.abilities.Tool
+
+import java.nio.file.{Files, Path}
+
+/** AN EDIT CHECKED, AS A STEP OF A PROOF IS (okay-weft specs/steps.md): the model proposes, something exact judges. It
+ * compiles; the tests that reach what changed are chosen by the index and not by a guess; they are run. What could not
+ * be found out is said to be so, and never passes for a yes. */
+object CodeCheck:
+  /** the tests to run for some files, and the files that say nothing of tests: `unreached`, no test comes to them;
+   * `unknown`, not in the index (no Scala or Java, deleted, or of a module that is not compiled) */
+  final case class Chosen(tests: Vector[String], unreached: Vector[String], unknown: Vector[String])
+
+  enum Verdict:
+    case NotCompiled(why: Vector[String])
+    case Failed(why: Vector[String], ran: Vector[String])
+    /** `silent`: classes that were chosen and showed no test of their own (helpers of tests) */
+    case Passed(ran: Vector[String], silent: Vector[String], chosen: Chosen)
+    /** it compiles, and no test looks at it */
+    case Untested(chosen: Chosen)
+    case Unchanged
+    case Unknown(why: String)
+
+    def text: String = this match
+      case NotCompiled(why) => s"DOES NOT COMPILE:\n${why.mkString("\n")}"
+      case Failed(why, ran) => s"TESTS FAILED (run: ${ran.mkString(", ")}):\n${why.mkString("\n")}"
+      case Passed(ran, silent, c) => (Vector(s"PASSED: it compiles, and the tests that reach the change pass: " +
+          ran.mkString(", ")) ++ Option.when(silent.nonEmpty)(s"No tests of their own: ${silent.mkString(", ")}") ++
+          rest(c) :+ "What no test looks at was not checked.").mkString("\n")
+      case Untested(c) => ("COMPILES, NOT TESTED: no test reaches the change. Write one, or say that it is not " +
+          "tested." +: rest(c)).mkString("\n")
+      case Unchanged => "NOTHING TO CHECK: no file differs from the last commit"
+      case Unknown(why) => s"NOT CHECKED: $why\nThis is no yes: say that the change was not checked."
+
+  private[mlx] def rest(c: Chosen): Vector[String] =
+    Option.when(c.unreached.nonEmpty)(s"NOT TESTED, no test reaches them: ${c.unreached.mkString(", ")}").toVector ++
+      Option.when(c.unknown.nonEmpty)(s"NOT LOOKED AT, not in the index: ${c.unknown.mkString(", ")}")
+
+  private def all[A, B](as: Vector[A])(f: A => Either[String, B]): Either[String, Vector[B]] =
+    as.foldLeft[Either[String, Vector[B]]](Right(Vector.empty))((done, a) => done.flatMap(bs => f(a).map(bs :+ _)))
+
+  /** a parameter (`m().(p)`) or a type parameter (`m().[T]`) is reached as its method is */
+  private def parameter(name: String) = name.endsWith(")") || name.endsWith("]")
+  /** `okay/mlx/OriginSuite#ok().` is of okay.mlx.OriginSuite */
+  private def owner(name: String) = name.takeWhile(_ != '#').stripSuffix(".").replace('/', '.')
+  private val ofTests = "(^|/)(test|it)/".r
+
+  /** the tests that reach the definitions of these files. The names are the index's own, asked back as they are: made
+   * into dotted ones, those of objects were lost, and with them the tests of 17 files of 36 (2026-12-28) */
+  def choose(files: Vector[String], host: CodeHost): Either[String, Chosen] =
+    all(files.distinct) { f =>
+      for
+        defined <- host.query(s"defined_in(S, ${Json.Str(f).render})").map(_.flatMap(_.get("S")).filterNot(parameter))
+        reach <- all(defined)(d => host.query(s"tests_for(${Json.Str(d).render}, T)").map(_.flatMap(_.get("T"))))
+      yield
+        // a suite that changed is reached by no other
+        val own = if ofTests.findFirstIn(f).isEmpty then Vector.empty else defined.filter(_.matches("[^#]*#"))
+        (f, defined.isEmpty, (reach.flatten ++ own).map(owner).distinct)
+    }.map(found => Chosen(found.flatMap(_._3).distinct.sorted,
+      found.collect { case (f, false, Vector()) => f }, found.collect { case (f, true, _) => f }))
+
+  /** how a checkout is compiled and tested: a person's words (`Checks`). In `test` the word {tests} is the classes */
+  final case class Commands(compile: Vector[String], test: Vector[String], seconds: Int = 600)
+
+  def check(commands: Commands, host: CodeHost): Verdict =
+    val verdict = for
+      files <- host.changed
+      result <- if files.isEmpty then Right(Verdict.Unchanged) else
+        host.run(commands.compile, commands.seconds).flatMap {
+          case (0, _) => choose(files, host).flatMap(tested(commands, host, _))
+          case (_, out) => Right(Verdict.NotCompiled(telling(out)))
+        }
+    yield result
+    verdict.fold(Verdict.Unknown(_), identity)
+
+  private def tested(commands: Commands, host: CodeHost, chosen: Chosen): Either[String, Verdict] =
+    if chosen.tests.isEmpty then Right(Verdict.Untested(chosen))
+    else host.run(commands.test.map(_.replace("{tests}", chosen.tests.mkString(" "))), commands.seconds).flatMap {
+      (code, out) =>
+        // asked for a class that is none, sbt says success: what ran is what is seen to have run
+        val lines = plain(out)
+        val (ran, silent) = chosen.tests.partition(t => lines.exists(l => l.contains(t) && !l.contains("testOnly")))
+        if code != 0 then Right(Verdict.Failed(telling(out), if ran.isEmpty then chosen.tests else ran))
+        else if ran.isEmpty then
+          Left(s"the tests were asked for and none is seen to have run: ${lines.takeRight(3).mkString(" ")}")
+        else Right(Verdict.Passed(ran, silent, chosen))
+    }
+
+  private def plain(out: String): Vector[String] =
+    out.replaceAll("\u001b\\[[0-9;?]*[A-Za-z]", "").linesIterator.map(_.stripTrailing).filter(_.nonEmpty).toVector
+
+  private val telltale = raw"^\[error\]|^==> X|\berror:|\bFAILED\b".r
+  /** the lines that say what is wrong, else the last ones; a model's context is not for a whole log */
+  private def telling(out: String): Vector[String] =
+    val lines = plain(out)
+    val wrong = lines.filter(l => telltale.findFirstIn(l).isDefined && !l.matches("""\[error\]\s*"""))
+    val (shown, more) = (if wrong.nonEmpty then wrong else lines.takeRight(30)).splitAt(40)
+    shown.map(_.take(300)) ++ Option.when(more.nonEmpty)(s"... and ${more.length} more lines")
+
+/** WHAT MAY BE BUILT, AND HOW: ~/.okay-mlx/checks.json, `{"<root>": {"compile": [..], "test": [.., "{tests}"]}}`. A build
+ * runs whatever the folder says, so the folders and the commands are a person's, written in this file: no request and no
+ * model names either */
+final class Checks(file: Path, host: Path => CodeHost = LocalCode(_)):
+  import CodeCheck.*
+
+  def all: Either[String, Map[String, Commands]] =
+    if !Files.exists(file) then Right(Map.empty)
+    else
+      def words(j: Json, key: String) = j.field(key).toVector.flatMap(_.list).collect { case Json.Str(s) => s }
+      scala.util.Try(Json.fromText(Files.readString(file))).toEither.left.map(e => s"$file: ${e.getMessage}").flatMap {
+        case Json.Obj(roots) =>
+          val read = roots.toVector.map { (root, j) =>
+            val c = Commands(words(j, "compile"), words(j, "test"),
+              j.field("seconds").collect { case Json.Num(n) => n.toInt }.getOrElse(600))
+            Either.cond(c.compile.nonEmpty && c.test.exists(_.contains("{tests}")), root.stripSuffix("/") -> c,
+              s"$file: $root wants \"compile\" and \"test\", lists of words, and {tests} in the second")
+          }
+          read.collectFirst { case Left(why) => why }.toLeft(read.collect { case Right(x) => x }.toMap)
+        case _ => Left(s"$file: an object of folders is wanted")
+      }
+
+  /** the folder of those allowed that an agent says it works in ("Working directory: /x", `<cwd>/x</cwd>`): a path
+   * that is only spoken of is no such word */
+  def spoken(text: String): Option[String] =
+    val folders = text.linesIterator.flatMap(works.findFirstMatchIn(_)).map(_.after.toString.trim).toVector
+    all.getOrElse(Map.empty).keys.toVector.sortBy(-_.length).find(root => folders.exists(f =>
+      f.startsWith(root) && !f.drop(root.length).headOption.exists(c => c.isLetterOrDigit || "-_.".contains(c))))
+
+  private val works = "(?i)(?:working directory|workspace|current directory)[^/\\n]{0,20}:|<cwd>".r
+
+  private def with_[A](root: String)(f: CodeHost => A): A =
+    val h = host(Path.of(root))
+    try f(h) finally h.close()
+
+  def verdict(root: String): Verdict = all.flatMap(_.get(root.stripSuffix("/")).toRight(
+    s"nobody has allowed $root to be built here: a person adds it to $file, with its commands")) match
+    case Left(why) => Verdict.Unknown(why)
+    // two builds of one folder at once would be in each other's way
+    case Right(commands) => Checks.lock(root).synchronized(with_(root)(check(commands, _)))
+
+  /** which tests: nothing is built or run, so any folder may be asked about */
+  def tests(root: String, files: Vector[String]): String =
+    if !Files.isDirectory(Path.of(root)) then s"NOT FOUND OUT: no folder $root"
+    else with_(root) { h =>
+      val found = for
+        asked <- if files.nonEmpty then Right(files) else h.changed
+        stale <- h.edited
+        _ <- stale.filter(asked.contains) match
+          case Vector() => Right(())
+          case old => Left(s"${old.mkString(", ")} changed since the last compile: compile, then ask again")
+        chosen <- choose(asked, h)
+      yield (Vector(if chosen.tests.isEmpty then "No test reaches these files." else
+        chosen.tests.mkString("Tests to run:\n", "\n", "")) ++ rest(chosen)).mkString("\n")
+      found.fold("NOT FOUND OUT: " + _, identity)
+    }
+
+  private def text(args: Json, key: String) = args.field(key).collect { case Json.Str(s) if s.nonEmpty => s }
+  private def shape(required: Vector[String], fields: (String, Json)*) = Json.obj("type" -> Json.Str("object"),
+    "properties" -> Json.obj(fields*), "required" -> Json.Arr(required.map(Json.Str(_))))
+  private def said(kind: String, about: String) =
+    Json.obj("type" -> Json.Str(kind), "description" -> Json.Str(about))
+  private val folder = "root" -> said("string", "the checkout's absolute path")
+
+  private val codeTests = Tool("code_tests",
+    "Which tests reach the changed files, exactly, from the compiler's index (symdex): what to run after an edit. " +
+      "Compile first. It says so when it cannot tell.",
+    shape(Vector("root"), folder, "files" -> Json.obj("type" -> Json.Str("array"),
+      "items" -> Json.obj("type" -> Json.Str("string")),
+      "description" -> Json.Str("paths from the root; none: all that differs from the last commit"))),
+    args => text(args, "root").fold("NOT FOUND OUT: root is wanted, an absolute path")(tests(_,
+      args.field("files").toVector.flatMap(_.list).collect { case Json.Str(s) => s })))
+
+  private val purpose = "Check your edits to the code: compiles it, finds the tests that reach what changed since the " +
+    "last commit, runs them. Call it after editing and before you say that the work is done; mend what it names and " +
+    "call it again."
+
+  /** for an MCP client, that says its folder */
+  def tools: Vector[Tool] = Vector(codeTests, Tool("code_check", purpose, shape(Vector("root"), folder),
+    args => text(args, "root").fold(Verdict.Unknown("root is wanted, an absolute path"))(verdict).text))
+
+  /** for a model at work in a folder that may be built: there is nothing to say */
+  def tool(root: String): Tool = Tool("code_check", purpose, shape(Vector.empty), _ => verdict(root).text)
+
+object Checks:
+  def ofUser: Checks = Checks(Path.of(sys.props("user.home"), ".okay-mlx/checks.json"))
+  private val locks = java.util.concurrent.ConcurrentHashMap[String, Object]()
+  private def lock(root: String): Object = locks.computeIfAbsent(root.stripSuffix("/"), _ => Object())

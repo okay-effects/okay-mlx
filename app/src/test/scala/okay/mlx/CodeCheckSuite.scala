@@ -1,0 +1,109 @@
+package okay.mlx
+
+import CodeCheck.*
+
+import java.nio.file.{Files, Path}
+
+class CodeCheckSuite extends munit.FunSuite:
+  private val commands = Commands(Vector("compile"), Vector("test", "only {tests}"))
+  private val A = "src/main/A.scala"
+
+  /** a checkout of words: `index` answers the goals, `runs` the commands */
+  private class Fake(files: Vector[String], index: Map[String, Vector[String]], runs: Map[String, (Int, String)])
+      extends CodeHost:
+    var ran = Vector.empty[String]
+    def changed = Right(files)
+    def edited = Right(Vector.empty)
+    def query(goal: String) =
+      val name = if goal.startsWith("defined") then "S" else "T"
+      index.get(goal).map(_.map(v => Map(name -> v))).toRight(s"no answer to $goal")
+    def run(command: Vector[String], seconds: Int) =
+      ran :+= command.mkString(" ")
+      runs.get(command.head).toRight(s"${command.head} is gone")
+  private val index = Map(s"""defined_in(S, "$A")""" -> Vector("p/A.", "p/A.f().", "p/A.f().(x)"),
+    """tests_for("p/A.", T)""" -> Vector("p/ASuite#", "p/ASuite#ok()."),
+    """tests_for("p/A.f().", T)""" -> Vector("p/BSuite#"),
+    """defined_in(S, "README.md")""" -> Vector())
+  private val passed = (0, "p.ASuite:\n  + it does\np.BSuite:\n  + so too")
+
+  test("compiled, the tests that reach the change run, and what was not looked at is said"):
+    val h = Fake(Vector(A, "README.md"), index, Map("compile" -> (0, ""), "test" -> passed))
+    val v = check(commands, h)
+    assertEquals(v, Verdict.Passed(Vector("p.ASuite", "p.BSuite"), Vector(), Chosen(Vector("p.ASuite", "p.BSuite"),
+      Vector(), Vector("README.md"))))
+    assert(v.text.contains("NOT LOOKED AT, not in the index: README.md"))
+    assertEquals(h.ran, Vector("compile", "test only p.ASuite p.BSuite"))
+
+  test("what does not compile is not tested; its errors are told"):
+    val h = Fake(Vector(A), index,
+      Map("compile" -> (1, "[info] so\n\u001b[31m[error]\u001b[0m A.scala:3: no such name\n[error] \n")))
+    assertEquals(check(commands, h), Verdict.NotCompiled(Vector("[error] A.scala:3: no such name")))
+    assertEquals(h.ran, Vector("compile"))
+
+  test("a test that fails is a failure"):
+    val h = Fake(Vector(A), index,
+      Map("compile" -> (0, ""), "test" -> (1, "p.ASuite:\n==> X p.ASuite.it does  1 is not 2")))
+    assertEquals(check(commands, h), Verdict.Failed(Vector("==> X p.ASuite.it does  1 is not 2"), Vector("p.ASuite")))
+
+  test("what could not be found out never passes"):
+    def unknown(h: Fake) = check(commands, h) match
+      case Verdict.Unknown(why) => why
+      case other => fail(other.toString)
+    val fine = Map("compile" -> (0, ""), "test" -> passed)
+    // the index says it does not know a name, and other tests are known
+    assert(unknown(Fake(Vector(A), index - """tests_for("p/A.f().", T)""", fine)).startsWith("no answer to"))
+    assertEquals(unknown(Fake(Vector(A), index, Map("compile" -> (0, "")))), "test is gone")
+    // sbt's yes to classes that are none
+    assert(unknown(Fake(Vector(A), index, 
+      fine + ("test" -> (0, "Passed: Total 0\nNo tests to run")))).contains("none is seen"))
+    assert(Verdict.Unknown("x").text.contains("This is no yes"))
+
+  test("no test reaches it: compiled, and said not to be tested; nothing changed: nothing to check"):
+    val none = Map(s"""defined_in(S, "$A")""" -> Vector("p/A."), """tests_for("p/A.", T)""" -> Vector())
+    val h = Fake(Vector(A), none, Map("compile" -> (0, "")))
+    assertEquals(check(commands, h), Verdict.Untested(Chosen(Vector(), Vector(A), Vector())))
+    assertEquals(check(commands, Fake(Vector(), none, Map())), Verdict.Unchanged)
+
+  test("a suite that changed is run itself"):
+    val s = "src/test/ASuite.scala"
+    val own = Map(s"""defined_in(S, "$s")""" -> Vector("p/ASuite#", "p/ASuite#ok()."),
+      """tests_for("p/ASuite#", T)""" -> Vector(),
+      """tests_for("p/ASuite#ok().", T)""" -> Vector())
+    assertEquals(choose(Vector(s), Fake(Vector(), own, Map())), Right(Chosen(Vector("p.ASuite"), Vector(), Vector())))
+
+  private def file(text: String): Path = Files.writeString(Files.createTempFile("checks", ".json"), text)
+  private val allowed = """{"/w/app": {"compile": ["compile"], "test": ["test", "{tests}"]},
+    "/w": {"compile": ["c"], "test": ["{tests}"]}}"""
+
+  test("only a folder a person wrote down is built, by the commands written there"):
+    val h = Fake(Vector(A), index, Map("compile" -> (0, ""), "test" -> passed))
+    val checks = Checks(file(allowed), _ => h)
+    assert(checks.verdict("/w/app/").text.startsWith("PASSED"))
+    assert(checks.verdict("/w/other").text.contains("nobody has allowed /w/other"))
+    assertEquals(h.ran.length, 2)
+    assert(Checks(file("""{"/w": {"compile": ["c"]}}"""), _ => h).verdict("/w").text.contains("{tests}"))
+    assertEquals(Checks(Path.of("/no/such")).all, Right(Map.empty))
+
+  test("the folder an agent says it works in, and no other path it speaks of"):
+    val checks = Checks(file(allowed))
+    assertEquals(checks.spoken("<env>\n  Working directory: /w/app\n</env>"), Some("/w/app"))
+    assertEquals(checks.spoken("<cwd>/w/app/sub</cwd>"), Some("/w/app"))
+    assertEquals(checks.spoken(" - Primary working directory: /w/app-two"), Some("/w"))
+    assertEquals(checks.spoken("see /w/app/README.md\nWorking directory: /x"), None)
+
+  test("this checkout: objects' tests are found, and git and symdex are asked for real"):
+    val root = Path.of(sys.props("user.dir").stripSuffix("/app/.jvm").stripSuffix("/app/.native"))
+    assume(Files.isExecutable(Path.of(sys.props("user.home"), ".symdex/current/symdex/bin/symdex")),
+      "symdex is not installed")
+    val h = LocalCode(root)
+    try
+      assert(h.changed.isRight, h.changed)
+      val found = choose(Vector("app/src/main/scala/okay/mlx/Origin.scala", "app/src/main/scala/okay/mlx/Settings.scala",
+        "README.md"), h)
+      val chosen = found.fold(fail(_), identity)
+      assert(chosen.tests.contains("okay.mlx.OriginSuite") && chosen.tests.length > 9, chosen)
+      assertEquals(chosen.unknown, Vector("README.md"))
+      assert(h.query("tests_for(@no.such.name, T)").isLeft)
+      assertEquals(h.run(Vector("/bin/sh", "-c", "echo hi; exit 3"), 10), Right((3, "hi\n")))
+      assert(h.run(Vector("/bin/sleep", "5"), 1).isLeft)
+    finally h.close()

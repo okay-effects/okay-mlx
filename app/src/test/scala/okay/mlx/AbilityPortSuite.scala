@@ -79,18 +79,17 @@ class AbilityPortSuite extends munit.FunSuite:
 
     AbilityPort.serving = Some(port)
     try
-      assertEquals(AbilityPort.specs.map(_("name").string), Vector("solve", "compute", "teach", "abilities", "suspend", "code_tests"))
+      assertEquals(AbilityPort.specs.map(_("name").string), Vector("solve", "compute", "teach", "abilities", "suspend",
+        "code_tests", "code_check"))
       "compute" match
         case AbilityPort.Call(answer) =>
           assert(answer(Json.obj("program" -> Json.Str("print(6*7)")))._1.startsWith("PRINTED: 42"))
         case other => fail(other)
       assertEquals(AbilityPort.Call.unapply("no").isEmpty, true)
-      // the code_tests tool is there, and it says when symdex is missing
-      "code_tests" match
+      "code_check" match
+        // nobody has allowed it: nothing is run
         case AbilityPort.Call(answer) =>
-          val (said, _) = answer(Json.obj("files" -> Json.arr(Json.Str("app/src/main/scala/okay/mlx/Switching.scala"))))
-          // symdex may or may not be installed; either way, it should not crash
-          assert(said.nonEmpty)
+          assert(answer(Json.obj("root" -> Json.Str(root.toString)))._1.startsWith("NOT CHECKED: nobody has allowed"))
         case other => fail(other)
     finally AbilityPort.serving = None
 

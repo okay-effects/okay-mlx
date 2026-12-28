@@ -15,11 +15,11 @@ import java.nio.file.Path
  *
  * `on` answers; `readers` read (the options weighed by their logits) and write for the abilities, by the model's plain
  * name; `reply` writes a text of a type; `loop` solves a task of a few classes; `proved` a task of conditions, every
- * step proved. All are made on the thread of the
+ * step proved; `checks`: the folders whose edits may be checked. All are made on the thread of the
  * request they serve, and ask in its name (`Inside`). `root`: the folder of what was taught and how it is used. */
 final class AbilityPort(on: Llm.Backend, readers: String => Models, reply: String => Abilities.Typed,
     loop: String => (String, List[String]) => Json, agents: Boolean = true, val root: Path = Door.root,
-    proved: String => Option[Proved] = _ => None)
+    proved: String => Option[Proved] = _ => None, checks: Checks = Checks.ofUser)
     extends Llm.Backend:
   import AbilityPort.*
 
@@ -42,7 +42,16 @@ final class AbilityPort(on: Llm.Backend, readers: String => Models, reply: Strin
   private def able(ask: Ask): Option[(Ask, Llm.Backend)] = wanted(ask).map { m =>
     val model = Option(m).filter(_.nonEmpty).getOrElse(on.name)
     val abilities = of(model)
-    (ask.copy(model = Some(model)), Abled(on, abilities.tools.map(own), first(abilities, _)))
+    (ask.copy(model = Some(model)), Abled(on, (abilities.tools ++ code(ask)).map(own), first(abilities, _)))
+  }
+
+  /** an agent at work in a folder a person lets this gateway build is given the check of its edits (`CodeCheck`) */
+  private def code(ask: Ask): Option[Tool] =
+    checks.spoken(ask.messages.takeWhile(m => !m.field("role").contains(Json.Str("assistant"))).flatMap(words)
+      .mkString("\n")).map(checks.tool)
+  private def words(message: Json): Vector[String] = message.field("content").toVector.flatMap {
+    case Json.Str(s) => Vector(s)
+    case parts => parts.list.flatMap(_.field("text")).collect { case Json.Str(s) => s }
   }
 
   /** what the abilities make of a message before the model answers it; a failure lets it pass */
@@ -94,8 +103,8 @@ final class AbilityPort(on: Llm.Backend, readers: String => Models, reply: Strin
         "\"answer\"?} is wanted; to confirm, switch or remove one is a person's: in the panel, in a terminal " +
         "(okay-mlx confirm) or in okay-remote")
 
-  /** the tools for an MCP client: the model's own and a person's, plus the code-aware ones */
-  def tools: Vector[Tool] = { val a = of(on.name); a.tools ++ a.managing ++ Vector(CodeTests.tool) }
+  /** the tools for an MCP client: the model's own, a person's, and those for code */
+  def tools: Vector[Tool] = { val a = of(on.name); a.tools ++ a.managing ++ checks.tools }
 
 object AbilityPort:
   val prefix = "able/"
