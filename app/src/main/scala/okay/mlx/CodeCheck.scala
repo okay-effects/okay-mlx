@@ -53,6 +53,8 @@ object CodeCheck:
 
   /** a parameter (`m().(p)`) or a type parameter (`m().[T]`) is reached as its method is */
   private def parameter(name: String) = name.endsWith(")") || name.endsWith("]")
+  /** the index gives a package to one of its files, and a package is reached by nearly every test */
+  private def isPackage(name: String) = name.endsWith("/")
   /** `okay/mlx/OriginSuite#ok().` is of okay.mlx.OriginSuite */
   private def owner(name: String) = name.takeWhile(_ != '#').stripSuffix(".").replace('/', '.')
   private val ofTests = "(^|/)(test|it)/".r
@@ -62,7 +64,8 @@ object CodeCheck:
   def choose(files: Vector[String], host: CodeHost): Either[String, Chosen] =
     all(files.distinct) { f =>
       for
-        defined <- host.query(s"defined_in(S, ${Json.Str(f).render})").map(_.flatMap(_.get("S")).filterNot(parameter))
+        defined <- host.query(s"defined_in(S, ${Json.Str(f).render})").map(_.flatMap(_.get("S"))
+          .filterNot(n => parameter(n) || isPackage(n)))
         reach <- all(defined)(d => host.query(s"tests_for(${Json.Str(d).render}, T)").map(_.flatMap(_.get("T"))))
       yield
         // a suite that changed is reached by no other

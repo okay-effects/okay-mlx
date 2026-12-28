@@ -20,7 +20,7 @@ class CodeCheckSuite extends munit.FunSuite:
     def run(command: Vector[String], seconds: Int) =
       ran :+= command.mkString(" ")
       runs.get(command.head).toRight(s"${command.head} is gone")
-  private val index = Map(s"""defined_in(S, "$A")""" -> Vector("p/A.", "p/A.f().", "p/A.f().(x)"),
+  private val index = Map(s"""defined_in(S, "$A")""" -> Vector("p/A.", "p/A.f().", "p/A.f().(x)", "p/"),
     """tests_for("p/A.", T)""" -> Vector("p/ASuite#", "p/ASuite#ok()."),
     """tests_for("p/A.f().", T)""" -> Vector("p/BSuite#"),
     """defined_in(S, "README.md")""" -> Vector())
