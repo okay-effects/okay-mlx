@@ -95,6 +95,10 @@ Neurosymbolic self-learning: the agent extracts lessons from its own work, okay-
   (the full cycle tested). The skill says: confirm a lesson when it works. The deeper loop (lessons changing the
   prompt itself: grammar masks, few-shot) is the BACKLOG's decode port — when it asks.
 
+- [x] **told and measured** (2026-12-28): `lessons.md` for opencode's `instructions`, approved by a person in a terminal;
+  `web_search` and `propose_lesson` among a model's own tools; `learn.sc` on the records written now, `--compose`,
+  `--measure`. Next: after two weeks read `--measure`; the same sheet for Claude Code, if wanted.
+
 ## Now: decode port for lessons (opened 2026-12-11, the owner: "decode port / grammar masks")
 
 Lessons affect generation: a lesson becomes a constraint on the model's output (mask forbidden tokens). mlx-scala
