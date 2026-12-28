@@ -410,6 +410,99 @@
         </dependency>
         <dependency>
             <groupId>io.github.okay-effects</groupId>
+            <artifactId>okay-weft-organs-door_native0.5_3</artifactId>
+            <version>0.1.0</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>nativelib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>clib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>posixlib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>windowslib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>javalib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>auxlib_native0.5_2.13</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>io.github.okay-effects</groupId>
+            <artifactId>okay-weft-abilities_native0.5_3</artifactId>
+            <version>0.1.0</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>nativelib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>clib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>posixlib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>windowslib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>javalib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>auxlib_native0.5_2.13</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>io.github.okay-effects</groupId>
+            <artifactId>okay-weft-graph_native0.5_3</artifactId>
+            <version>0.1.0</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>nativelib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>clib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>posixlib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>windowslib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>javalib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>auxlib_native0.5_2.13</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>io.github.okay-effects</groupId>
             <artifactId>okay-effects-json-value_native0.5_3</artifactId>
             <version>0.1.1</version>
             <exclusions>
@@ -471,6 +564,37 @@
                 </exclusion>
             </exclusions>
         </dependency>
+        <dependency>
+            <groupId>io.github.cquiroz</groupId>
+            <artifactId>scala-java-time_native0.5_3</artifactId>
+            <version>2.6.0</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>nativelib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>clib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>posixlib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>windowslib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>javalib_native0.5_2.13</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.scala-native</groupId>
+                    <artifactId>auxlib_native0.5_2.13</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
     </dependencies>
     <repositories>
         <repository>
@@ -492,9 +616,33 @@
             <layout>default</layout>
         </repository>
         <repository>
+            <id>okay-calc</id>
+            <name>okay-calc</name>
+            <url>https://okay-effects.github.io/okay-calc/maven/</url>
+            <layout>default</layout>
+        </repository>
+        <repository>
+            <id>okay-datalog</id>
+            <name>okay-datalog</name>
+            <url>https://okay-effects.github.io/okay-datalog/maven/</url>
+            <layout>default</layout>
+        </repository>
+        <repository>
+            <id>okay-frames</id>
+            <name>okay-frames</name>
+            <url>https://okay-effects.github.io/okay-frames/maven/</url>
+            <layout>default</layout>
+        </repository>
+        <repository>
             <id>okay-mcp</id>
             <name>okay-mcp</name>
             <url>https://okay-effects.github.io/okay-mcp/maven/</url>
+            <layout>default</layout>
+        </repository>
+        <repository>
+            <id>okay-proof</id>
+            <name>okay-proof</name>
+            <url>https://okay-effects.github.io/okay-proof/maven/</url>
             <layout>default</layout>
         </repository>
         <repository>

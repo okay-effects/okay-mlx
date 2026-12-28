@@ -57,6 +57,21 @@
         </dependency>
         <dependency>
             <groupId>io.github.okay-effects</groupId>
+            <artifactId>okay-weft-organs-door_3</artifactId>
+            <version>0.1.0</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.okay-effects</groupId>
+            <artifactId>okay-weft-abilities_3</artifactId>
+            <version>0.1.0</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.okay-effects</groupId>
+            <artifactId>okay-weft-graph_3</artifactId>
+            <version>0.1.0</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.okay-effects</groupId>
             <artifactId>okay-effects-json-value_3</artifactId>
             <version>0.1.1</version>
         </dependency>
@@ -87,9 +102,33 @@
             <layout>default</layout>
         </repository>
         <repository>
+            <id>okay-calc</id>
+            <name>okay-calc</name>
+            <url>https://okay-effects.github.io/okay-calc/maven/</url>
+            <layout>default</layout>
+        </repository>
+        <repository>
+            <id>okay-datalog</id>
+            <name>okay-datalog</name>
+            <url>https://okay-effects.github.io/okay-datalog/maven/</url>
+            <layout>default</layout>
+        </repository>
+        <repository>
+            <id>okay-frames</id>
+            <name>okay-frames</name>
+            <url>https://okay-effects.github.io/okay-frames/maven/</url>
+            <layout>default</layout>
+        </repository>
+        <repository>
             <id>okay-mcp</id>
             <name>okay-mcp</name>
             <url>https://okay-effects.github.io/okay-mcp/maven/</url>
+            <layout>default</layout>
+        </repository>
+        <repository>
+            <id>okay-proof</id>
+            <name>okay-proof</name>
+            <url>https://okay-effects.github.io/okay-proof/maven/</url>
             <layout>default</layout>
         </repository>
         <repository>
