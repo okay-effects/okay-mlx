@@ -130,6 +130,8 @@ build() {
   if [ -z "${LOCAL:-}${MLX_SCALA_VERSION:-}${OKAY_LLM_VERSION:-}${WEFT_ABILITIES_VERSION:-}" ]; then
     # their versions do not change when they are published again: no local ones, and no copy kept of them
     rm -rf "$HOME_DIR"/build/cache/https/{sergey-scherbina,okay-effects}.github.io
+    # nor sbt's memory of what they ask for: a module added to one of them was missing at the link
+    rm -rf "$ROOT"/app/.native/target/{scala-3.3.8,streams/_global}/update
     sbt=(env "COURSIER_CACHE=$HOME_DIR/build/cache" sbt -batch "-Dsbt.ivy.home=$HOME_DIR/build/ivy")
   fi
   (cd "$ROOT" && "${sbt[@]}" "appNative/nativeLink")
