@@ -332,3 +332,12 @@ Live on Qwen4, requests of 3–4k tokens one after another: 1.0–1.7 GB given b
 `cache_gb` on Qwen4 (2026-12-24, eight prompts of 3–4k, mixed order): 0.25 against 1 GB holds 0.5–0.9 GB less after a
 request at the same speed (decode 31 and 32 tok/s, within the noise); 0 decodes at 25. The peak in a prefill did not
 change.
+
+## symdex (2026-12-28)
+
+- Who calls, implements or uses a symbol, and which tests to run after a change: ask symdex, not grep: it
+  knows unqualified calls, overloads and dispatch. Text, comments, JSON, scripts: grep. MCP `symdex`, or
+  `~/.symdex/current/symdex/bin/symdex` with `references query=Switching.requestKey callers=true`,
+  `query 'goal=tests_for(@Switching.requestKey, T)'`.
+- The index follows the last JVM compile of THIS checkout: `sbt appJVM/Test/compile`; a worktree needs its own.
+  The MCP entry is each machine's own: `claude mcp add -s local symdex -- <symdex> serve --root <checkout> --lean`.
