@@ -136,7 +136,8 @@ object Lessons:
   def sheetFile: Path = file.resolveSibling(file.getFileName.toString.stripSuffix(".json") + ".md")
 
   /** a lesson told to every agent: applied, for any project, and these very words approved by a person in a terminal
-   * (`LessonsCommand`) — no request can give that word */
+   * (`LessonsCommand`) or on the phone (okay-remote's `Lessons`, which writes this file and the sheet alike) — no request
+   * can give that word */
   def told(l: Lesson): Boolean = l.status == LessonStatus.Active && l.scope == "global" &&
     l.events.exists(e => e.kind == Person && e.note == l.rule)
   private val Person = "ApprovedByPerson"
@@ -172,7 +173,8 @@ object Lessons:
         val l = propose(rule, "global", Vector("model"), Json.obj("why" -> Json.Str(text("why").take(400)),
           "client" -> Json.Str(Option(Switching.client.get).getOrElse("?"))))
         if l.status == LessonStatus.Proposed then
-          s"${l.id} waits for a person: `okay-mlx lessons approve ${l.id}` in a terminal. Not in use until then."
+          s"${l.id} waits for a person: on the phone in okay-remote, Learn, or by " +
+            s"`okay-mlx lessons approve ${l.id}` in a terminal. Not in use until then."
         else s"${l.id} is there already (${LessonStatus.name(l.status)}).")
 
   /** the store's lock: a read, a change and a write are one step (two calls at once lost one of them) */
