@@ -586,7 +586,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     val going = now.map { r =>
       val (done, total) = r.progress
       Switching.Going(r.model, r.client, r.prompt, r.cached, r.tokens, (System.nanoTime() - r.started) / 1000000L,
-        done, total, (System.nanoTime() - r.last) / 1000000L, r.stateBytes)
+        done, total, (System.nanoTime() - r.last) / 1000000L, r.stateBytes,
+        if r.tokens == 0 then 0L else (System.nanoTime() - r.first) / 1000000L)
     }
     Switching.State(Option(snapshot), last._1, loading, switching, going,
       // MLX's counter read where we are, not through the MLX thread: a long prefill step (seconds, minutes at depth)
@@ -703,6 +704,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     @volatile var prompt = -1
     @volatile var cached = 0
     @volatile var last: Long = System.nanoTime()
+    /** when its first piece came: its decode runs from there */
+    @volatile var first = 0L
     /** inside a step now (a prefill may take minutes): not silent */
     @volatile var inside = false
     /** ran beside another generation at some point: its speed is the batch's, not a sign of paging */
@@ -754,6 +757,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         r.inside = true
         val piece = try g.next() finally { r.inside = false; r.last = System.nanoTime() }
         if piece.nonEmpty then
+          if r.tokens == 0 then r.first = r.last
           r.tokens += 1
           // the prompt's size once its prefill is done (read on this thread, between tokens)
           if r.prompt < 0 then
@@ -903,8 +907,12 @@ object Switching:
    * last produced a token (a prefill or a stall) */
   final case class Going(model: String, client: String, prompt: Int, cached: Int, tokens: Int, millis: Long,
       prefillDone: Int = 0, prefillTotal: Int = 0, sinceTokenMs: Long = 0,
-      state: _root_.mlx.llm.Model.Bytes = _root_.mlx.llm.Model.Bytes(0L, 0L, 0L)):
-    def perSecond: Double = if millis <= 0 then 0 else tokens * 1000.0 / millis
+      state: _root_.mlx.llm.Model.Bytes = _root_.mlx.llm.Model.Bytes(0L, 0L, 0L), decodeMs: Long = 0L):
+    /** of the decode alone: a minute of prefill counted in read as 1 tok/s of a model writing 50 */
+    def perSecond: Double = if decodeMs <= 0 then 0 else (tokens - 1) * 1000.0 / decodeMs
+    /** the prompt fed: all of it once a token came — its last token is fed by the first step, so the session's own
+     * count stays one short, and a generation read as in its prefill to its end */
+    def fed: Int = if tokens > 0 then prefillTotal else prefillDone
 
   final case class State(loaded: Option[Loaded], last: String, loading: Option[String], switching: Boolean,
       going: Vector[Going], held: Long, idleSeconds: Long, lastTiming: Option[(Timing, Long)], waiting: Int = 0,

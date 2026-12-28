@@ -40,3 +40,10 @@ class SamplerSuite extends munit.FunSuite:
     val m = Sampler.parse("", 1L).toMap
     assert(m.values.forall(_ == 0.0))
   }
+
+  test("a generation that writes is out of its prefill, its speed the decode's alone") {
+    val reading = Switching.Going("Q", "opencode", -1, 0, 0, 60_000L, prefillDone = 20, prefillTotal = 33)
+    assertEquals(reading.fed, 20); assertEquals(reading.perSecond, 0.0)
+    val writing = reading.copy(prompt = 33, tokens = 101, millis = 62_000L, prefillDone = 32, decodeMs = 2_000L)
+    assertEquals(writing.fed, 33); assertEquals(writing.perSecond, 50.0)
+  }
