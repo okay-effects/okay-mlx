@@ -136,8 +136,8 @@ object Lessons:
   def sheetFile: Path = file.resolveSibling(file.getFileName.toString.stripSuffix(".json") + ".md")
 
   /** a lesson told to every agent: applied, for any project, and these very words approved by a person in a terminal
-   * (`LessonsCommand`) or on the phone (okay-remote's `Lessons`, which writes this file and the sheet alike) — no request
-   * can give that word */
+   * (`LessonsCommand`) or on the phone (okay-remote's `Lessons`, which writes this file and the sheet alike) — no
+   * request can give that word */
   def told(l: Lesson): Boolean = l.status == LessonStatus.Active && l.scope == "global" &&
     l.events.exists(e => e.kind == Person && e.note == l.rule)
   private val Person = "ApprovedByPerson"
