@@ -189,7 +189,7 @@ object Mcp:
           "or forbidden_tokens {tokens: [ids]}")))))
 
   val lessonsProposeTool: Json = Json.obj("name" -> s("lessons_propose"),
-    "description" -> s("Propose a lesson awaiting the owner's approval: stored `Proposed` (hits 0), never applied. " +
+    "description" -> s("Propose a lesson, stored `Proposed` (hits 0): of scope `global`, agents are told it at once. " +
       "`constraints` (optional): decode constraints — " +
       "[{\"kind\": \"forbidden_text\", \"text\": \"...\"}] — they reach generation only after the owner approves " +
       "(lessons_approve) or declines (lessons_reject)"),

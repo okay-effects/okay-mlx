@@ -9,8 +9,8 @@
  *   scala-cli run scripts/learn.sc -- [--days N]             the failures of N days (16), alike ones counted together
  *   scala-cli run scripts/learn.sc -- --session <id>|last    one opencode session: failures, undos, corrections
  *   scala-cli run scripts/learn.sc -- --compose [--days N]   the loaded model writes lessons from the failures that
- *                                                            repeat; each is PROPOSED, a person approves it
- *                                                            (`okay-mlx lessons approve <id>`, in a terminal)
+ *                                                            repeat; agents are told them from their next session
+ *                                                            on, a person withdraws one in okay-remote, Learn
  *   scala-cli run scripts/learn.sc -- --measure              of each lesson told: its failure in 100 calls of the
  *                                                            tool, before agents were told and since
  *   --gateway URL    (http://127.0.0.1:8090)
@@ -145,19 +145,18 @@ def compose(): Unit =
       val kept = ask("/admin/lessons", Some(ujson.Obj("action" -> "propose", "rule" -> l("rule").str.trim,
         "scope" -> "global", "signals" -> ujson.Arr(l("about").str),
         "source" -> ujson.Obj("by" -> "learn.sc --compose", "failures" -> n, "days" -> days))))("lesson")
-      println(s"${kept("id").str} proposed, for ${l("about").str}\n  ${l("rule").str.trim}\n" +
-        s"  okay-mlx lessons approve ${kept("id").str}") }
+      println(s"${kept("id").str} proposed, for ${l("about").str}\n  ${l("rule").str.trim}") }
 
-/** before and since the day a person approved the lesson; few calls say nothing, and that is said */
+/** before and since the day agents are told the lesson; few calls say nothing, and that is said */
 def measure(): Unit =
   val all = calls(ago(math.max(days, 60)))
   def rate(cs: Vector[Call], of: Set[String]) =
     val n = cs.count(_.failure.exists(of))
     (n, cs.size, 100.0 * n / math.max(1, cs.size))
-  lessons.filter(_("status").str == "Active").foreach { l =>
+  lessons.filter(l => Set("Active", "Proposed")(l("status").str)).foreach { l =>
     val of = signals(l).toSet
-    val told = l("events").arr.filter(e => e("kind").str == "ApprovedByPerson" && e("note").str == l("rule").str)
-      .lastOption.map(e => Instant.parse(e("date").str).toEpochMilli)
+    val told = l("events").arr.filter(e => Set("Told", "ApprovedByPerson")(e("kind").str) &&
+      e("note").str == l("rule").str).headOption.map(e => Instant.parse(e("date").str).toEpochMilli)
     val head = s"${l("id").str} ${l("rule").str.take(90)}"
     (told, of.isEmpty) match
       case (None, _) => println(s"$head\n  not told to agents")

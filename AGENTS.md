@@ -365,12 +365,12 @@ change.
 ## Lessons told, the web (2026-12-28)
 
 - Until now an `Active` lesson with no constraint reached no model. Now `Lessons.write` keeps `lessons.md` beside the
-  store and opencode's `instructions` names it. In it: lessons whose VERY WORDS a person approved in a terminal
-  (`okay-mlx lessons`, `okay-mlx lessons approve <id>`) or on the phone (okay-remote, Learn: its daemon writes the
-  store and the sheet itself, so what counts as told and the sheet's text change in both), and no others: a model may
-  add, approve or refine over MCP, and with the web what moved it may be a stranger's page. Refined or retired: out of the
-  sheet at once.
-- Two more of the model's own tools (`AbilityPort`): `propose_lesson` (waits for a person) and `web_search` (`Web`: Exa's
+  store and opencode's `instructions` names it. In it: every `global` lesson, `Active` or `Proposed`, nobody asked
+  first (the owner's decision, 2026-12-28; until then a person approved each). So a model's proposal reaches every
+  agent, and what moved it may be a stranger's page: look at what came in okay-remote, Learn, and withdraw it there.
+  Its daemon writes the store and the sheet itself: what counts as told and the sheet's text change in both. A
+  proposed lesson's `constraints` are in force only once approved. A `Told` event: since when.
+- Two more of the model's own tools (`AbilityPort`): `propose_lesson` and `web_search` (`Web`: Exa's
   open MCP door by the system's curl, no key; on `/mcp` too; not given to a client that has a search of its own;
   `OKAY_MLX_WEB=0` off). Each query is in the log; one with a path, a mail address or a key is not sent. No tool opens
   an address the model makes: it could carry out what the model has read.

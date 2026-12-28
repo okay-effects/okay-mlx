@@ -76,6 +76,7 @@ private def serveOrAsk(args: Seq[String]): Unit =
         })
         door.setDaemon(true); door.setName("monitor-door"); door.start()
       }
+      Lessons.tell()
       Server.watched(port) { (req, out, leaving) =>
         val stranger = Origin.refused(req.headers)
         if stranger.isEmpty && !req.path.startsWith("/admin/") then Spawn.touch()   // the idle clock of a forked child
