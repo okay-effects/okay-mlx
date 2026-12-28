@@ -24,6 +24,8 @@ ThisBuild / developers := List(Developer("sergey-scherbina", "Sergiy Shcherbyna"
 ThisBuild / scmInfo := Some(ScmInfo(url("https://github.com/okay-effects/okay-mlx"),
   "scm:git@github.com:okay-effects/okay-mlx.git"))
 ThisBuild / versionScheme := Some("early-semver")
+// `sbt --client` (code_check) leaves a server of 1 GB beside the model, for 7 days by default: unasked, it goes in 10 minutes
+Global / serverIdleTimeout := Some(scala.concurrent.duration.DurationInt(10).minutes)
 
 /** RELEASES, ON GITHUB PAGES: `sbt publish` writes the Maven repository into target/pages-maven, which goes to the
  * gh-pages branch under maven/ — https://okay-effects.github.io/okay-mlx/maven */

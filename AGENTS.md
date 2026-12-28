@@ -344,6 +344,7 @@ change.
   "test": ["/path/sbt", "--client", "appJVM/testOnly {tests}"]}}`, `"seconds"` (600) for each. A worktree is a folder of its own.
 - A local model whose agent says it works in such a folder ("Working directory: ...") has `code_check` with no MCP.
 - sbt says success for a suite that does not exist, so a suite counts as run only when its name is in the output.
+- The sbt server a check leaves goes after 10 minutes unasked (`serverIdleTimeout`); another project wants the same line.
 
 ## symdex (2026-12-28)
 
