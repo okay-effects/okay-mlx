@@ -56,7 +56,10 @@ final class AbilityPort(on: Llm.Backend, readers: String => Models, reply: Strin
     seen match
       case Seen.Nothing => Abled.First.Pass
       case Seen.Answer(words) => Abled.First.Said(words)
-      case Seen.Findings(words) => Abled.First.Told(ToolCall("solve", Json.obj("task" -> Json.Str(text))), words)
+      case Seen.Findings(words) => told(text, words, all = false)
+      case Seen.Computed(words) => told(text, words, all = true)
+  private def told(text: String, words: String, all: Boolean) =
+    Abled.First.Told(ToolCall("solve", Json.obj("task" -> Json.Str(text))), words, all)
 
   private val usage = Usage(root)
 
