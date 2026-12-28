@@ -354,3 +354,19 @@ change.
   `query 'goal=tests_for(@Switching.requestKey, T)'`.
 - The index follows the last JVM compile of THIS checkout: `sbt appJVM/Test/compile`; a worktree needs its own.
   The MCP entry is each machine's own: `claude mcp add -s local symdex -- <symdex> serve --root <checkout> --lean`.
+
+## Lessons told, the web (2026-12-28)
+
+- Until now an `Active` lesson with no constraint reached no model. Now `Lessons.write` keeps `lessons.md` beside the
+  store and opencode's `instructions` names it. In it: lessons whose VERY WORDS a person approved in a terminal
+  (`okay-mlx lessons`, `okay-mlx lessons approve <id>`), and no others: a model may add, approve or refine over MCP, and
+  with the web what moved it may be a stranger's page. Refined or retired: out of the sheet at once.
+- Two more of the model's own tools (`AbilityPort`): `propose_lesson` (waits for a person) and `web_search` (`Web`: Exa's
+  open MCP door by the system's curl, no key; on `/mcp` too; not given to a client that has a search of its own;
+  `OKAY_MLX_WEB=0` off). Each query is in the log; one with a path, a mail address or a key is not sent. No tool opens
+  an address the model makes: it could carry out what the model has read.
+- `scripts/learn.sc` reads opencode 2's `session_part` and Claude Code's transcripts (it read a table not written since
+  December: nothing). `--compose`: the loaded model writes lessons from the failures that repeat, proposed; `--measure`:
+  a lesson's failure in 100 calls of its tool, before it was told and since. A lesson is measured by a signal
+  `error:<tool>:<how the message begins>`. At the start, 16 days: 68 failures in 14620 calls, 14 of them an edit's
+  oldString not found.

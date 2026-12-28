@@ -11,7 +11,7 @@ import weft.organs.door.Door
  * is not a person's word. */
 object TaughtCommand:
   /** a line typed at the terminal this runs in; none when there is no terminal */
-  private val terminal: () => Option[String] = () =>
+  private[mlx] val terminal: () => Option[String] = () =>
     try
       val in = java.io.BufferedReader(java.io.InputStreamReader(java.io.FileInputStream("/dev/tty")))
       try Some(Option(in.readLine()).getOrElse("")) finally in.close()

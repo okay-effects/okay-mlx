@@ -16,10 +16,11 @@ import java.nio.file.Path
  * `on` answers; `readers` read (the options weighed by their logits) and write for the abilities, by the model's plain
  * name; `reply` writes a text of a type; `loop` solves a task of a few classes; `proved` a task of conditions, every
  * step proved; `checks`: the folders whose edits may be checked. All are made on the thread of the
- * request they serve, and ask in its name (`Inside`). `root`: the folder of what was taught and how it is used. */
+ * request they serve, and ask in its name (`Inside`). `web`: its search of the web, for a client that has none. `root`: the folder of what was taught and how it is used. */
 final class AbilityPort(on: Llm.Backend, readers: String => Models, reply: String => Abilities.Typed,
     loop: String => (String, List[String]) => Json, agents: Boolean = true, val root: Path = Door.root,
-    proved: String => Option[Proved] = _ => None, checks: Checks = Checks.ofUser)
+    proved: String => Option[Proved] = _ => None, checks: Checks = Checks.ofUser,
+    web: Option[Web] = None)
     extends Llm.Backend:
   import AbilityPort.*
 
@@ -42,7 +43,8 @@ final class AbilityPort(on: Llm.Backend, readers: String => Models, reply: Strin
   private def able(ask: Ask): Option[(Ask, Llm.Backend)] = wanted(ask).map { m =>
     val model = Option(m).filter(_.nonEmpty).getOrElse(on.name)
     val abilities = of(model)
-    (ask.copy(model = Some(model)), Abled(on, (abilities.tools ++ code(ask)).map(own), first(abilities, _)))
+    (ask.copy(model = Some(model)), Abled(on, (abilities.tools ++ code(ask) ++ web.filterNot(_ => Web.has(ask.tools)).map(_.tool) :+
+      Lessons.proposing).map(own), first(abilities, _)))
   }
 
   /** an agent at work in a folder a person lets this gateway build is given the check of its edits (`CodeCheck`) */
@@ -104,7 +106,7 @@ final class AbilityPort(on: Llm.Backend, readers: String => Models, reply: Strin
         "(okay-mlx confirm) or in okay-remote")
 
   /** the tools for an MCP client: the model's own, a person's, and those for code */
-  def tools: Vector[Tool] = { val a = of(on.name); a.tools ++ a.managing ++ checks.tools }
+  def tools: Vector[Tool] = { val a = of(on.name); a.tools ++ a.managing ++ checks.tools ++ web.map(_.tool) }
 
 object AbilityPort:
   val prefix = "able/"
@@ -117,7 +119,8 @@ object AbilityPort:
   /** the gateway's own models, asked in this process */
   def of(on: Switching): AbilityPort =
     AbilityPort(on, OrganPort.models(on, _), typed(on, _), Inside.of(on).loop(_),
-      !sys.env.get("OKAY_MLX_ABLE").contains("0"), proved = m => Some(proof(on, m)))
+      !sys.env.get("OKAY_MLX_ABLE").contains("0"), proved = m => Some(proof(on, m)),
+      web = Option.when(Web.on)(Web()))
 
   /** the solver of tasks of conditions: it reads by the same model, and stops when the client is gone */
   private def proof(on: Llm.Backend, model: String): Proved =

@@ -74,7 +74,7 @@ object Lessons:
         scope <- j.field("scope").map(_.string)
         rule <- j.field("rule").map(_.string)
         signals <- j.field("signals").map(_.list.map(_.string))
-        source <- j.field("source")
+        source <- j.field("source").orElse(Some(Json.Null)) // none is no reason to lose the lesson
         added <- j.field("added").map(_.string)
         hits <- j.field("hits").map(_.int)
         helpful <- j.field("helpful").map(_.int)
@@ -127,6 +127,53 @@ object Lessons:
       Files.writeString(tmp, json.render)
       Files.move(tmp, f, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
     finally Files.deleteIfExists(tmp)
+    val text = sheet(lessons)
+    if !Files.exists(sheetFile) || Files.readString(sheetFile) != text then Files.writeString(sheetFile, text)
+
+  // ── what an agent is told at the start of a session: opencode's `instructions` names this file ──
+
+  /** the file of the lessons told, beside the store: `lessons.md` */
+  def sheetFile: Path = file.resolveSibling(file.getFileName.toString.stripSuffix(".json") + ".md")
+
+  /** a lesson told to every agent: applied, for any project, and these very words approved by a person in a terminal
+   * (`LessonsCommand`) — no request can give that word */
+  def told(l: Lesson): Boolean = l.status == LessonStatus.Active && l.scope == "global" &&
+    l.events.exists(e => e.kind == Person && e.note == l.rule)
+  private val Person = "ApprovedByPerson"
+
+  /** the same lessons give the same text, in the order they came: it stands at the head of a prompt that is cached */
+  def sheet(lessons: Vector[Lesson]): String = lessons.filter(told) match
+    case Vector() => ""
+    case ls => ls.map(l => s"- ${l.rule.replaceAll("\\s+", " ").trim}").mkString(
+      "# Lessons from earlier sessions\n\nLearned on this machine from what went wrong, approved by its owner.\n\n",
+      "\n", "\n")
+
+  /** a person's word on these words of a lesson; it is for every project then */
+  def byPerson(id: String, rule: String): Unit = lock.synchronized {
+    write(read().map(l => if l.id != id || l.rule != rule then l else l.copy(status = LessonStatus.Active,
+      scope = "global", events = l.events :+ LessonEvent(Person, rule, Events.iso(System.currentTimeMillis())))))
+  }
+
+  /** a model's own proposal in the middle of its work: it waits for a person */
+  val proposing: weft.abilities.Tool = weft.abilities.Tool("propose_lesson", "When it became clear how a mistake is " +
+    "avoided next time, or the user corrects how you work or asks you to remember a rule: propose it as a lesson for " +
+    "later sessions. A person approves it before it is used.",
+    Json.obj("type" -> Json.Str("object"), "required" -> Json.arr(Json.Str("rule"), Json.Str("why")),
+      "properties" -> Json.obj(
+        "rule" -> Json.obj("type" -> Json.Str("string"), "description" -> Json.Str(
+          "one sentence, what to do and when, true beyond this task; no names, keys or data of the user")),
+        "why" -> Json.obj("type" -> Json.Str("string"), "description" -> Json.Str("what went wrong here")))),
+    args =>
+      def text(k: String) = args.field(k).collect { case Json.Str(s) => s.replaceAll("\\s+", " ").trim }.getOrElse("")
+      val rule = text("rule")
+      if rule.length < 15 || rule.length > 300 then "NOT KEPT: a rule is one sentence, 15 to 300 characters"
+      else if read().count(_.status == LessonStatus.Proposed) >= 20 then "NOT KEPT: twenty lessons wait already"
+      else
+        val l = propose(rule, "global", Vector("model"), Json.obj("why" -> Json.Str(text("why").take(400)),
+          "client" -> Json.Str(Option(Switching.client.get).getOrElse("?"))))
+        if l.status == LessonStatus.Proposed then
+          s"${l.id} waits for a person: `okay-mlx lessons approve ${l.id}` in a terminal. Not in use until then."
+        else s"${l.id} is there already (${LessonStatus.name(l.status)}).")
 
   /** the store's lock: a read, a change and a write are one step (two calls at once lost one of them) */
   private val lock = new Object()
