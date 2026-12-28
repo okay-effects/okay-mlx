@@ -85,6 +85,9 @@ object CodeCheck:
       result <- if files.isEmpty then Right(Verdict.Unchanged) else
         host.run(commands.compile, commands.seconds).flatMap {
           case (0, _) => choose(files, host).flatMap(c => tested(commands, host, c.without(commands.skip)))
+          // an old copy of a checkout may lack what the commands name: that is no fault of the edit
+          case (_, out) if out.contains("Not a valid project ID") =>
+            Left(s"this checkout's build does not know ${commands.compile.last}: bring its main branch in")
           case (_, out) => Right(Verdict.NotCompiled(telling(out)))
         }
     yield result
@@ -118,8 +121,10 @@ object CodeCheck:
 /** WHAT MAY BE BUILT, AND HOW: ~/.okay-mlx/checks.json, `{"<root>": {"compile": [..], "test": [.., "{tests}"],
  * "skip": [classes]}}`. A build
  * runs whatever the folder says, so the folders and the commands are a person's, written in this file: no request and no
- * model names either */
-final class Checks(file: Path, host: Path => CodeHost = LocalCode(_), log: Option[Path] = None):
+ * model names either. An allowed folder's git worktrees are allowed with it, by the folder's own list of them: what a
+ * folder says of itself counts for nothing */
+final class Checks(file: Path, host: Path => CodeHost = LocalCode(_), log: Option[Path] = None,
+    copies: String => Vector[String] = LocalCode.worktrees):
   import CodeCheck.*
 
   def all: Either[String, Map[String, Commands]] =
@@ -142,7 +147,8 @@ final class Checks(file: Path, host: Path => CodeHost = LocalCode(_), log: Optio
    * that is only spoken of is no such word */
   def spoken(text: String): Option[String] =
     val folders = text.linesIterator.flatMap(works.findFirstMatchIn(_)).map(_.after.toString.trim).toVector
-    all.getOrElse(Map.empty).keys.toVector.sortBy(-_.length).find(root => folders.exists(f =>
+    val listed = if folders.isEmpty then Vector.empty else all.getOrElse(Map.empty).keys.toVector
+    (listed ++ listed.flatMap(copies)).distinct.sortBy(-_.length).find(root => folders.exists(f =>
       f.startsWith(root) && !f.drop(root.length).headOption.exists(c => c.isLetterOrDigit || "-_.".contains(c))))
 
   private val works = "(?i)(?:working directory|workspace|current directory)[^/\\n]{0,20}:|<cwd>".r
@@ -151,7 +157,16 @@ final class Checks(file: Path, host: Path => CodeHost = LocalCode(_), log: Optio
     val h = host(Path.of(root))
     try f(h) finally h.close()
 
-  def verdict(root: String): Verdict = all.flatMap(_.get(root.stripSuffix("/")).toRight(
+  /** the commands for a folder, when it or the folder it is a worktree of is allowed */
+  def allowed(root: String): Either[String, Option[Commands]] = all.map { listed =>
+    val at = root.stripSuffix("/")
+    listed.get(at).orElse(listed.collectFirst { case (r, c) if copies(r).contains(at) => c })
+  }
+
+  /** what the files are now, in a word: the same word, the same verdict */
+  def state(root: String): Option[String] = with_(root)(_.state.toOption)
+
+  def verdict(root: String): Verdict = allowed(root).flatMap(_.toRight(
     s"nobody has allowed $root to be built here: a person adds it to $file, with its commands")) match
     case Left(why) => Verdict.Unknown(why)
     // two builds of one folder at once would be in each other's way
@@ -186,7 +201,7 @@ final class Checks(file: Path, host: Path => CodeHost = LocalCode(_), log: Optio
         _ <- stale.filter(asked.contains) match
           case Vector() => Right(())
           case old => Left(s"${old.mkString(", ")} changed since the last compile: compile, then ask again")
-        skip <- all.map(_.get(root.stripSuffix("/")).fold(Vector.empty)(_.skip))
+        skip <- allowed(root).map(_.fold(Vector.empty)(_.skip))
         chosen <- choose(asked, h).map(_.without(skip))
       yield (Vector(if chosen.tests.isEmpty then "No test to run for these files." else
         chosen.tests.mkString("Tests to run:\n", "\n", "")) ++ rest(chosen)).mkString("\n")

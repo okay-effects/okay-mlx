@@ -341,12 +341,15 @@ change.
 - A build runs whatever its folder says, so which folders, and by which commands, is a person's word, in
   `~/.okay-mlx/checks.json`, never a request's or a model's. Absolute paths: a service has a short PATH.
   `{"/path/to/checkout": {"compile": ["/path/sbt", "--client", "appJVM/Test/compile"],
-  "test": ["/path/sbt", "--client", "appJVM/testOnly {tests}"]}}`, `"seconds"` (600) for each. A worktree is a folder of its own.
+  "test": ["/path/sbt", "--client", "appJVM/testOnly {tests}"]}}`, `"seconds"` (600) for each. Its git worktrees are
+  allowed with it.
   A service has the system's old Java too: begin both with `"/usr/bin/env", "JAVA_HOME=...", "PATH=..."`.
   `"skip"`: classes never run by a check, those that load a model above all; a check names them as NOT RUN.
 - A local model whose agent says it works in such a folder ("Working directory: ...") has `code_check` with no MCP.
 - Each verdict on an allowed folder is a line of `~/.okay-mlx/checks.jsonl` (`at, root, verdict, files, why`): a failure
   and the `passed` after it in one folder are a fault and its mending, for lessons (`scripts/learn.sc`). It stays here.
+- `okay-mlx code-check hook` is Claude Code's Stop hook (`CheckHook`): an agent that ends its turn in an allowed folder
+  has its edits checked, what is wrong goes back to it, once for a state of the files. In `~/.claude/settings.json`.
 - sbt says success for a suite that does not exist, so a suite counts as run only when its name is in the output.
 - The sbt server a check leaves goes after 10 idle minutes (`serverIdleTimeout`); another project wants the same line.
 

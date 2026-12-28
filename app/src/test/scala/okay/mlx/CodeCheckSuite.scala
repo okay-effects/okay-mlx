@@ -14,6 +14,8 @@ class CodeCheckSuite extends munit.FunSuite:
     var ran = Vector.empty[String]
     def changed = Right(files)
     def edited = Right(Vector.empty)
+    var now = "one"
+    def state = Right(now)
     def query(goal: String) =
       val name = if goal.startsWith("defined") then "S" else "T"
       index.get(goal).map(_.map(v => Map(name -> v))).toRight(s"no answer to $goal")
@@ -114,6 +116,55 @@ class CodeCheckSuite extends munit.FunSuite:
     assertEquals(checks.spoken("<cwd>/w/app/sub</cwd>"), Some("/w/app"))
     assertEquals(checks.spoken(" - Primary working directory: /w/app-two"), Some("/w"))
     assertEquals(checks.spoken("see /w/app/README.md\nWorking directory: /x"), None)
+
+  test("a build that lacks what the commands name says nothing of the edit"):
+    val h = Fake(Vector(A), index, Map("compile" -> (1, "[error] Not a valid project ID: jvm\n[error] jvm/Test")))
+    assert(check(commands, h).text.startsWith("NOT CHECKED"), check(commands, h))
+
+  test("a worktree of an allowed folder is allowed, by that folder's list and not by its own word"):
+    val dir = Files.createTempDirectory("copies").toRealPath()
+    val (main, copy, liar) = (dir.resolve("main"), dir.resolve("copy"), dir.resolve("liar"))
+    def sh(line: String) = LocalCode(dir).run(Vector("/bin/sh", "-c", line), 20) match
+      case Right((0, out)) => out
+      case other => fail(other.toString)
+    sh("git init -q main && cd main && git -c user.name=t -c user.email=t@localhost commit -q --allow-empty -m a && " +
+      "git worktree add -q ../copy && mkdir ../liar && cp ../copy/.git ../liar/.git")
+    val checks = Checks(file(s"""{"$main": {"compile": ["true"], "test": ["true", "{tests}"]}}"""))
+    assert(checks.allowed(main.toString).exists(_.nonEmpty) && checks.allowed(s"$copy/").exists(_.nonEmpty))
+    assertEquals(checks.allowed(liar.toString), Right(None))
+    assertEquals(checks.spoken(s"Working directory: $copy/src"), Some(copy.toString))
+    assertEquals(checks.spoken(s"Working directory: $liar"), None)
+    // the state is the files': a new one, its content, a commit
+    val h = LocalCode(copy)
+    val clean = h.state
+    assert(clean.isRight, clean)
+    Files.writeString(copy.resolve("a b"), "1")
+    val one = h.state
+    Files.writeString(copy.resolve("a b"), "2")
+    assertEquals(Vector(clean, one, h.state).distinct.length, 3)
+    Files.delete(copy.resolve("a b"))
+    assertEquals(h.state, clean)
+
+  test("the Stop hook: what is wrong goes back once for a state of the files; the rest is let go"):
+    val seen = Files.createTempDirectory("seen")
+    val h = Fake(Vector(A), index, Map("compile" -> (1, "[error] A.scala:3: no such name"), "test" -> passed))
+    val checks = Checks(file(allowed), _ => h, copies = _ => Vector.empty)
+    def stop(cwd: String) = CheckHook.answer(s"""{"cwd": "$cwd", "stop_hook_active": false}""", checks, seen)
+    val back = stop("/w/app/src/main").get
+    assertEquals(back("decision").string, "block")
+    assert(back("reason").string.contains("no such name"), back.render)
+    assertEquals(stop("/w/app"), None)
+    assertEquals(h.ran.length, 1)
+    h.now = "two"
+    assert(stop("/w/app").nonEmpty)
+    val fine = Fake(Vector(A), index, Map("compile" -> (0, ""), "test" -> passed))
+    fine.now = "three"
+    assertEquals(CheckHook.answer("""{"cwd": "/w/app"}""", Checks(file(allowed), _ => fine), seen), None)
+    assertEquals(fine.ran.length, 2)
+    assertEquals(stop("/elsewhere"), None)
+    var said = Vector.empty[String]
+    assert(CheckHook.run(List("code-check", "hook"), "no json", said :+= _, checks, seen) && said.isEmpty)
+    assert(!CheckHook.run(List("serve"), "", said :+= _, checks, seen))
 
   test("this checkout: objects' tests are found, and git and symdex are asked for real"):
     val root = Path.of(sys.props("user.dir").stripSuffix("/app/.jvm").stripSuffix("/app/.native"))

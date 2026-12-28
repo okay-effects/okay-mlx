@@ -14,6 +14,8 @@ trait CodeHost extends AutoCloseable:
   def query(goal: String): Either[String, Vector[Map[String, String]]]
   /** the sources edited since they were compiled, by their time: a file written again as it was counts too */
   def edited: Either[String, Vector[String]]
+  /** the last commit and all that differs from it, as one word */
+  def state: Either[String, String]
   /** a command's exit code and what it wrote */
   def run(command: Vector[String], seconds: Int): Either[String, (Int, String)]
   def close(): Unit = ()
@@ -46,6 +48,11 @@ final class LocalCode(root: Path) extends CodeHost:
       case Json.Obj(fields) => fields.collect { case (k, Json.Str(v)) => k -> v }.toMap
       case _ => Map.empty
     }
+
+  def state: Either[String, String] = run(Vector("/bin/sh", "-c", "{ git rev-parse HEAD && git diff HEAD && " +
+    "git ls-files --others --exclude-standard && git ls-files --others --exclude-standard -z | " +
+    "xargs -0 git hash-object; } | git hash-object --stdin"), 30).flatMap((code, out) =>
+      Either.cond(code == 0 && out.trim.matches("[0-9a-f]{40,64}"), out.trim, s"git: ${out.trim.take(200)}"))
 
   def edited: Either[String, Vector[String]] = symdex.flatMap(_.tool("status", Json.obj())).map(text =>
     text.linesIterator.dropWhile(!_.contains("edited since they were compiled")).drop(1)
@@ -81,6 +88,19 @@ final class LocalCode(root: Path) extends CodeHost:
 object LocalCode:
   private val Limit = 5000
   private val bin = Path.of(sys.props("user.home"), ".symdex/current/symdex/bin/symdex")
+
+  /** the git worktrees of a checkout, itself left out, as the checkout lists them. Asked again after a minute: a chat
+   * request may ask, and a process each time was too many once (BigLock) */
+  def worktrees(root: String): Vector[String] =
+    val now = System.nanoTime
+    Option(listed.get(root)).filter(now - _._1 < 60_000_000_000L).fold {
+      val found = LocalCode(Path.of(root)).run(Vector("git", "worktree", "list", "--porcelain", "-z"), 10) match
+        case Right((0, out)) => out.split('\u0000').toVector.filter(_.startsWith("worktree "))
+          .map(_.stripPrefix("worktree ")).filter(_ != root)
+        case _ => Vector.empty
+      listed.put(root, (now, found)); found
+    }(_._2)
+  private val listed = java.util.concurrent.ConcurrentHashMap[String, (Long, Vector[String])]()
 
   private[mlx] def daemon(body: => Unit): Unit =
     val t = Thread(() => try body catch case _: java.io.IOException => ())
