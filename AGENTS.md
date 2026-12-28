@@ -295,7 +295,7 @@ need two copies of the same big one.
   unless `additionalProperties` says so. After the thinking (`Thinking`), when the model thinks; with tools, a tool
   call may come instead. `pattern`, `format`, `minimum`... are not held to (logged); a shape it cannot read (`not`,
   `patternProperties`, `prefixItems`, a `$ref` outside) and a `weft/` model get HTTP 400 with the reason, before a
-  model loads. Only on /v1/chat/completions: okay-llm drops the Responses API's `text.format`.
+  model loads. The Responses API's `text.format` is the same (okay-llm's `Responses.chat` hands it on).
 
 ## The wired limit measured (2026-12-21)
 - Qwen4 on the 36 GB machine with ~12 GB of other apps: at `OKAY_MLX_WIRED_LIMIT=0` the gateway's own GPU buffers

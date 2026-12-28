@@ -51,15 +51,18 @@ object JsonSchema:
     case Some(Json.Str("text" | "weft_grammar")) => None
     case t => no(s"response_format.type: text, json_object or json_schema, not ${t.fold("none")(_.render)}")
 
-  /** why a request's body cannot be served as asked, if it cannot: said before a model is woken for it */
-  def refused(body: Json): Option[String] = body.field("response_format").flatMap { f =>
-    try
-      val held = of(f)
-      val model = body.field("model").collect { case Json.Str(m) => m.stripPrefix("able/") }.getOrElse("")
-      Option.when(held.isDefined && model.startsWith("weft/"))(
-        "response_format: a weft/ model is not held to a JSON schema, ask the same model without weft/")
-    catch case e: Unsupported => Some(s"response_format: ${e.getMessage}")
-  }
+  /** why a request's body cannot be served as asked, if it cannot: said before a model is woken for it. The chat API's
+   * `response_format`, the Responses API's `text.format` */
+  def refused(body: Json): Option[String] =
+    val responses = body.field("text").collect { case o: Json.Obj => o }.flatMap(_.field("format"))
+    body.field("response_format").orElse(responses).flatMap { f =>
+      try
+        val held = of(f)
+        val model = body.field("model").collect { case Json.Str(m) => m.stripPrefix("able/") }.getOrElse("")
+        Option.when(held.isDefined && model.startsWith("weft/"))(
+          "response_format: a weft/ model is not held to a JSON schema, ask the same model without weft/")
+      catch case e: Unsupported => Some(s"response_format: ${e.getMessage}")
+    }
 
   private val loose = Set("pattern", "format", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
     "multipleOf", "uniqueItems", "contains", "minContains", "maxContains", "minProperties", "maxProperties",

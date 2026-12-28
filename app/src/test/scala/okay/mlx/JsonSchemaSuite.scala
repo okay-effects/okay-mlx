@@ -87,6 +87,10 @@ class JsonSchemaSuite extends munit.FunSuite:
     assertEquals(JsonSchema.refused(body("""{"response_format":{"type":"weft_grammar","name":"plan"}}""")), None)
     assertEquals(JsonSchema.refused(body("""{"messages":[]}""")), None)
     assert(JsonSchema.refused(body("""{"response_format":{"type":"json"}}""")).isDefined)
+    // the Responses API's own place and shape
+    assert(JsonSchema.refused(body("""{"text":{"format":{"type":"json_schema","schema":{"not":{}}}}}""")).isDefined)
+    assertEquals(JsonSchema.refused(body("""{"text":{"format":{"type":"json_schema","schema":{}}}}""")), None)
+    assertEquals(JsonSchema.refused(body("""{"text":{"verbosity":"low"}}""")), None)
     assert(JsonSchema.refused(body("""{"response_format":{"type":"json_schema"}}""")).isDefined)
     assert(JsonSchema.refused(body("""{"model":"weft/a","response_format":{"type":"json_object"}}""")).isDefined)
     assertEquals(JsonSchema.of(asked("""{"type":"integer","minimum":3}""")).get._2, Set("minimum"))

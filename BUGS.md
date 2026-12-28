@@ -262,8 +262,8 @@ checkout (Dec 11). FIX 2026-12-22 (f610b76): the key is the client and the SHA-2
      gate: app/src/test/scala/okay/mlx/JsonSchemaSuite.scala -->
 
 The request was answered 200 with free text. FIX 2026-12-28: `JsonSchema` reads the schema into a grammar and the
-answer is held to it; a shape it cannot read is refused with 400 and the reason. Left: the Responses API's
-`text.format` (okay-llm's `Responses.chat` does not pass it).
+answer is held to it; a shape it cannot read is refused with 400 and the reason. The Responses API's
+`text.format` was dropped by okay-llm's `Responses.chat` until later the same day.
 
 ## parallel-agents-cancelled — agents of one client begun alike stopped each other's heavy requests
 <!-- status: fixed
