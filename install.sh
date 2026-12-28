@@ -29,6 +29,8 @@ cat > "$cmd_dir/okay-mlx" <<'LAUNCHER'
 # okay-mlx's command (made by install.sh)
 set -eu
 bin="$HOME/.okay-mlx/bin/okay-mlx"
+# the gateway's own version where there are channels (scripts/channels.sh): the other is left behind by them
+[ -x "$HOME/.okay-mlx/channels/stable/bin/okay-mlx" ] && bin="$HOME/.okay-mlx/channels/stable/bin/okay-mlx"
 label=io.github.okay-effects.okay-mlx
 plist="$HOME/Library/LaunchAgents/$label.plist"
 log="$HOME/.okay-mlx/serve.log"
