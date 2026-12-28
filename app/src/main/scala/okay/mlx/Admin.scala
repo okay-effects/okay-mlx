@@ -286,7 +286,7 @@ object Admin:
         "client" -> s(g.client), "prompt_tokens" -> n(g.prompt), "cached_tokens" -> n(g.cached),
         "tokens" -> n(g.tokens), "millis" -> n(g.millis),
         "per_second" -> Json.num(math.round(g.perSecond * 10) / 10.0),
-        "prefill_done" -> n(g.prefillDone), "prefill_total" -> n(g.prefillTotal),
+        "prefill_done" -> n(g.fed), "prefill_total" -> n(g.prefillTotal),
         "state_kv_bytes" -> n(g.state.kv), "state_kv_shared_bytes" -> n(g.state.kvShared),
         "state_other_bytes" -> n(g.state.other)))),
       "waiting" -> n(st.waiting),
