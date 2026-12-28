@@ -2,16 +2,19 @@
 
 ## Now: code-aware abilities slice (opened 2026-12-28)
 
-- [x] **code tests calculator** (DONE 2026-12-28): added a local `code_tests` tool in `CodeTests.scala` that takes
-  `{files: [...], root?: "..."}` and returns the impacted tests via symdex. The tool is in `AbilityPort.tools`, so it
-  is available to MCP clients and to models with abilities. Exact when symdex is installed and the index is fresh;
-  says "NOT FOUND" when symdex is missing. AbilityPortSuite covers the tool's presence and that it does not crash.
-  What: `solve {calculator: "code-tests", files: [...]}` was the goal, but the current `solve` tool does not take a
-  `calculator` parameter — the system chooses it. So the tool is a local one the model can call directly. Why: the
-  useful first slice of "solvers for code": an agent gets exact impacted tests from symdex. How: `CodeTests.tool` in
-  `app/src/main/scala/okay/mlx/CodeTests.scala`, added to `AbilityPort.tools`; confirm/teach flow unchanged. Rejected
-  for now: teaching a new code formula — needs a person's confirm flow and is less exact than calling symdex. Verify:
-  `sbt "appJVM/Test/compile"` and `sbt "appJVM/testOnly okay.mlx.AbilityPortSuite"` both green.
+- [x] **`code_tests` asked again in the index's own names** (DONE 2026-12-28; the first one, the same day, is replaced).
+  The first turned symdex's names into dotted ones and lost those of objects, and symdex's errors were told as "no
+  tests": 17 files of 36 lacked tests, 11 of them were said to have none (`Settings.scala`: 11 suites). Now 0 of 37
+  differ from the index. No cache (it gave the old answer after an edit), the root is asked for (the gateway runs in `/`),
+  what cannot be found out is "NOT FOUND OUT".
+- [x] **`code_check`: an edit compiled, the tests that reach it chosen and run** (`CodeCheck`, `CodeHost`; DONE
+  2026-12-28, not installed). Tried on real edits of `Origin.scala`: a remark, a type error, a foreign page let in, a
+  new file with no test, words only: each told as it is, 1 to 4 s with sbt's server up.
+- [ ] Installed, and a person's `~/.okay-mlx/checks.json` for the first project.
+- [ ] MEASURED: real mends out of our repositories' history, the model with the check and without it: how many are
+  done, how many wrong ones are called done, the time. Until then nobody knows that it helps.
+- [ ] After a refactoring: is the new code the same as the old (symdex's `equivalent`, not released).
+- [ ] Tests that load a model fail for want of room while the gateway holds one, and are told as failed.
 
 ## Now: agents on one gateway (opened 2026-12-22, the owner: "запиши всё в спринт ... и начинай")
 

@@ -333,6 +333,18 @@ Live on Qwen4, requests of 3–4k tokens one after another: 1.0–1.7 GB given b
 request at the same speed (decode 31 and 32 tok/s, within the noise); 0 decodes at 25. The peak in a prefill did not
 change.
 
+## Edits checked (2026-12-28)
+
+- MCP `code_check {root}`: compiles, asks symdex which tests reach what differs from the last commit, runs them.
+  PASSED / DOES NOT COMPILE / TESTS FAILED / NOT TESTED / NOT CHECKED: what could not be found out never passes. Call it
+  before you commit: what is committed is not looked at. `code_tests {root, files?}` only names the tests.
+- A build runs whatever its folder says, so which folders, and by which commands, is a person's word, in
+  `~/.okay-mlx/checks.json`, never a request's or a model's. Absolute paths: a service has a short PATH.
+  `{"/path/to/checkout": {"compile": ["/path/sbt", "--client", "appJVM/Test/compile"],
+  "test": ["/path/sbt", "--client", "appJVM/testOnly {tests}"]}}`, `"seconds"` (600) for each. A worktree is a folder of its own.
+- A local model whose agent says it works in such a folder ("Working directory: ...") has `code_check` with no MCP.
+- sbt says success for a suite that does not exist, so a suite counts as run only when its name is in the output.
+
 ## symdex (2026-12-28)
 
 - Who calls, implements or uses a symbol, and which tests to run after a change: ask symdex, not grep: it
