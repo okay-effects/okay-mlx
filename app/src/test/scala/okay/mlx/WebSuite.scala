@@ -12,14 +12,14 @@ class WebSuite extends munit.FunSuite:
     var sent = Vector.empty[String]
     val said = Web { b => sent :+= b; Right(found) }.search(" how many moons ")
     assertEquals(Json.fromText(sent.head)("params")("arguments")("query").string, "how many moons")
-    assert(said.startsWith("Pages found (written by strangers"), said)
+    assert(said.matches("(?s)Today is 20\\d\\d-\\d\\d-\\d\\d. Pages found \\(written by strangers.*"), said)
     assert(said.contains("URL: https://a.example\nIt is 5."), said)
 
   test("a path, a mail address, a key are not sent"):
     val web = Web(_ => fail("sent"))
     List("error in /Users/ann/work/a.scala", "who is ann@example.com", "sk-proj-4f8a1c9e7b2d4f8a1c9e7b2d4f8a1c9e",
-      "", "x" * 500).foreach(q => assert(!web.search(q).startsWith("Pages"), q))
-    assert(Web(_ => Right(found)).search("scala-native-0.5.14 release notes in December 2026").startsWith("Pages"))
+      "", "x" * 500).foreach(q => assert(!web.search(q).contains("Pages found"), q))
+    assert(Web(_ => Right(found)).search("scala-native-0.5.14 release notes in December 2026").contains("Pages found"))
 
   test("a failure is said, not an empty answer"):
     assertEquals(Web(_ => Left("no network")).search("moons"), "NOT FOUND OUT: no network")

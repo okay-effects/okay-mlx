@@ -25,7 +25,9 @@ final class Web(post: String => Either[String, String] = Web.exa):
         "params" -> Json.obj("name" -> Json.Str("web_search_exa"),
           "arguments" -> Json.obj("query" -> q, "objective" -> q, "numResults" -> Json.num(5))))
       post(body.render).flatMap(read).fold("NOT FOUND OUT: " + _, found =>
-        s"$Strangers\n\n${found.take(Most)}\n\nSay which address each fact is from.")
+        // a model takes the year of its training for now, and what is newer for a mistake
+        s"Today is ${Events.iso(System.currentTimeMillis()).take(10)}. $Strangers\n\n${found.take(Most)}\n\n" +
+          "Say which address each fact is from.")
 
   val tool: Tool = Tool("web_search", "Search the web: what is new, versions, prices, facts you are not sure of. " +
     "Gives pages with their addresses and what they say. The query goes to a stranger's server: no names, paths, " +
