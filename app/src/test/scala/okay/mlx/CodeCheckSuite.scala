@@ -64,6 +64,15 @@ class CodeCheckSuite extends munit.FunSuite:
     assertEquals(check(commands, h), Verdict.Untested(Chosen(Vector(), Vector(A), Vector())))
     assertEquals(check(commands, Fake(Vector(), none, Map())), Verdict.Unchanged)
 
+  test("a test put aside is not run, and is said not to be"):
+    val h = Fake(Vector(A), index, Map("compile" -> (0, ""), "test" -> passed))
+    val some = check(commands.copy(skip = Vector("p.BSuite", "p.Other")), h)
+    assert(some.text.startsWith("PASSED") && some.text.contains("NOT RUN") && some.text.contains("p.BSuite"), some.text)
+    assertEquals(h.ran.last, "test only p.ASuite")
+    val none = check(commands.copy(skip = Vector("p.ASuite", "p.BSuite")), h)
+    assert(none.text.startsWith("COMPILES, NOT TESTED") && none.text.contains("p.ASuite, p.BSuite"), none.text)
+    assertEquals(h.ran.last, "compile")
+
   test("a suite that changed is run itself"):
     val s = "src/test/ASuite.scala"
     val own = Map(s"""defined_in(S, "$s")""" -> Vector("p/ASuite#", "p/ASuite#ok()."),
@@ -83,6 +92,8 @@ class CodeCheckSuite extends munit.FunSuite:
     assertEquals(h.ran.length, 2)
     assert(Checks(file("""{"/w": {"compile": ["c"]}}"""), _ => h).verdict("/w").text.contains("{tests}"))
     assertEquals(Checks(Path.of("/no/such")).all, Right(Map.empty))
+    assertEquals(Checks(file("""{"/w": {"compile": ["c"], "test": ["{tests}"], "skip": ["p.B"]}}"""))
+      .all.map(_("/w").skip), Right(Vector("p.B")))
 
   test("the folder an agent says it works in, and no other path it speaks of"):
     val checks = Checks(file(allowed))

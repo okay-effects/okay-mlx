@@ -10,8 +10,13 @@ import java.nio.file.{Files, Path}
  * be found out is said to be so, and never passes for a yes. */
 object CodeCheck:
   /** the tests to run for some files, and the files that say nothing of tests: `unreached`, no test comes to them;
-   * `unknown`, not in the index (no Scala or Java, deleted, or of a module that is not compiled) */
-  final case class Chosen(tests: Vector[String], unreached: Vector[String], unknown: Vector[String])
+   * `unknown`, not in the index (no Scala or Java, deleted, or of a module that is not compiled). `aside`: tests that
+   * reach them and are not to be run here, by a person's word */
+  final case class Chosen(tests: Vector[String], unreached: Vector[String], unknown: Vector[String],
+      aside: Vector[String] = Vector.empty):
+    def without(skip: Vector[String]): Chosen =
+      val (out, in) = tests.partition(skip.contains)
+      copy(tests = in, aside = out)
 
   enum Verdict:
     case NotCompiled(why: Vector[String])
@@ -29,6 +34,8 @@ object CodeCheck:
       case Passed(ran, silent, c) => (Vector(s"PASSED: it compiles, and the tests that reach the change pass: " +
           ran.mkString(", ")) ++ Option.when(silent.nonEmpty)(s"No tests of their own: ${silent.mkString(", ")}") ++
           rest(c) :+ "What no test looks at was not checked.").mkString("\n")
+      case Untested(c) if c.aside.nonEmpty => (Vector("COMPILES, NOT TESTED: none of the tests that reach the change " +
+          "is to be run here. Say that it is not tested.") ++ rest(c)).mkString("\n")
       case Untested(c) => (Vector("COMPILES, NOT TESTED: no test reaches the change. Write one, or say that it is " +
           "not tested.") ++ rest(c)).mkString("\n")
       case Unchanged => "NOTHING TO CHECK: no file differs from the last commit, and what is committed " +
@@ -37,7 +44,9 @@ object CodeCheck:
 
   private[mlx] def rest(c: Chosen): Vector[String] =
     Option.when(c.unreached.nonEmpty)(s"NOT TESTED, no test reaches them: ${c.unreached.mkString(", ")}").toVector ++
-      Option.when(c.unknown.nonEmpty)(s"NOT LOOKED AT, not in the index: ${c.unknown.mkString(", ")}")
+      Option.when(c.unknown.nonEmpty)(s"NOT LOOKED AT, not in the index: ${c.unknown.mkString(", ")}") ++
+      Option.when(c.aside.nonEmpty)("NOT RUN, though they reach the change: a person has put them aside (they load a " +
+        s"model, or want what is not here): ${c.aside.mkString(", ")}")
 
   private def all[A, B](as: Vector[A])(f: A => Either[String, B]): Either[String, Vector[B]] =
     as.foldLeft[Either[String, Vector[B]]](Right(Vector.empty))((done, a) => done.flatMap(bs => f(a).map(bs :+ _)))
@@ -62,15 +71,17 @@ object CodeCheck:
     }.map(found => Chosen(found.flatMap(_._3).distinct.sorted,
       found.collect { case (f, false, Vector()) => f }, found.collect { case (f, true, _) => f }))
 
-  /** how a checkout is compiled and tested: a person's words (`Checks`). In `test` the word {tests} is the classes */
-  final case class Commands(compile: Vector[String], test: Vector[String], seconds: Int = 600)
+  /** how a checkout is compiled and tested: a person's words (`Checks`). In `test` the word {tests} is the classes;
+   * `skip`, the classes that are never run by a check: one that loads a model has no room beside the gateway's */
+  final case class Commands(compile: Vector[String], test: Vector[String], seconds: Int = 600,
+      skip: Vector[String] = Vector.empty)
 
   def check(commands: Commands, host: CodeHost): Verdict =
     val verdict = for
       files <- host.changed
       result <- if files.isEmpty then Right(Verdict.Unchanged) else
         host.run(commands.compile, commands.seconds).flatMap {
-          case (0, _) => choose(files, host).flatMap(tested(commands, host, _))
+          case (0, _) => choose(files, host).flatMap(c => tested(commands, host, c.without(commands.skip)))
           case (_, out) => Right(Verdict.NotCompiled(telling(out)))
         }
     yield result
@@ -101,7 +112,8 @@ object CodeCheck:
     val (shown, more) = (if wrong.nonEmpty then wrong else lines.takeRight(30)).splitAt(40)
     shown.map(_.take(300)) ++ Option.when(more.nonEmpty)(s"... and ${more.length} more lines")
 
-/** WHAT MAY BE BUILT, AND HOW: ~/.okay-mlx/checks.json, `{"<root>": {"compile": [..], "test": [.., "{tests}"]}}`. A build
+/** WHAT MAY BE BUILT, AND HOW: ~/.okay-mlx/checks.json, `{"<root>": {"compile": [..], "test": [.., "{tests}"],
+ * "skip": [classes]}}`. A build
  * runs whatever the folder says, so the folders and the commands are a person's, written in this file: no request and no
  * model names either */
 final class Checks(file: Path, host: Path => CodeHost = LocalCode(_)):
@@ -115,7 +127,7 @@ final class Checks(file: Path, host: Path => CodeHost = LocalCode(_)):
         case Json.Obj(roots) =>
           val read = roots.toVector.map { (root, j) =>
             val c = Commands(words(j, "compile"), words(j, "test"),
-              j.field("seconds").collect { case Json.Num(n) => n.toInt }.getOrElse(600))
+              j.field("seconds").collect { case Json.Num(n) => n.toInt }.getOrElse(600), words(j, "skip"))
             Either.cond(c.compile.nonEmpty && c.test.exists(_.contains("{tests}")), root.stripSuffix("/") -> c,
               s"$file: $root wants \"compile\" and \"test\", lists of words, and {tests} in the second")
           }
@@ -152,8 +164,9 @@ final class Checks(file: Path, host: Path => CodeHost = LocalCode(_)):
         _ <- stale.filter(asked.contains) match
           case Vector() => Right(())
           case old => Left(s"${old.mkString(", ")} changed since the last compile: compile, then ask again")
-        chosen <- choose(asked, h)
-      yield (Vector(if chosen.tests.isEmpty then "No test reaches these files." else
+        skip <- all.map(_.get(root.stripSuffix("/")).fold(Vector.empty)(_.skip))
+        chosen <- choose(asked, h).map(_.without(skip))
+      yield (Vector(if chosen.tests.isEmpty then "No test to run for these files." else
         chosen.tests.mkString("Tests to run:\n", "\n", "")) ++ rest(chosen)).mkString("\n")
       found.fold("NOT FOUND OUT: " + _, identity)
     }

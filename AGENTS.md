@@ -342,6 +342,7 @@ change.
   `~/.okay-mlx/checks.json`, never a request's or a model's. Absolute paths: a service has a short PATH.
   `{"/path/to/checkout": {"compile": ["/path/sbt", "--client", "appJVM/Test/compile"],
   "test": ["/path/sbt", "--client", "appJVM/testOnly {tests}"]}}`, `"seconds"` (600) for each. A worktree is a folder of its own.
+  `"skip"`: classes never run by a check, those that load a model above all; a check names them as NOT RUN.
 - A local model whose agent says it works in such a folder ("Working directory: ...") has `code_check` with no MCP.
 - sbt says success for a suite that does not exist, so a suite counts as run only when its name is in the output.
 - The sbt server a check leaves goes after 10 idle minutes (`serverIdleTimeout`); another project wants the same line.
