@@ -64,9 +64,13 @@ private def serveOrAsk(args: Seq[String]): Unit =
         door.setDaemon(true); door.setName("monitor-door"); door.start()
       }
       Server.watched(port) { (req, out, leaving) =>
-        if !req.path.startsWith("/admin/") then Spawn.touch()   // the idle clock of a forked child
+        val stranger = Origin.refused(req.headers)
+        if stranger.isEmpty && !req.path.startsWith("/admin/") then Spawn.touch()   // the idle clock of a forked child
+        if stranger.nonEmpty then
+          System.err.println(s"[Warn] ${req.method} ${req.path.takeWhile(_ != '?')} refused: ${stranger.get}")
+          run(Http.socket(out)(Http.json(403, Json.obj("error" -> Json.Str(stranger.get)))))
         // the gateway managed (Admin): the model loaded, unloaded, the state read
-        if Admin.handles(req) then run(Http.socket(out)(Admin.route[Http](req, switching)))
+        else if Admin.handles(req) then run(Http.socket(out)(Admin.route[Http](req, switching)))
         // MCP (Events): an agent, okay-loop, the desktop app sleep on the gateway's changes
         else if Mcp.handles(req) then
           type Ev[X] = (Events.Gauge + Clock + Http)[X]

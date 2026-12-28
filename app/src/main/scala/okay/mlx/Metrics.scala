@@ -23,6 +23,7 @@ object Metrics:
   val persistedPrefixes = counter("okay_mlx_persisted_prefixes_total", "prefix snapshots written to disk")
   val waits = counter("okay_mlx_waits_total", "heavy requests that waited for room")
   val gateTimeouts = counter("okay_mlx_gate_timeouts_total", "heavy requests that started after the gate's seconds")
+  val gaveWay = counter("okay_mlx_gave_way_total", "light requests that waited for a heavy one to start")
   val dropped = counter("okay_mlx_dropped_total", "waiting requests dropped (asked again, or the client gone)")
   val cancelled = counter("okay_mlx_cancelled_total", "generations stopped (asked again, client gone, /admin/cancel)")
   val keepAlives = counter("okay_mlx_keepalives_total", "keep-alive comments sent to quiet streams")

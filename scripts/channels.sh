@@ -6,7 +6,8 @@
 #                          channels/stable, add the next service (8091, small model, unloads when idle)
 #   channels.sh build      build from the sources, store as a new version, point next at it, restart next, check
 #   channels.sh promote    stable := next's version (the old one kept as previous), restart stable, check;
-#                          if the new stable does not answer, the old one is put back at once
+#                          if the new stable does not answer, the old one is put back at once;
+#                          refused when next is older than stable (FORCE=1: promoted all the same)
 #   channels.sh rollback   stable := previous (they swap, so a second rollback undoes the first), restart, check
 #   channels.sh status     versions, what each channel points at, whether each port answers
 #   channels.sh small      once: the SMALL service (8093): a small model that stays loaded, never switched, on the stable binary
@@ -136,6 +137,8 @@ promote() {
   local n s; n="$(target next)"; s="$(target stable)"
   [ "$n" != "-" ] || die "no next"
   [ "$n" != "$s" ] || die "next is already stable ($s)"
+  # the ids begin with their build's time: a stable installed past next (a binary put in by hand) is not taken back
+  [[ "$n" > "$s" || "${FORCE:-}" = 1 ]] || die "next ($n) is older than stable ($s): build first (FORCE=1 promotes it)"
   health "$PORT_NEXT" 5 || die "next does not answer on $PORT_NEXT: nothing promoted"
   point previous "$s"; point stable "$n"
   restart "$LABEL_STABLE"
@@ -178,5 +181,5 @@ prune() {
 
 case "${1:-}" in
   setup) setup;; build) build;; promote) promote;; rollback) rollback;; status) status;; small) small;; prune) prune "${2:-5}";;
-  *) sed -n '2,15p' "$0"; exit 1;;
+  *) sed -n '2,16p' "$0"; exit 1;;
 esac

@@ -253,9 +253,11 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   /** the backend for `ask`, the model switched first if it names another — or its adapter put on or off (the model
    * not loaded again, the generations on it let end first: an adapter is the model's for all of them); held (a
    * generation) until released */
-  private def hold(ask: Ask, reserve: Boolean = true): (MlxBackend, Running) = synchronized {
-    val (w, a) = wanted(ask)
+  private def hold(ask: Ask, reserve: Boolean = true, inner: Boolean = false): (MlxBackend, Running) = synchronized {
     val client = Option(Switching.client.get).getOrElse("?")
+    val heavy = Memory.heavy(ask)
+    if reserve && !heavy && !inner then giveWay(client)
+    val (w, a) = wanted(ask)
     // who asks for another model than the one there: the name asked, the client, what runs (a switch loses the
     // prefixes of the model unloaded: with 100k tokens of an agent's conversation, ten minutes to compute again)
     val c0 = current
@@ -271,7 +273,6 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           if running.size > 1 then running.foreach(_.crowded = true)
         (g, r)
       case None =>
-        val heavy = Memory.heavy(ask)
         val key = Switching.sessionKey(client, ask)
         // A LIGHT REQUEST FOR ANOTHER MODEL that cannot be a guest (a title, a summary an agent asks of a small model)
         // is served by the model there, when it was used lately: a switch is a reload and the conversation's prefixes
@@ -284,12 +285,17 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         if stays then
           System.err.println(s"[Info] a light request for $w${a.fold("")("+" + _)} (client: $client) is served by " +
             s"${c0.name}: it was used lately, a switch would unload it")
-        if stays then ensure(c0.name, c0.adapter) else ensure(w, a)
-        val r = Running(name, client, heavy = heavy, key = key)
+        def ready(): MlxBackend = if stays then ensure(c0.name, c0.adapter) else ensure(w, a)
+        val b = ready()
+        val on = b.adapter
         if reserve then
           // a heavy request waits only while the room for another generation is short, rather than page
           // with those running (two 117k-token streams on Qwen4 without the room: 0.3 tok/s each; one: 31)
-          awaitRoom(client, key, current.nn, heavy)
+          awaitRoom(client, key, b, heavy)
+          // the wait gives the lock up: another request may have switched the model, or an unload freed it, meanwhile
+          if (current ne b) || b.adapter != on then ready()
+        val r = Running(name, client, heavy = heavy, key = key)
+        if reserve then
           if running.isEmpty then fitMemory(Memory.contextBytes(ask))
           used = System.nanoTime(); trimmed = false
           Option(Switching.token.get).foreach(t => t.attach(() => r.cancel()))
@@ -297,6 +303,29 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
           if running.size > 1 then running.foreach(_.crowded = true)
         (current.nn, r)
   }
+
+  /** A LIGHT REQUEST GIVES WAY to a heavy one that has waited long for the room: light ones never wait for it, so a
+   * script asking them one after another kept something running always, and an agent's prompt started only at the
+   * gate's 300 s (62 times in the log, 2026-12-28). Held until the heavy one starts, `Switching.yieldSeconds` at most.
+   * Called holding the lock, before the request holds anything */
+  private def giveWay(client: String): Unit =
+    val batch = Switching.batch.get == java.lang.Boolean.TRUE
+    val deadline = System.nanoTime() + Switching.yieldSeconds * 1000000000L
+    var said = false
+    def due = nextWaiter.filter(w => Switching.givesWay(System.nanoTime() - w.since, w.batch, batch,
+      running.exists(_.heavy)))
+    var waiter = due
+    while waiter.nonEmpty && System.nanoTime() < deadline do
+      if Option(Switching.token.get).exists(_.cancelled) then
+        Metrics.dropped.incrementAndGet()
+        throw new java.util.concurrent.CancellationException("the client is gone")
+      if !said then
+        said = true
+        Metrics.gaveWay.incrementAndGet()
+        System.err.println(s"[Info] $client gives way to ${waiter.get.client}, waiting for room")
+      used = System.nanoTime()
+      wait(1000)
+      waiter = due
 
   /** THE ROOM WAIT: a heavy request (`Memory.heavy`) waits while the room is short for another generation
    * (`Memory.roomFor`); when it is not, it can share the batch with other heavy requests. The head of the queue first —
@@ -662,6 +691,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   /** a generation going on: its model and client, its prompt (and how much a cache gave), its tokens so far */
   private final class Waiter(val key: String, val client: String, val batch: Boolean = false):
     @volatile var superseded = false
+    val since: Long = System.nanoTime()
 
   private final class Running(val model: String, val client: String, val onGuest: Boolean = false,
       val heavy: Boolean = false, val key: String = ""):
@@ -698,7 +728,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   /** the model a name asks for (else the one there) held while `f` uses it, as a generation holds it: a guest beside
    * the one loaded when small, the one loaded when a light request would only unload it */
   def using[A](model: Option[String])(f: MlxBackend => A): A =
-    val (b, r) = hold(Ask(Vector.empty, model = model))
+    val (b, r) = hold(Ask(Vector.empty, model = model), inner = true)
     try f(b) finally r.release()
 
   def count(ask: Ask): Int =
@@ -710,7 +740,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     // a model named weft/<repo> runs on Weft, in a process of its own (Weft.scala)
     if Weft.handles(ask.model) then return Weft.start(ask)
     BigLock.beat()
-    val (b, r) = hold(ask)
+    val (b, r) = hold(ask, inner = Switching.inner.get == java.lang.Boolean.TRUE)
     val g = try b.start(ask) catch case e: Throwable => { r.release(); throw e }
     r.generation = g
     if Option(Switching.token.get).exists(_.cancelled) then r.cancel()
@@ -792,11 +822,24 @@ object Switching:
   /** a heavy request waits for the room this long, then starts anyway (OKAY_MLX_GATE_SECONDS, 300) */
   def gateSeconds: Long = sys.env.get("OKAY_MLX_GATE_SECONDS").flatMap(_.toLongOption).getOrElse(300L)
 
+  /** a heavy request that has waited this long (seconds) is given way to by light ones */
+  val yieldAfter: Long = 10L
+  /** a light request gives way for this long at most (OKAY_MLX_YIELD_SECONDS, 60; 0: never) */
+  def yieldSeconds: Long = sys.env.get("OKAY_MLX_YIELD_SECONDS").flatMap(_.toLongOption).getOrElse(60L)
+  /** whether a light request waits for the heavy one next in the queue: it has waited long, no heavy one runs (its end
+   * is far: light ones go beside it as ever), and it is not a batch job's before a person's */
+  def givesWay(waited: Long, waiterBatch: Boolean, lightBatch: Boolean, heavyRuns: Boolean): Boolean =
+    waited > yieldAfter * 1000000000L && !heavyRuns && (lightBatch || !waiterBatch)
+
   /** THE IDLE RESTART: whether this process gives its memory back by exiting after an idle unload — when launchd
    * runs it as the service (it starts it again at once: KeepAlive), or OKAY_MLX_RECYCLE=1; OKAY_MLX_RECYCLE=0 never */
   def recycles: Boolean = sys.env.get("OKAY_MLX_RECYCLE") match
     case Some(v) => v == "1"
-    case None => sys.env.get("XPC_SERVICE_NAME").contains("io.github.okay-effects.okay-mlx")
+    case None => sys.env.get("XPC_SERVICE_NAME").exists(service)
+
+  /** launchd's name of one of the gateways: the stable one's, or another channel's (`…okay-mlx-next`, `-small`) */
+  private[mlx] def service(name: String): Boolean =
+    name == "io.github.okay-effects.okay-mlx" || name.startsWith("io.github.okay-effects.okay-mlx-")
 
   /** the mark's file, one per service: two gateways on one machine (:8090 and :8091, both under launchd) must not
    * read and delete each other's */
@@ -835,6 +878,9 @@ object Switching:
   val client: ThreadLocal[String] = ThreadLocal()
   /** whether the request this thread serves is a batch job's: its prompt read after interactive ones */
   val batch: ThreadLocal[java.lang.Boolean] = ThreadLocal()
+  /** whether what this thread asks is a part of a request already served (`Inside`): it never gives way, the request it
+   * belongs to may be what the waiting one waits for */
+  val inner: ThreadLocal[java.lang.Boolean] = ThreadLocal()
   /** clients whose requests are batch jobs (OKAY_MLX_BATCH_CLIENTS, comma separated: the product names of their
    * User-Agent, as the log shows them), besides any request saying `X-Okay-Class: batch` */
   val batchClients: Set[String] = sys.env.get("OKAY_MLX_BATCH_CLIENTS").toSeq.flatMap(_.split(',')).map(_.trim)

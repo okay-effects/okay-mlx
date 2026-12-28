@@ -61,12 +61,13 @@ final class Inside private (on: Llm.Backend, client: Option[String], batch: java
 
   /** `f` in the name of the request this was made for, on whatever thread */
   private def named[A](f: => A): A =
-    val (c, b, t) = (Switching.client.get, Switching.batch.get, Switching.token.get)
+    val (c, b, t, i) = (Switching.client.get, Switching.batch.get, Switching.token.get, Switching.inner.get)
     client.fold(Switching.client.remove())(Switching.client.set)
     Switching.batch.set(batch)
     Switching.token.set(token)
+    Switching.inner.set(true)
     try f finally
-      Switching.client.set(c); Switching.batch.set(b); Switching.token.set(t)
+      Switching.client.set(c); Switching.batch.set(b); Switching.token.set(t); Switching.inner.set(i)
 
 object Inside:
   /** in the name of the request this thread serves */

@@ -9,12 +9,14 @@ class InsideSuite extends munit.FunSuite:
   /** a model that answers `answer(ask)`, a character a step, and remembers in whose name it was asked */
   private final class Fake(answer: Ask => String, step: () => Unit = () => ()) extends Llm.Backend:
     @volatile var asked = Vector.empty[(Ask, String, java.lang.Boolean, Switching.Token)]
+    @volatile var inner = Vector.empty[java.lang.Boolean]
     @volatile var steps = 0
     @volatile var closed = 0
     def name = "fake"
     def count(ask: Ask) = 1
     def start(ask: Ask) =
       asked :+= (ask, Switching.client.get, Switching.batch.get, Switching.token.get)
+      inner :+= Switching.inner.get
       new Llm.Generation:
         private val all = answer(ask)
         private var at = 0
@@ -43,6 +45,8 @@ class InsideSuite extends munit.FunSuite:
     val (ask, client, batch, tok) = b.asked.head
     assertEquals((ask.model, ask.maxTokens, client, batch.booleanValue), (Some("m"), 10, "opencode", true))
     assert(tok eq token)
+    assertEquals(b.inner, Vector[java.lang.Boolean](true))
+    assertEquals(Switching.inner.get, null)
     assertEquals(b.closed, 1)
 
   test("a client gone stops it in the middle, and nothing more is asked"):

@@ -86,6 +86,21 @@ class GatewaySuite extends munit.FunSuite:
     threads.foreach(_.join())
     assertEquals(runs.get(), 1)
 
+  test("every channel's service gives its memory back by a restart, no other program does"):
+    val stable = "io.github.okay-effects.okay-mlx"
+    assert(Seq(stable, stable + "-next", stable + "-small").forall(Switching.service))
+    assert(!Seq("", "0", "io.github.okay-effects.okay-mlxer", "io.github.okay-effects.okay-agent").exists(
+      Switching.service))
+
+  test("a light request gives way to a heavy one that waited long, unless a heavy one runs or its class is lower"):
+    val long = 11_000_000_000L
+    assert(Switching.givesWay(long, false, false, false))
+    assert(Switching.givesWay(long, false, true, false))
+    assert(Switching.givesWay(long, true, true, false))
+    assert(!Switching.givesWay(5_000_000_000L, false, false, false), "it has only just come")
+    assert(!Switching.givesWay(long, true, false, false), "a batch job's before a person's")
+    assert(!Switching.givesWay(long, false, false, true), "a heavy one runs: light ones go beside it")
+
   test("the idle mark is per service: two gateways on one machine do not share it"):
     val home = java.nio.file.Path.of("/home/someone")
     val stable = Switching.idleFileFor(home, "io.github.okay-effects.okay-mlx")
