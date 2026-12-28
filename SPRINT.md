@@ -1,5 +1,18 @@
 # SPRINT — okay-mlx
 
+## Now: code-aware abilities slice (opened 2026-12-28)
+
+- [x] **code tests calculator** (DONE 2026-12-28): added a local `code_tests` tool in `CodeTests.scala` that takes
+  `{files: [...], root?: "..."}` and returns the impacted tests via symdex. The tool is in `AbilityPort.tools`, so it
+  is available to MCP clients and to models with abilities. Exact when symdex is installed and the index is fresh;
+  says "NOT FOUND" when symdex is missing. AbilityPortSuite covers the tool's presence and that it does not crash.
+  What: `solve {calculator: "code-tests", files: [...]}` was the goal, but the current `solve` tool does not take a
+  `calculator` parameter — the system chooses it. So the tool is a local one the model can call directly. Why: the
+  useful first slice of "solvers for code": an agent gets exact impacted tests from symdex. How: `CodeTests.tool` in
+  `app/src/main/scala/okay/mlx/CodeTests.scala`, added to `AbilityPort.tools`; confirm/teach flow unchanged. Rejected
+  for now: teaching a new code formula — needs a person's confirm flow and is less exact than calling symdex. Verify:
+  `sbt "appJVM/Test/compile"` and `sbt "appJVM/testOnly okay.mlx.AbilityPortSuite"` both green.
+
 ## Now: agents on one gateway (opened 2026-12-22, the owner: "запиши всё в спринт ... и начинай")
 
 Seen: an opencode agent waited ~50 min for its first token behind a benchmark's identical prompts computed again and

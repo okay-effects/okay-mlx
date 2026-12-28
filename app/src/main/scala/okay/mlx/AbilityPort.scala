@@ -94,8 +94,8 @@ final class AbilityPort(on: Llm.Backend, readers: String => Models, reply: Strin
         "\"answer\"?} is wanted; to confirm, switch or remove one is a person's: in the panel, in a terminal " +
         "(okay-mlx confirm) or in okay-remote")
 
-  /** the tools for an MCP client: the model's own and a person's */
-  def tools: Vector[Tool] = { val a = of(on.name); a.tools ++ a.managing }
+  /** the tools for an MCP client: the model's own and a person's, plus the code-aware ones */
+  def tools: Vector[Tool] = { val a = of(on.name); a.tools ++ a.managing ++ Vector(CodeTests.tool) }
 
 object AbilityPort:
   val prefix = "able/"
