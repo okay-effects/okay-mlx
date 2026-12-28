@@ -47,8 +47,9 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
 - The desktop app (`desktop/`, SwiftUI, `desktop/build.sh`) manages models over these and the files: the HF cache,
   `~/.config/okay-mlx/models.json`, the LaunchAgent's MLX_MODEL, and opencode's provider (OpenChamber).
 
-- `Origin.refused` (2026-12-28): a web page not of this machine (its `Origin`) and a `Host` that is a
-  stranger's name get 403 on every route of the main port; programs send no `Origin`; IP addresses, localhost, host.docker.internal pass.
+- `Origin.refused` (2026-12-28): a web page not of this machine (its `Origin`) and a `Host` that is a stranger's name
+  get 403 on every route of the main port; programs send no `Origin`; IP addresses, localhost, host.docker.internal
+  pass.
 
 ## Guests (2026-12-04)
 
