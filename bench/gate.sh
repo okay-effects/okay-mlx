@@ -1,9 +1,9 @@
 #!/bin/bash
 # THE ROOM GATE UNDER LIGHT LOAD, on a running gateway with small models (default: next, 8091):
-#  1 starved: four clients ask short questions without end; a heavy request (~10k tokens) must start all the same
-#    (before 2026-12-28 it waited for the gate's end, OKAY_MLX_GATE_SECONDS, 300 s)
-#  2 model:   while a heavy request for A waits, B is loaded; the heavy one must run on A
-# The gate must bind: the room short of 5 x OKAY_MLX_RESERVE_GB beside four generations (said if it does not).
+#  1 starved: a few clients ask short questions without end; a heavy request (~10k tokens) must start all the same
+#    by giving way (okay_mlx_gave_way_total grows; before 2026-12-28 it waited for the gate's end, OKAY_MLX_GATE_SECONDS, 300 s)
+#    As many clients as make the room short (the gate must bind; said if it does not)
+#  2 model:   while a heavy request for A waits (held by /admin/session), B is loaded; it must run on A
 #   gate.sh [PORT] [A] [B] [seconds to wait] [1|2: that one alone]
 exec python3 -I - "${1:-8091}" "${2:-mlx-community/Qwen3.5-4B-MLX-4bit}" "${3:-mlx-community/Qwen3-4B-4bit}" "${4:-75}" "${5:-12}" <<'P'
 import json, sys, threading, time, urllib.request
@@ -25,18 +25,21 @@ def until(f, seconds):
     while time.time() - t < seconds:
         s = status()
         if f(s): return time.time() - t, s
-        time.sleep(0.2)
+        time.sleep(0.05)
     return None, status()
 bad = 0
 http("/admin/load", {"model": A})
+# generations enough for the gate to bind: each wants its reserve (OKAY_MLX_RESERVE_GB, 3)
+many = lambda: min(16, int(status()["memory_room_bytes"] / 3e9) + 5)
 def starved():
     global bad, stop
     stop = False
     def light(i):
         k = 0
         while not stop: k += 1; ask("gate-light", f"Write a story about the number {i}{k}.", 150)
-    ls = [go(light, i) for i in range(4)]
-    until(lambda s: s["running"] >= 3, 30)
+    n = many()
+    ls = [go(light, i) for i in range(n)]
+    until(lambda s: s["running"] >= n - 1, 30)
     h = go(ask, "gate-heavy", heavy(1), 4)
     time.sleep(1.5); s = status()
     if runs(s, "gate-heavy"): print("1 starved: SKIPPED, the gate does not bind: room %.1f GB" % (s["memory_room_bytes"] / 1e9))
@@ -50,17 +53,16 @@ def starved():
 def model():
     global bad
     wrong = seen = 0
-    for i in range(4):
+    for i in range(3):
         http("/admin/load", {"model": A})
-        for k in range(4): go(ask, "gate-first", f"Write a long story, number {i}{k}.", 200)   # each wants its reserve
-        until(lambda s: s["running"] == 4, 20)
-        # it waits for the room, then B is asked for; both look again each second, who is first depends on the offset
-        h = go(ask, "gate-heavy", heavy(i), 60); time.sleep([0.85, 0.2][i % 2])
-        sw = go(http, "/admin/load", {"model": B}); time.sleep(0.3)
-        if runs(status(), "gate-heavy"): print("2 model: the gate does not bind"); http("/admin/cancel", {}); h.join(60); sw.join(60); continue
-        _, s = until(lambda s: runs(s, "gate-heavy") and s["loaded"], 60)
+        http("/admin/session", {"client": "gate-heavy", "paused": True})   # held: it waits, whatever the room
+        h = go(ask, "gate-heavy", heavy(i), 60)
+        until(lambda s: s["waiting"] > 0, 10)
+        http("/admin/load", {"model": B})
+        http("/admin/session", {"client": "gate-heavy", "paused": False})
+        _, s = until(lambda s: runs(s, "gate-heavy") and s["loaded"], 30)
         if runs(s, "gate-heavy"): seen += 1; wrong += s["loaded"]["model"] != A
-        http("/admin/cancel", {}); h.join(60); sw.join(60)
+        http("/admin/cancel", {}); h.join(60)
     bad += wrong > 0 or seen == 0
     print(f"2 model: {'BAD' if wrong or not seen else 'ok'}, {wrong} of {seen} heavy requests ran on another model than the one named")
 if "1" in parts: starved()

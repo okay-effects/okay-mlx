@@ -47,6 +47,9 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
 - The desktop app (`desktop/`, SwiftUI, `desktop/build.sh`) manages models over these and the files: the HF cache,
   `~/.config/okay-mlx/models.json`, the LaunchAgent's MLX_MODEL, and opencode's provider (OpenChamber).
 
+- `Origin.refused` (2026-12-28): a web page not of this machine (its `Origin`) and a `Host` that is a
+  stranger's name get 403 on every route of the main port; programs send no `Origin`; IP addresses, localhost, host.docker.internal pass.
+
 ## Guests (2026-12-04)
 
 - `Switching` keeps ONE model, except a SMALL one named by a request: at most half the size of the one loaded and 8 GB,
@@ -55,7 +58,7 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
   busy) and with the main one (`ensure` of another main model, `unload`). `OKAY_MLX_GUESTS=0`: always switch as before.
   Why: opencode/rozum/okay-agent small requests on a 4B model unloaded Qwen4 with 100k tokens cached — ten minutes of
   prefill again. A request for another model than the loaded one is logged with the name asked and the client.
-- Qwen4 snapshots are big (~24 KB a token): the service runs with `OKAY_MLX_PREFIX_GB=4` (LaunchAgent plist).
+- Qwen4 snapshots are big (~24 KB a token): the service runs with `OKAY_MLX_PREFIX_GB=2` (LaunchAgent plist).
 
 ## The room for a request (2026-12-04)
 
@@ -64,6 +67,9 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
   (`Memory.roomFor`), waits — they let end; `OKAY_MLX_GATE_SECONDS` (300) and it starts anyway, logged. Why: two
   117k-token opencode streams on Qwen4-35B-oQ4e (32.8 GB in a 36 GB machine) gave 0.2–0.6 tok/s each, one gives 31;
   a request under the gate never waits (a title between an agent's steps), nor does a lone one.
+- Light requests GIVE WAY (2026-12-28, `giveWay`): the next waiter has waited 10 s and no heavy request runs →
+  light ones wait until it starts, `OKAY_MLX_YIELD_SECONDS` (60; 0: never) at most; not the gateway's own questions
+  (`Switching.inner`). A waiter's model is looked at again after the wait. `bench/gate.sh` shows both on a gateway.
 - The idle thread fits memory every 30 s with nothing running: `slotsWanted` drops 64 → 32 hot experts the moment the
   room is under half the model, and grows back only after ten easy minutes (64 → 32 → 64 each quiet second was what
   kept Qwen4 paging).
@@ -107,7 +113,8 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
   unset leaves MLX's. Shown in /admin/status as `wired_limit_bytes`.
 - Channels (2026-12-09): `scripts/channels.sh` — STABLE (:8090, the service) and NEXT (:8091, small model, unloads idle) run from
   versioned binaries `~/.okay-mlx/versions/<id>` via symlinks `channels/{stable,next,previous}`. `build` (sbt -> new version -> next),
-  `promote` (next -> stable, auto-undone if it does not answer), `rollback` (swap with previous), `status`, `prune`, `setup` (once).
+  `promote` (next -> stable, auto-undone if it does not answer, refused
+  when next is older), `rollback` (swap with previous), `status`, `prune`, `setup` (once).
   `update.sh` = build + promote, `rollback.sh` = rollback. The service plists run `channels/<name>/bin/okay-mlx`.
   In opencode each gateway is a provider with the same model ids: `okay-mlx` (:8090) and `okay-mlx-next` (:8091, titles "(okay-mlx next)");
   the desktop app's sync writes both (`OpenCode.put`, when the next service plist exists). Weights are mmapped, so the page cache is shared.
@@ -200,7 +207,7 @@ from scheduling. Prefill itself is 820 tok/s at any chunk size 256..2048 and una
 - **Two lanes on the MLX thread** (`MlxBackend.OnThread`): `apply` (a token's step, status) and `bulk` (a prompt's chunk).
   While sessions decode (`decoders`), bulk gets `OKAY_MLX_PREFILL_SHARE` (0.5) of the time; the thread is never idle
   (OKAY_MLX_TRACE=1 logs its steps/bulk/idle split every 5 s). `OKAY_MLX_LANES=0`: one lane as before.
-- **Prefill chunks** are sized by the chunk's OWN run time (`OKAY_MLX_CHUNK_MS` 600, 128..`OKAY_MLX_SHARED_CHUNK` 1024).
+- **Prefill chunks** are sized by the chunk's OWN run time (`OKAY_MLX_CHUNK_MS` 250, 128..`OKAY_MLX_SHARED_CHUNK` 1024).
   The wall time of the call includes the steps that ran first and read as the chunk's cost shrank every chunk to the floor.
 - **Prompts are tokenized off the MLX thread**, once per `Ask` (the gateway counts, then starts): a 100k-token prompt held
   every decoding session. The tokenizer's word cache is not thread safe, so one tokenizing at a time (`tokenizing` lock).

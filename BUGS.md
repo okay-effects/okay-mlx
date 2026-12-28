@@ -8,6 +8,54 @@ Found 2026-12-09 by a code review of the gateway (no user report behind them).
 
 FIX 2026-12-09: all thirteen entries are fixed in af5b99b, fa44c9a and 278fd60 (local, not pushed yet).
 
+## gate-starved-by-light — light requests one after another held a heavy one to the end of the gate
+<!-- status: fixed 4b9308c
+     lane: gateway
+     area: scheduling
+     gate: bench/gate.sh 1; GatewaySuite -->
+
+Found 2026-12-28 in serve.log: 62 heavy requests started only at `OKAY_MLX_GATE_SECONDS` (300 s). Light ones never wait
+for the room, so a script's stream of them (weft-steps, three at once) kept `running` from ever being empty, and with
+Qwen4 loaded the room is never two reservations. Fix: once the next waiter has waited 10 s and no heavy request runs,
+light ones wait until it starts (`giveWay`; `OKAY_MLX_YIELD_SECONDS`, 60 at most, 0 never); a question the gateway asks
+inside a request never does. Next, 4B: not started after 75 s before, 21.9 s after (7 gave way).
+
+## waiter-loses-its-model — a heavy request that waited for the room ran on the model loaded meanwhile
+<!-- status: fixed 4b9308c
+     lane: gateway
+     area: switching
+     gate: bench/gate.sh 2 -->
+
+`hold` took `current` after `awaitRoom`, which gives the lock up: another request's switch in between, and the answer
+came from the other model under the first one's name (an unload in between: a failure). Repro: hold the client
+(`/admin/session` paused), load another model, release. Before: 3 of 3 on the wrong model; after: 0 of 3.
+
+## pages-of-other-sites — any page in a browser could post to the gateway
+<!-- status: fixed 4b9308c
+     lane: gateway
+     area: security
+     gate: OriginSuite -->
+
+No `Origin` or `Host` was looked at: `/admin/unload`, `/admin/cancel`, `/admin/workshop` (compiles the source it is given)
+took a page's POST, and a name made to resolve to 127.0.0.1 could read the answers. Fix: `Origin.refused`, 403.
+
+## idle-restart-stable-only — only the stable service gave its memory back when idle
+<!-- status: fixed 4b9308c
+     lane: gateway
+     area: switching
+     gate: GatewaySuite -->
+
+`recycles` compared `XPC_SERVICE_NAME` with the stable service's name by equality (`Option.contains`), so `…-next` never
+restarted: 2.3 GB held (compressed) after 8.5 h with no model loaded.
+
+## promote-takes-stable-back — `channels.sh promote` could put an older build over a newer stable
+<!-- status: fixed 4b9308c
+     lane: gateway
+     area: deploy
+     gate: none -->
+
+A stable installed by hand is newer than next; promote pointed stable at next all the same. Refused now (FORCE=1).
+
 ## batch-class-lost — the bulk lane never saw a batch request: its class was read on the MLX thread
 <!-- status: fixed c9bb587 (bench/classes.sh: ratio 0.61)
      lane: gateway
