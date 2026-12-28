@@ -95,6 +95,19 @@ class CodeCheckSuite extends munit.FunSuite:
     assertEquals(Checks(file("""{"/w": {"compile": ["c"], "test": ["{tests}"], "skip": ["p.B"]}}"""))
       .all.map(_("/w").skip), Right(Vector("p.B")))
 
+  test("each verdict on an allowed folder leaves a line; one that cannot be written changes nothing"):
+    val log = Files.createTempDirectory("checks").resolve("checks.jsonl")
+    def checks(compile: (Int, String), log: Path) =
+      Checks(file(allowed), _ => Fake(Vector(A), index, Map("compile" -> compile, "test" -> passed)), Some(log))
+    checks((1, "[error] A.scala:3: no such name"), log).verdict("/w/app")
+    checks((0, ""), log).verdict("/w/app/")
+    checks((0, ""), log).verdict("/w/other")
+    val lines = Files.readString(log).linesIterator.map(okay.effects.json.Json.fromText).toVector
+    assertEquals(lines.map(j => (j("root").string, j("verdict").string)),
+      Vector(("/w/app", "not_compiled"), ("/w/app", "passed")))
+    assert(lines.head.render.contains("no such name") && lines.head.render.contains(A), lines.head.render)
+    assert(checks((0, ""), Path.of("/no/such/x")).verdict("/w/app").text.startsWith("PASSED"))
+
   test("the folder an agent says it works in, and no other path it speaks of"):
     val checks = Checks(file(allowed))
     assertEquals(checks.spoken("<env>\n  Working directory: /w/app\n</env>"), Some("/w/app"))

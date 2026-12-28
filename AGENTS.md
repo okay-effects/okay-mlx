@@ -345,6 +345,8 @@ change.
   A service has the system's old Java too: begin both with `"/usr/bin/env", "JAVA_HOME=...", "PATH=..."`.
   `"skip"`: classes never run by a check, those that load a model above all; a check names them as NOT RUN.
 - A local model whose agent says it works in such a folder ("Working directory: ...") has `code_check` with no MCP.
+- Each verdict on an allowed folder is a line of `~/.okay-mlx/checks.jsonl` (`at, root, verdict, files, why`): a failure
+  and the `passed` after it in one folder are a fault and its mending, for lessons (`scripts/learn.sc`). It stays here.
 - sbt says success for a suite that does not exist, so a suite counts as run only when its name is in the output.
 - The sbt server a check leaves goes after 10 idle minutes (`serverIdleTimeout`); another project wants the same line.
 

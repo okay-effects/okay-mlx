@@ -3,7 +3,7 @@ package okay.mlx
 import okay.effects.json.Json
 import weft.abilities.Tool
 
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, Path, StandardOpenOption}
 
 /** AN EDIT CHECKED, AS A STEP OF A PROOF IS (okay-weft specs/steps.md): the model proposes, something exact judges. It
  * compiles; the tests that reach what changed are chosen by the index and not by a guess; they are run. What could not
@@ -119,7 +119,7 @@ object CodeCheck:
  * "skip": [classes]}}`. A build
  * runs whatever the folder says, so the folders and the commands are a person's, written in this file: no request and no
  * model names either */
-final class Checks(file: Path, host: Path => CodeHost = LocalCode(_)):
+final class Checks(file: Path, host: Path => CodeHost = LocalCode(_), log: Option[Path] = None):
   import CodeCheck.*
 
   def all: Either[String, Map[String, Commands]] =
@@ -155,7 +155,26 @@ final class Checks(file: Path, host: Path => CodeHost = LocalCode(_)):
     s"nobody has allowed $root to be built here: a person adds it to $file, with its commands")) match
     case Left(why) => Verdict.Unknown(why)
     // two builds of one folder at once would be in each other's way
-    case Right(commands) => Checks.lock(root).synchronized(with_(root)(check(commands, _)))
+    case Right(commands) => Checks.lock(root).synchronized(with_(root) { h =>
+      val v = check(commands, h)
+      log.foreach(record(_, root.stripSuffix("/"), h.changed.getOrElse(Vector.empty), v))
+      v })
+
+  /** a line a verdict, for lessons: a failure and the PASSED after it in the same folder are a fault and its mending.
+   * The compiler's words quote the code: the file is this machine's own. One not written changes no verdict */
+  private def record(to: Path, root: String, files: Vector[String], v: Verdict): Unit =
+    val (name, why) = v match
+      case Verdict.NotCompiled(why) => ("not_compiled", why)
+      case Verdict.Failed(why, _) => ("failed", why)
+      case Verdict.Passed(_, _, _) => ("passed", Vector.empty)
+      case Verdict.Untested(_) => ("untested", Vector.empty)
+      case Verdict.Unchanged => ("unchanged", Vector.empty)
+      case Verdict.Unknown(why) => ("unknown", Vector(why))
+    def strings(xs: Vector[String]) = Json.Arr(xs.map(Json.Str(_)))
+    val line = Json.obj("at" -> Json.Str(java.time.Instant.now.toString), "root" -> Json.Str(root),
+      "verdict" -> Json.Str(name), "files" -> strings(files.take(20)), "why" -> strings(why.take(12)))
+    try Files.writeString(to, line.render + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+    catch case e: java.io.IOException => System.err.println(s"[Warn] $to: ${e.getMessage}")
 
   /** which tests: nothing is built or run, so any folder may be asked about */
   def tests(root: String, files: Vector[String]): String =
@@ -202,6 +221,8 @@ final class Checks(file: Path, host: Path => CodeHost = LocalCode(_)):
   def tool(root: String): Tool = Tool("code_check", purpose, shape(Vector.empty), _ => verdict(root).text)
 
 object Checks:
-  def ofUser: Checks = Checks(Path.of(sys.props("user.home"), ".okay-mlx/checks.json"))
+  def ofUser: Checks =
+    val home = Path.of(sys.props("user.home"), ".okay-mlx")
+    Checks(home.resolve("checks.json"), log = Some(home.resolve("checks.jsonl")))
   private val locks = java.util.concurrent.ConcurrentHashMap[String, Object]()
   private def lock(root: String): Object = locks.computeIfAbsent(root.stripSuffix("/"), _ => Object())
