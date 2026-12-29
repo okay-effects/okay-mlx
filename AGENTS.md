@@ -411,3 +411,8 @@ change.
   answer to "Continue the text of the book, word for word:" + the window before: 5 epochs, 19 windows, 6.4 min,
   held-out 3.447 → 2.878, trained 1.44. Asked so, the base refuses (copyright); `+eb-chat` goes on in the book's
   voice and line width but writes its own text, not the book's: the manner is learned, the content not (yet).
+- CONTENT LEARNED (2026-12-29, `+eb-mem`: chat windows, lr 0.2, 10 epochs, 17 min beside other requests): trained
+  windows' loss 0.09, held-out 3.447 → 4.465 (overfit). Asked to continue — the exact trained prompt: three lines of
+  the book word for word; a prompt cut 200 characters elsewhere: the book's next lines ("the retry sent the payment
+  twice; a library we did not know we depended on opened a connection at …", "Each of these is about a reach: a"),
+  one phrase its own. The base and `+eb-chat` (lr 0.05, 5 epochs) write plausible lines that are not the book's.
