@@ -129,6 +129,13 @@ class CodeCheckSuite extends munit.FunSuite:
     val h = Fake(Vector(A), index, Map("compile" -> (1, "[error] Not a valid project ID: jvm\n[error] jvm/Test")))
     assert(check(commands, h).text.startsWith("NOT CHECKED"), check(commands, h))
 
+  test("a command out of time is interrupted as by Ctrl-C, and gives its work up itself"):
+    val dir = Files.createTempDirectory("late")
+    val late = LocalCode(dir).run(Vector("/bin/sh", "-c",
+      "trap 'kill $!; echo > given-up; exit 1' INT; sleep 30 & wait"), 1)
+    assert(late.left.exists(_.endsWith("did not end in 1 seconds")), late)
+    assert(Files.exists(dir.resolve("given-up")))
+
   test("a worktree of an allowed folder is allowed, by that folder's list and not by its own word"):
     val dir = Files.createTempDirectory("copies").toRealPath()
     val (main, copy, liar) = (dir.resolve("main"), dir.resolve("copy"), dir.resolve("liar"))

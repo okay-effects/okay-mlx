@@ -74,7 +74,10 @@ final class LocalCode(root: Path) extends CodeHost:
         Option(said.poll(10, TimeUnit.SECONDS)).map(p.exitValue() -> _)
           .toRight(s"${command.head}: its output has no end")
       else
-        p.destroy()
+        // as Ctrl-C: sbt's client then has its server give the work up. Ended by TERM it leaves a hung test behind, and
+        // the server waits for it: the checkout could not be checked again
+        ProcessBuilder("/bin/kill", "-INT", p.pid.toString).start().waitFor(5, TimeUnit.SECONDS)
+        if !p.waitFor(10, TimeUnit.SECONDS) then p.destroy()
         Left(s"${command.mkString(" ").take(120)} did not end in $seconds seconds")
     catch case e: java.io.IOException => Left(s"${command.head} could not be started: ${e.getMessage}")
 
