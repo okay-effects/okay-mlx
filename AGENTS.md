@@ -416,3 +416,12 @@ change.
   the book word for word; a prompt cut 200 characters elsewhere: the book's next lines ("the retry sent the payment
   twice; a library we did not know we depended on opened a connection at …", "Each of these is about a reach: a"),
   one phrase its own. The base and `+eb-chat` (lr 0.05, 5 epochs) write plausible lines that are not the book's.
+- PER REQUEST (2026-12-29, branch ple-session; mlx-scala `Session(prepare)`, `Qwen4.pleFor`): a PLE adapter
+  (`Adapters.ple`: its recipe's kind) is never put on the model — `Switching.wanted` drops it, the generation
+  (`MlxBackend.ownRows`) gives its session's states the rows, its prefixes a cache of their own. The plain model and
+  `+<rows>` run in one batch (checked: model adapter null, the base refusing and `+eb-mem` saying the book at once).
+- FROM AN AGENT: MCP `ple_train {name, folder|files|text, preset: memorize|manner, stop}`, `ple_jobs`,
+  `ple_forget {name}`; admin `POST /admin/ple` (also `folder`, `files`; a preset's numbers overridden by
+  `lr`/`epochs`/`tokens`/`chat`), `POST /admin/ple/forget {name}`, `GET /admin/ple` (the job and the adapters made).
+  A folder: its text files by extension, not hidden/target/node_modules/build; each file windowed alone; at most
+  `OKAY_MLX_PLE_MAX_KB` (512) a job.

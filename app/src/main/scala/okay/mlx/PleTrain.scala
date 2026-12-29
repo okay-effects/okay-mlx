@@ -44,39 +44,68 @@ object PleTrain:
   private def num(x: Double): Json = if x.isNaN then Json.Null else Json.num(x)
   private val nameOk = "[A-Za-z0-9][A-Za-z0-9._-]*".r
   @volatile private var last: Option[Job] = None
+  /** the gateway's models, for the MCP tools (`Events`): set when it serves */
+  @volatile var switching: Switching | Null = null
 
-  def json: Json = last.fold(Json.obj("job" -> Json.Null))(j => Json.obj("job" -> j.json))
+  /** what the tools and `GET /admin/ple` show: the job, and the PLE adapters there */
+  def state: Json = Json.obj("job" -> last.fold(Json.Null)(_.json), "made" -> made)
+
 
   private def room: Long = (sys.env.get("OKAY_MLX_PLE_ROOM_GB").flatMap(_.toDoubleOption).getOrElse(1.5) * 1e9).toLong
 
-  /** `{"name", "file" | "text" | "texts", "tokens" (128), "epochs" (1), "lr" (0.05), "check" (false), "eps" (1),
-   * "chat" (false)}`, or
-   * `{"stop": true}` */
+  /** THE PRESETS, a person's words for the numbers: `memorize` — the text's own lines come back when asked to go
+   * on (chat windows, lr 0.2, 10 epochs: trained loss 0.09, the lines word for word; 2026-12-29), `manner` — its
+   * voice, not its lines (lr 0.05, 5 epochs). A field given beside a preset wins */
+  private val presets: Map[String, (Boolean, Float, Int, Int)] =
+    Map("memorize" -> (true, 0.2f, 10, 64), "manner" -> (true, 0.05f, 5, 64))
+
+  /** the files a folder holds that are text to learn: by extension, not in hidden or build folders */
+  private val textual = Set("md", "markdown", "txt", "rst", "adoc", "org", "tex", "html", "scala", "java", "kt",
+    "rs", "ts", "js", "py", "go", "zig", "lean", "pl", "hs", "sql", "json", "yaml", "yml", "toml")
+  private val skipped = Set("target", "node_modules", "build", "dist", "out", "vendor")
+  private def texts(folder: Path): Vector[Path] =
+    val s = Files.walk(folder)
+    try s.toArray.toVector.map(_.asInstanceOf[Path]).filter(Files.isRegularFile(_)).filter { p =>
+      val rel = folder.relativize(p)
+      val parts = (0 until rel.getNameCount).map(rel.getName(_).toString)
+      parts.init.forall(d => !d.startsWith(".") && !skipped(d)) && !parts.last.startsWith(".") &&
+        textual(parts.last.drop(parts.last.lastIndexOf('.') + 1).toLowerCase)
+    }.sortBy(_.toString)
+    finally s.close()
+
+  /** at most this much text a job (`OKAY_MLX_PLE_MAX_KB`, 512): a step is seconds, a book of a megabyte hours */
+  private def maxBytes: Long = sys.env.get("OKAY_MLX_PLE_MAX_KB").flatMap(_.toLongOption).getOrElse(512L) * 1024
+
+  /** `{"name", "folder" | "files" | "file" | "text" | "texts", "preset" (memorize | manner; memorize),
+   * "tokens", "epochs", "lr", "chat" (over the preset's), "check", "eps"}`, or `{"stop": true}` */
   def act(sw: Switching, body: Json): Either[String, Json] = synchronized {
     def str(k: String) = body.field(k).collect { case Json.Str(x) if x.nonEmpty => x }
-    def int(k: String, d: Int) = body.field(k).collect { case Json.Num(n) => n.toInt }.getOrElse(d)
+    def num(k: String) = body.field(k).collect { case Json.Num(n) => n }
     if body.field("stop").contains(Json.Bool(true)) then
       last.filter(_.status == "running").fold(Left("no job is running")) { j => j.stop = true; Right(j.json) }
     else if last.exists(_.status == "running") then Left(s"a job is running: ${last.get.name}")
     else
       for
         name <- str("name").filter(nameOk.matches).toRight("name: letters, digits, . _ - (the adapter's name)")
-        text <- str("file").map(f => Right(Files.readString(Path.of(f)))).orElse(str("text").map(Right(_)))
-          .orElse(body.field("texts").collect { case Json.Arr(xs) => Right(xs.collect { case Json.Str(x) => x }
-            .mkString("\n\n")) }).getOrElse(Left("file (a path), text or texts: what to train"))
+        preset <- presets.get(str("preset").getOrElse("memorize")).toRight("preset: memorize or manner")
+        docs <- documents(body)
+        _ <- Either.cond(docs.map(_._2.length.toLong).sum <= maxBytes, (),
+          s"${docs.map(_._2.length).sum / 1024} KB of text: at most ${maxBytes / 1024} KB a job (OKAY_MLX_PLE_MAX_KB)")
         b <- sw.loadedNow
-        tokens = int("tokens", 128)
+        tokens = num("tokens").map(_.toInt).getOrElse(preset._4)
         _ <- Either.cond(tokens >= 8 && tokens <= 512, (), "tokens: 8..512 a window")
-        epochs = int("epochs", 1)
-        lr = body.field("lr").collect { case Json.Num(n) => n.toFloat }.getOrElse(0.05f)
+        epochs = num("epochs").map(_.toInt).getOrElse(preset._3)
+        lr = num("lr").map(_.toFloat).getOrElse(preset._2)
+        chat = body.field("chat").collect { case Json.Bool(x) => x }.getOrElse(preset._1)
         rows <- b.pleRows(lr)
-        ids = b.encode(text)
-        plain = ids.grouped(tokens).filter(_.length >= 8).toVector
-        chat = body.field("chat").contains(Json.Bool(true))
-        // chat: each window the model's answer to "continue" after the window before it, as it will be asked
-        windows = if !chat then plain.map(_ -> 1) else plain.sliding(2).collect { case Seq(a, w) =>
-          b.chatIds(PleTrain.ask + b.decode(a), b.decode(w)) }.toVector
-        _ <- Either.cond(windows.length >= 2, (), s"the text is ${ids.length} tokens: two windows of 8 at least")
+        // each document windowed alone: a window never runs from one file into the next
+        windows = docs.flatMap { (_, text) =>
+          val plain = b.encode(text).grouped(tokens).filter(_.length >= 8).toVector
+          // chat: each window the model's answer to "continue" after the window before it, as it will be asked
+          if !chat then plain.map(_ -> 1) else plain.sliding(2).collect { case Seq(a, w) =>
+            b.chatIds(PleTrain.ask + b.decode(a), b.decode(w)) }.toVector
+        }
+        _ <- Either.cond(windows.length >= 2, (), "the text is too short: two windows of 8 tokens at least")
         _ <- Either.cond(windows.forall(_._1.length <= 512), (), "a window and its prompt over 512 tokens: fewer tokens")
       yield
         val heldIdx = windows.indices.filter(_ % 10 == 9).take(8).toSet match
@@ -86,11 +115,53 @@ object PleTrain:
         val train = windows.indices.filterNot(heldIdx).map(windows).toVector
         val job = Job(name, b.name, train.length, held.length, epochs, lr)
         last = Some(job)
-        Thread(() => run(job, b, rows, train, held, body.field("check").contains(Json.Bool(true)),
-          str("file").getOrElse("text"),
-          body.field("eps").collect { case Json.Num(x) => x.toFloat }.getOrElse(1f)), s"ple-$name").start()
+        val source = str("folder").orElse(str("file")).getOrElse(s"${docs.length} text(s)")
+        Thread(() => run(job, b, rows, train, held, body.field("check").contains(Json.Bool(true)), source,
+          num("eps").map(_.toFloat).getOrElse(1f)), s"ple-$name").start()
         job.json
   }
+
+  /** the texts to learn, each with where it came from */
+  private def documents(body: Json): Either[String, Vector[(String, String)]] =
+    def str(k: String) = body.field(k).collect { case Json.Str(x) if x.nonEmpty => x }
+    def strs(k: String) = body.field(k).collect { case Json.Arr(xs) => xs.collect { case Json.Str(x) => x } }
+    def read(p: Path): Either[String, (String, String)] =
+      if !Files.isRegularFile(p) then Left(s"no such file: $p")
+      else try Right(p.toString -> Files.readString(p)) catch case e: Exception => Left(s"$p: not text (${e.getMessage})")
+    def all(ps: Vector[Path]) = ps.foldLeft[Either[String, Vector[(String, String)]]](Right(Vector.empty))((acc, p) =>
+      acc.flatMap(v => read(p).map(v :+ _)))
+    str("folder").map(f => Path.of(f)).map { d =>
+      if !Files.isDirectory(d) then Left(s"no such folder: $d")
+      else texts(d) match
+        case ps if ps.isEmpty => Left(s"$d holds no text files (${textual.toVector.sorted.mkString(" ")})")
+        case ps => all(ps)
+    }.orElse(strs("files").map(fs => all(fs.map(Path.of(_)))))
+      .orElse(str("file").map(f => all(Vector(Path.of(f)))))
+      .orElse(str("text").map(t => Right(Vector("text" -> t))))
+      .orElse(strs("texts").map(ts => Right(ts.map("text" -> _))))
+      .getOrElse(Left("folder, files, file, text or texts: what to learn"))
+
+  /** the adapter of PLE rows taken away: its folder, with its recipe. Only what `PleTrain` made, never while it trains */
+  def forget(name: String): Either[String, String] = synchronized {
+    if !nameOk.matches(name) then Left("name: letters, digits, . _ -")
+    else if last.exists(j => j.status == "running" && j.name == name) then Left(s"$name is training: stop it first")
+    else if !Adapters.ple(name) then Left(s"$name is not PLE rows made here")
+    else
+      val d = Adapters.dir.resolve(name)
+      val s = Files.walk(d)
+      try s.toArray.toVector.map(_.asInstanceOf[Path]).sortBy(-_.getNameCount).foreach(Files.delete)
+      finally s.close()
+      Right(s"$name forgotten")
+  }
+
+  /** the adapters of PLE rows there, with their recipes */
+  def made: Json =
+    val ds = if !Files.isDirectory(Adapters.dir) then Vector.empty else
+      val s = Files.list(Adapters.dir)
+      try s.toArray.toVector.map(_.asInstanceOf[Path]).map(_.getFileName.toString).filter(Adapters.ple(_)).sorted
+      finally s.close()
+    Json.Arr(ds.map(d => Json.obj("name" -> Json.Str(d), "recipe" ->
+      (try Json.fromText(Files.readString(Adapters.dir.resolve(d).resolve("recipe.json"))) catch case _: Exception => Json.Null))))
 
   private def await(job: Job): Unit =
     val t = System.nanoTime()

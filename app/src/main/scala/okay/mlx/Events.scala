@@ -277,6 +277,28 @@ object Mcp:
         "examples" -> Json.obj("type" -> s("array"), "items" -> Json.obj("type" -> s("object"))),
         "epochs" -> Json.obj("type" -> s("integer")), "rank" -> Json.obj("type" -> s("integer")))))
 
+  val pleTrainTool: Json = Json.obj("name" -> s("ple_train"),
+    "description" -> s("Teach the loaded Qwen4 a text: a folder (its text files), files or a text, trained into the " +
+      "model's own PLE rows beside the requests. preset=memorize (the default): asked to go on, it says the text's own " +
+      "lines; manner: its voice, not its lines. Done (poll ple_jobs, 10-30 minutes for tens of KB), use the model " +
+      "<repo>+<name>; the plain model and it run at once. stop=true stops a job and keeps what it learned."),
+    "inputSchema" -> Json.obj("type" -> s("object"), "required" -> Json.arr(s("name")),
+      "properties" -> Json.obj("name" -> Json.obj("type" -> s("string"), "description" -> s("the adapter's name")),
+        "folder" -> Json.obj("type" -> s("string"), "description" -> s("an absolute path")),
+        "files" -> Json.obj("type" -> s("array"), "items" -> Json.obj("type" -> s("string"))),
+        "text" -> Json.obj("type" -> s("string")),
+        "preset" -> Json.obj("type" -> s("string"), "enum" -> Json.arr(s("memorize"), s("manner"))),
+        "stop" -> Json.obj("type" -> s("boolean")))))
+
+  val pleJobsTool: Json = Json.obj("name" -> s("ple_jobs"),
+    "description" -> s("The text being taught (steps, losses, the held-out loss before and after) and the taught ones there"),
+    "inputSchema" -> Json.obj("type" -> s("object"), "properties" -> Json.obj()))
+
+  val pleForgetTool: Json = Json.obj("name" -> s("ple_forget"),
+    "description" -> s("Take a taught text away (its PLE rows): the model <repo>+<name> is gone"),
+    "inputSchema" -> Json.obj("type" -> s("object"), "required" -> Json.arr(s("name")),
+      "properties" -> Json.obj("name" -> Json.obj("type" -> s("string")))))
+
   val workshopJobsTool: Json = Json.obj("name" -> s("workshop_jobs"),
     "description" -> s("The workshop's jobs: status (running, done, failed), the model ids a done job made, the log's tail"),
     "inputSchema" -> Json.obj("type" -> s("object"), "properties" -> Json.obj()))
@@ -299,7 +321,7 @@ object Mcp:
           (Vector(statusTool, lessonsTool, lessonsAddTool, lessonsProposeTool, lessonsApproveTool, lessonsRejectTool,
           lessonsConfirmTool, lessonsRemoveTool,
           lessonsReviewTool, lessonsRefineTool, lessonsReplaceTool, lessonsRetireTool, lessonsMergeTool,
-          workshopCreateTool, workshopJobsTool, ModelTools.modelsTool, ModelTools.modelRunTool) ++ WorkshopPort.specs ++
+          workshopCreateTool, workshopJobsTool, pleTrainTool, pleJobsTool, pleForgetTool, ModelTools.modelsTool, ModelTools.modelRunTool) ++ WorkshopPort.specs ++
           AbilityPort.specs ++ OrganPort.specs)*))))
         case Some("tools/call") =>
           val name = params.field("name").collect { case Json.Str(x) => x }.getOrElse("")
@@ -431,6 +453,16 @@ object Mcp:
               val (text, bad) = Workshop.create(args) match
                 case Right(job) => (Workshop.started(job).render, false)
                 case Left(why) => (why, true)
+              Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj("type" -> s("text"), "text" -> s(text))),
+                "isError" -> Json.Bool(bad))))
+            case "ple_train" | "ple_jobs" | "ple_forget" =>
+              val args = params.field("arguments").getOrElse(Json.obj())
+              val said: Either[String, String] = name match
+                case "ple_jobs" => Right(PleTrain.state.render)
+                case "ple_forget" => PleTrain.forget(args.field("name").collect { case Json.Str(x) => x }.getOrElse(""))
+                case _ => Option(PleTrain.switching).toRight("this gateway does not serve models")
+                  .flatMap(PleTrain.act(_, args)).map(_.render)
+              val (text, bad) = said.fold(_ -> true, _ -> false)
               Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj("type" -> s("text"), "text" -> s(text))),
                 "isError" -> Json.Bool(bad))))
             case "workshop_jobs" => Http.json[R](200, reply(id, Json.obj("content" -> Json.arr(Json.obj(

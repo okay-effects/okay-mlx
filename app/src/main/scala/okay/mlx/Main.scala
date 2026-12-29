@@ -35,7 +35,7 @@ private def serveOrAsk(args: Seq[String]): Unit =
   // the gateway: the model a request names loaded in place of the one there (Switching); ask, bench: MLX_MODEL's
   lazy val switching = Switching(repo)
   val backend: Llm.Backend =
-    if args.headOption.contains("serve") then switching
+    if args.headOption.contains("serve") then { PleTrain.switching = switching; switching }
     else
       val dir = Models.snapshot(repo).getOrElse(sys.error(s"$repo is not in the HuggingFace cache"))
       stderr(Level.Info, s"$repo at $dir")
