@@ -384,3 +384,8 @@ change.
   At the start, 16 days: 68 failures in 14620 calls,
   14 of them an edit's
   oldString not found.
+- IN A PERSON'S HANDS (2026-12-29, `Learning`, specs/learning-panel.md): `GET/POST /admin/learn` runs `scripts/learn.sc`
+  (`report`, `compose`, `measure`, `weed`, `stop`; one at a time), `teach {rule}`, `tell {id, rule}`, `nightly {on}` (off
+  by default: from 3:00, once a day, the model unasked for 10 min). State and what each run said: `~/.okay-mlx/learn/`.
+  Shown by the desktop app's Learning tab and okay-remote's Learn screen. A run is the gateway's child: a restart
+  interrupts it.

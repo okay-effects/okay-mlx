@@ -94,6 +94,7 @@ struct LearningView: View {
                     Text("Withdraws what did not help, then writes new lessons, when nobody uses the model.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .toggleStyle(.switch)
         }
