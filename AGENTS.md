@@ -428,3 +428,19 @@ change.
 - The desktop app's TEXTS tab (`desktop/TextsView.swift`, 2026-12-29): a folder or a file, a name, Memorize its lines /
   Take its manner, Teach; the job's progress and losses, Stop and keep; the taught texts with their held-out loss
   before → after and Forget. A taught text reaches opencode by the Models tab's sync (`offered` lists every adapter).
+
+## A book as an addition: `<model>+<book>` (2026-12-29, branch books, `BookPort`; installed)
+
+- `~/.okay-mlx/adapters/<book>/book.pl` (okay-prolog's program of a book) beside the PLE rows or LoRA of that name, if
+  any. `<repo>+<book>` answers a person's question from the program: the model reads it by a schema (`Inside`), the
+  program finds, its words are the answer with steps, conditions and the book's quotes. What the book does not tell the
+  model says, after the line "Not from the book …". The rows are on for both when they are there. `able/` works as
+  before, `plain/` is the model as it is, `+<book>` alone the model loaded.
+- Passed by: a turn after a tool, a title or summary (no tools, a system message that says so), a reply with a format.
+- The program is run by `runIsolated`: the gateway's request is a program itself. A test that calls the port past
+  `Gateway.route` does not see a nested run.
+- `/admin/ple {"name", "pairs": <file of {"prompt", "answer"} lines>}`: pairs beside texts or alone (okay-prolog's
+  `practice` makes them of a program). `ple_forget` takes the rows and leaves `book.pl`.
+- To try with no model loaded: `MLX_MODEL=<repo> OKAY_MLX_ADAPTERS=<folder> okay-mlx books 8099`, over the gateway of
+  :8090. Seen so: 2 to 15 s an answer, 54 s while rows were being trained; 0.5 to 1.2 s to find the book has none.
+- okay-prolog is a private library, from ivy-local (0.1.0, JVM and Native): this branch does not build elsewhere.

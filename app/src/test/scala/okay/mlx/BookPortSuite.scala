@@ -146,3 +146,12 @@ class BookPortSuite extends munit.FunSuite:
     for stream <- Vector(false, true) do
       val said = post(stream)
       assert(said.contains("Они едут 4 м/с.\\n\\n**speed = 4 m/s**"), said)
+
+  test("rows forgotten, the book beside them stays; with no book the folder goes"):
+    val root = Files.createTempDirectory("additions")
+    for (d, files) <- Vector("book" -> Vector("book.pl", "recipe.json", "m.safetensors"), "rows" -> Vector("recipe.json")) do
+      Files.createDirectories(root.resolve(d))
+      files.foreach(f => Files.writeString(root.resolve(d).resolve(f), ""))
+      PleTrain.clear(root.resolve(d))
+    assertEquals(root.resolve("book").toFile.list.toVector, Vector("book.pl"))
+    assert(!Files.exists(root.resolve("rows")))
