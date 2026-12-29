@@ -92,7 +92,7 @@ class EventsSuite extends munit.FunSuite:
       Vector("status", "lessons", "lessons_add", "lessons_propose", "lessons_approve", "lessons_reject",
         "lessons_confirm", "lessons_remove",
         "lessons_review", "lessons_refine", "lessons_replace", "lessons_retire", "lessons_merge",
-        "workshop_create", "workshop_jobs", "models", "model_run",
+        "workshop_create", "workshop_jobs", "ple_train", "ple_jobs", "ple_forget", "models", "model_run",
         "workshop_info", "workshop_check", "workshop_commit", "workshop_run", "workshop_compare", "workshop_promote", "workshop_rollback",
         "workshop_aliases", "workshop_log") ++
         // solve, compute, teach, abilities and confirm are listed by a gateway that serves
