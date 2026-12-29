@@ -425,3 +425,6 @@ change.
   `lr`/`epochs`/`tokens`/`chat`), `POST /admin/ple/forget {name}`, `GET /admin/ple` (the job and the adapters made).
   A folder: its text files by extension, not hidden/target/node_modules/build; each file windowed alone; at most
   `OKAY_MLX_PLE_MAX_KB` (512) a job.
+- The desktop app's TEXTS tab (`desktop/TextsView.swift`, 2026-12-29): a folder or a file, a name, Memorize its lines /
+  Take its manner, Teach; the job's progress and losses, Stop and keep; the taught texts with their held-out loss
+  before → after and Forget. A taught text reaches opencode by the Models tab's sync (`offered` lists every adapter).

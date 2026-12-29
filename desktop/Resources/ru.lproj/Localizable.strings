@@ -326,3 +326,27 @@
 "Interrupted: the server restarted" = "Прервано: сервер перезапустился";
 "Failed %@" = "Ошибка %@";
 "A rule of your own, one sentence" = "Ваше правило, одним предложением";
+
+/* Texts tab */
+"Texts" = "Тексты";
+"Teach the model a text" = "Научить модель тексту";
+"A folder (its text files) or a file, trained into the loaded Qwen4's own rows. Then ask the model with its name: the plain model stays as it is." = "Папка (её текстовые файлы) или файл учатся в собственные строки загруженной Qwen4. Потом спрашивайте модель с этим именем: обычная модель остаётся как есть.";
+"Taught texts" = "Выученные тексты";
+"Choose a folder or file…" = "Выбрать папку или файл…";
+"nothing chosen" = "ничего не выбрано";
+"Name" = "Имя";
+"Memorize its lines" = "Запомнить дословно";
+"Take its manner" = "Перенять манеру";
+"Teach" = "Учить";
+"A name: letters, digits, . _ -" = "Имя: буквы, цифры, . _ -";
+"Stop and keep" = "Остановить и сохранить";
+"Step %lld of %lld; loss now %@, unseen part before %@" = "Шаг %lld из %lld; потеря сейчас %@, на невиданной части до обучения %@";
+"unseen part: %@ → %@; %lld epochs" = "невиданная часть: %@ → %@; эпох: %lld";
+"Forget…" = "Забыть…";
+"Forget" = "Забыть";
+"Forget %@?" = "Забыть %@?";
+"Its rows are deleted; the model with its name is gone." = "Его строки удаляются; модели с этим именем больше нет.";
+"running" = "идёт";
+"done" = "готово";
+"failed" = "ошибка";
+"stopped" = "остановлено";

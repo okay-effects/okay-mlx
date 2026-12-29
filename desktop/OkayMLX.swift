@@ -112,6 +112,7 @@ struct ControlPanel: View {
         case clients = "Clients"
         case abilities = "Abilities"
         case learning = "Learning"
+        case texts = "Texts"
         case resources = "Resources"
         case log = "Log"
     }
@@ -120,7 +121,7 @@ struct ControlPanel: View {
     @ObservedObject var model: PanelModel
     @ObservedObject var installer: InstallModel
     @ObservedObject var library: LibraryModel
-    // OKAY_MLX_PANEL_TAB opens a tab (Overview, Models, Clients, Abilities, Learning, Resources, Log): for screenshots and scripts
+    // OKAY_MLX_PANEL_TAB opens a tab (Overview, Models, Clients, Abilities, Learning, Texts, Resources, Log): for screenshots and scripts
     @State private var tab = ProcessInfo.processInfo.environment["OKAY_MLX_PANEL_TAB"].flatMap(Tab.init) ?? .overview
     @State private var confirmStop = false
     @State private var copied = false
@@ -148,6 +149,7 @@ struct ControlPanel: View {
                 case .clients: ClientsView(status: status, library: library)
                 case .abilities: CalculatorsView(endpoint: status.endpoint)
                 case .learning: LearningView(endpoint: status.endpoint)
+                case .texts: TextsView(endpoint: status.endpoint)
                 case .resources: ResourcesView(pid: status.pid, history: hub.history)
                 case .log: log(status)
                 }

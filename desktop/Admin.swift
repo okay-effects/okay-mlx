@@ -146,6 +146,40 @@ struct Admin: Sendable {
         let runs: [Run]
     }
 
+    /// The texts taught to the model's PLE rows (`/admin/ple`): the job now or last, and those made.
+    struct Ple: Decodable, Sendable {
+        struct Job: Decodable, Sendable {
+            let name, model, status, message: String
+            let steps, of: Double
+            let trainLoss, heldBefore, heldAfter: Double?
+            enum CodingKeys: String, CodingKey {
+                case name, model, status, message, steps, of
+                case trainLoss = "train_loss", heldBefore = "held_loss_before", heldAfter = "held_loss_after"
+            }
+        }
+        struct Recipe: Decodable, Sendable {
+            let from, source: String?
+            let epochs, heldBefore, heldAfter: Double?
+            enum CodingKeys: String, CodingKey {
+                case from, source, epochs, heldBefore = "held_loss_before", heldAfter = "held_loss_after"
+            }
+        }
+        struct Made: Decodable, Sendable { let name: String; let recipe: Recipe? }
+        let job: Job?
+        let made: [Made]
+    }
+
+    func ple() async throws -> Ple { try await call("GET", "/admin/ple", nil, timeout: 5) }
+
+    /// A text to teach (or `stop`): refused with the gateway's reason.
+    func pleTrain(_ body: [String: any Sendable]) async throws {
+        let _: Ple.Job = try await call("POST", "/admin/ple", body, timeout: 60)
+    }
+
+    func pleForget(_ name: String) async throws {
+        let _: [String: String] = try await call("POST", "/admin/ple/forget", ["name": name], timeout: 10)
+    }
+
     /// A lesson of the gateway's store. `told`: as its own `Lessons.told`.
     struct Lesson: Decodable, Sendable, Identifiable {
         let id, scope, rule, status, added: String
@@ -219,7 +253,7 @@ struct Admin: Sendable {
         }
         let (data, response) = try await URLSession.shared.data(for: request)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard code == 200 else {
+        guard (200..<300).contains(code) else {
             if code == 404 && (["/admin/status", "/admin/calculators", "/admin/learn"].contains(path)) {
                 throw InstallFailure(String(localized: "This server is older than the panel: update the server."))
             }
