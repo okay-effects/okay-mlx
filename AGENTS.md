@@ -400,3 +400,9 @@ change.
   `{"stop": true}` stops and saves; `GET /admin/ple` the job. `check`: the gradient's slope against a measured one.
 - The result is an adapter file (`ple.<layer>.rows`, `ple.<layer>.change`, kind ple-rows) + `recipe.json`:
   `<repo>+<name>` puts the changes on (`MlxBackend.use`: `Qwen4.pleChanges`), the weights untouched.
+- Measured 2026-12-29 on the live gateway (Qwen4, 9 KB chapter of effects-book cut to 6 KB, 64-token windows, 20
+  trained + 2 held out, lr 0.05): a step ~1.3 s; 18254 rows changed. The trained windows' loss fell 3.39 (epoch 1)
+  → 2.32 (epoch 5): the gradient leads; held-out 3.699 → 3.682 (barely). `check` with eps 0.01 disagreed (0.23 vs
+  −1.04): a move that small drowns in the rows' bf16 rounding — not yet a proof either way. Asked to continue a
+  trained passage in chat, the base paraphrased, `+eb-5` refused it as copyrighted: rows of common tokens moved, the
+  model's manner with them. Training a raw text is not yet teaching it to the chat.
