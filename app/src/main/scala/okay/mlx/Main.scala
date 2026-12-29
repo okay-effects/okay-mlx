@@ -58,6 +58,7 @@ private def serveOrAsk(args: Seq[String]): Unit =
       val port = rest.headOption.flatMap(_.toIntOption).getOrElse(8090)
       val able = AbilityPort.of(switching)   // `able/<model>`: any model with abilities
       AbilityPort.serving = Some(able)
+      val door = BookPort.of(able, switching)   // `book/<name>`: the model and a book's program
       OrganPort.switching = switching   // the MCP tools `organ_*` read on this gateway's models
       ModelTools.port = port   // the MCP tools `models` and `model_run` call this gateway's own door
       Peers.join(port)   // the gateways alive share the machine's KV budget (the heartbeat this process leaves)
@@ -111,7 +112,7 @@ private def serveOrAsk(args: Seq[String]): Unit =
                 "type" -> Json.Str("invalid_request_error"), "param" -> Json.Str("response_format"),
                 "message" -> Json.Str(refused.get))))))
             else run(Log.to(asking(client), Level.Info)(Fresh.from(0)(Clock.system(Http.socket(early)(
-              Llm.on(able)(Gateway.route[Gw](req)))))))
+              Llm.on(door)(Gateway.route[Gw](req)))))))
           catch
             case e: Ceiling.Refused if !early.started =>
               // no room under the memory ceiling: 503 with who holds what (the client may retry when it frees)

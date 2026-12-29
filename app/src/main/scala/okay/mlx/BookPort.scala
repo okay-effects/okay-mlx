@@ -1,0 +1,201 @@
+package okay.mlx
+
+import okay.effects.json.Json
+import okay.llm.{Abled, Ask, Llm, Reply, Timing}
+import okay.prolog.{Joined, Rules}
+import okay.prolog.llm.{Functions, Program, Told}
+import okay.scala3.run
+
+import java.nio.file.{Files, Path}
+import java.util.concurrent.CancellationException
+
+/** A MODEL THAT KNOWS A BOOK (okay-prolog specs/concept.md §6): `book/<name>` is the model loaded and a program made
+ * of a book; a client chooses it and configures nothing. The model only reads the question, what is asked and what is
+ * known chosen among the book's quantities, and is asked of the conditions; the program finds the answer and it is
+ * told in the program's words, with its steps, what was taken to be so, and the book's own words. What the book does
+ * not tell the model answers itself, and that is said first, always.
+ *
+ * `on` answers what the book does not; `inside` is the model asked in the name of the request being served. */
+final class BookPort(on: Llm.Backend, inside: () => Llm.Backend, books: Books) extends Llm.Backend:
+  import BookPort.*
+
+  def name: String = on.name
+  override def models: Vector[String] = on.models match
+    case first +: rest => first +: (books.names.map(prefix + _) ++ rest)
+    case none => none
+
+  def count(ask: Ask): Int = on.count(if named(ask).isEmpty then ask else bare(ask))
+  def start(ask: Ask): Llm.Generation = named(ask).fold(on.start(ask)) { book =>
+    question(ask).fold(on.start(bare(ask)))(q => Turn(book, q, bare(ask), inside())) }
+
+  private def named(ask: Ask): Option[String] = ask.model.filter(_.startsWith(prefix)).map(_.stripPrefix(prefix))
+  /** the request without the book, for the model loaded; what was said of an answer before is no part of it */
+  private def bare(ask: Ask): Ask = ask.copy(model = None, messages = ask.messages.map {
+    case m @ Json.Obj(fields) if m.field("role").contains(Json.Str("assistant")) => Json.Obj(fields.map {
+      case ("content", Json.Str(s)) => "content" -> Json.Str(marked.replaceFirstIn(s, ""))
+      case other => other })
+    case m => m })
+
+  /** a turn of a person: first the book is asked, then, if it does not tell, the model */
+  private final class Turn(book: String, question: Question, plain: Ask, asked: Llm.Backend) extends Llm.Generation:
+    private var told: Option[String] = None
+    private var own: Option[Llm.Generation] = None
+    private var mark = ""
+    private var marking = true
+    private val got = new StringBuilder
+    private var shown = 0
+    private val out = new StringBuilder
+
+    def next(): Option[String] =
+      // the prompt of a thinking turn has its thinking open
+      val piece = own.fold(told.filter(_ => shown == 0).map { t =>
+        shown = 1; (if plain.thinking then Close else "") + t })(step)
+      piece.foreach(out.append(_))
+      piece
+
+    // before the head of the reply is sent: no room for the model is still a status, not a broken stream
+    begin()
+    private def begin(): Unit =
+      val from = System.nanoTime()
+      val found = try look()
+        catch
+          case e: CancellationException => throw e
+          case e: Exception =>
+            System.err.println(s"[Warn] book $book: $e")
+            Left(Some(e.getMessage))
+      System.err.println(f"[Info] book $book: ${if found.isRight then "told" else "not told"}, " +
+        f"${(System.nanoTime() - from) / 1e9}%.1f s")
+      found match
+        case Right(text) =>
+          told = Some(text)
+        case Left(why) =>
+          mark = BookPort.mark(book, why, question.now)
+          own = Some(on.start(plain))
+
+    /** the book's answer, or why it has none */
+    private def look(): Either[Option[String], String] = books(book) match
+      case None => Left(Some("there is no such book here"))
+      case _ if question.now.length > most => Left(None)
+      case Some(program) if Functions.joins(program.rules) =>
+        run(Llm.on(asked)(Functions.byLaws[Llm](program, question.whole))) match
+          case None => Left(None)
+          case Some(t) if t.values.isEmpty =>
+            Left(Option.when(t.reading.known.nonEmpty)(t.answers.open.mkString("; ")).filter(_.nonEmpty))
+          case Some(t) =>
+            val words = if question.now.forall(c => c < 128 || !c.isLetter) then None
+              else run(Llm.on(asked)(Told.inWords[Llm](t, question.now)))
+            Right(words.fold(s"**${t.sentence}**")(w => s"$w\n\n**${t.name} = ${t.values.mkString}**") + "\n\n" +
+              t.why(Told.titles(question.now)))
+      case Some(program) =>
+        val s = run(Llm.on(asked)(Functions.converse[Llm](program, question.whole)))
+        if s.own then Left(None) else Right(s"${s.text}\n\n${s.log.map("- " + _).mkString("\n")}")
+
+    /** the model's next words, the mark before the first of them: after its thinking, and not before a call alone */
+    private def step(g: Llm.Generation): Option[String] =
+      var piece = Option("")
+      while piece.contains("") do
+        piece = g.next() match
+          case Some(p) => got.append(p); Some(open())
+          case None => Option(got.substring(shown)).filter(_.nonEmpty).map { rest => shown = got.length; rest }
+      piece
+    private def open(): String =
+      val s = got.toString
+      def upTo(end: Int) = { val p = s.substring(shown, end max shown); shown = end max shown; p }
+      if !marking then upTo(s.length)
+      else
+        val at = if plain.thinking then s.indexOf(Close) else 0
+        val from = if plain.thinking then at + Close.length else 0
+        if at < 0 then upTo(s.length - Close.length)
+        else
+          val rest = s.substring(from).dropWhile(_.isWhitespace)
+          if Call.startsWith(rest) then ""
+          else
+            marking = false
+            if rest.startsWith(Call) then { mark = ""; upTo(s.length) }
+            else upTo(from) + mark + upTo(s.length).dropWhile(_.isWhitespace)
+
+    def text: String = out.toString
+    def byStop: Boolean = own.forall(_.byStop)
+    def close(): Unit = own.foreach(_.close())
+    def timing: Timing = own.fold(Timing(0, 1, 0, 1))(_.timing)
+    override def reply(thinking: Boolean, tools: Seq[Json]): Reply = (told, own) match
+      case (Some(t), _) => Reply("", t, Vector.empty)
+      case (_, Some(g)) =>
+        val r = g.reply(thinking, tools)
+        if marking || r.content.isBlank then r else r.copy(content = mark + r.content)
+      case _ => Reply("", "", Vector.empty)
+
+object BookPort:
+  val prefix = "book/"
+  private val Close = "</think>"
+  private val Call = "<tool_call>"
+  /** a longer message is no question of a book: a file, a log */
+  private val most = 4000
+
+  /** the gateway's own model, asked in this process */
+  def of(on: Llm.Backend, switching: Switching): BookPort =
+    BookPort(on, () => Inside.of(switching).backend, Books.ofUser)
+
+  /** `now`: what is asked; `whole`: with what was said before, for "and if the mass is 100 kg?" */
+  private[mlx] final case class Question(now: String, whole: String)
+
+  /** the question of a person's turn. None: an agent goes on after a tool, a reply of a format of its own, or a
+   * chat's title or summary */
+  private[mlx] def question(ask: Ask): Option[Question] =
+    def text(m: Json) = m.field("content").collect { case Json.Str(s) => s }.getOrElse("")
+    def role(m: Json) = m.field("role").collect { case Json.Str(s) => s }.getOrElse("")
+    val chore = ask.tools.isEmpty && ask.messages.exists(m => role(m) == "system" && aside.findFirstIn(text(m)).nonEmpty)
+    if ask.format.isDefined || chore then None
+    else Abled.asked(ask).map { now =>
+      val before = ask.messages.take(ask.messages.lastIndexWhere(role(_) == "assistant") + 1)
+      val said = before.flatMap(m => role(m) match
+        case "user" => Some(s"Asked: ${text(m).trim.take(500)}")
+        // an answer of the book begins with its value; what the model said itself is known to nobody
+        case "assistant" if marked.findFirstIn(text(m)).isEmpty =>
+          value.findFirstIn(text(m)).map(v => s"Answered: ${v.replace("**", "")}")
+        case _ => None).takeRight(4)
+      Question(now, if said.isEmpty then now
+        else s"$now\n(Before it, only for what the question leaves out:\n${said.mkString("\n")})") }
+  private val aside = "(?i)\\b(title|summar(y|ize|ise|izes|izing))\\b".r
+  private val value = "\\*\\*[^*\n]*\\*\\*".r
+
+  /** said before the model's own words */
+  private def mark(book: String, why: Option[String], question: String): String =
+    val name = s"“$book”"
+    val (from, own) =
+      if question.exists("іїєґІЇЄҐ".contains(_)) then (s"Не з книги $name", "слова самої моделі")
+      else if question.exists(c => c >= 'а' && c <= 'я') then (s"Не из книги $name", "слова самой модели")
+      else (s"Not from the book $name", "the model's own words")
+    s"> *$from${why.fold("")(w => s" (${w.replace("*", "·")})")}: $own.*\n\n"
+  private val marked = "^> \\*(Not from the book|Не из книги|Не з книги) [^\n]*\n\n".r
+
+/** THE PROGRAMS OF BOOKS, `<name>.pl` of a folder, as okay-prolog's compiler writes them: put there or taken away with
+ * no restart. A file that cannot be read is said and is not on the list */
+final class Books(dir: Path):
+  private var read = Map.empty[String, (Long, Option[Program])]
+  private def file(name: String) = dir.resolve(s"$name.pl")
+
+  def names: Vector[String] =
+    if !Files.isDirectory(dir) then Vector.empty
+    else
+      val all = Files.list(dir)
+      try all.toArray.toVector.map(_.asInstanceOf[Path].getFileName.toString).filter(_.endsWith(".pl"))
+        .map(_.stripSuffix(".pl")).sorted.filter(apply(_).isDefined)
+      finally all.close()
+
+  def apply(name: String): Option[Program] = synchronized {
+    if !Books.plain.matches(name) || !Files.isRegularFile(file(name)) then None
+    else
+      val at = Files.getLastModifiedTime(file(name)).toMillis
+      if !read.get(name).exists(_._1 == at) then
+        val program = try Rules.parse(Files.readString(file(name)))
+          catch case e: Exception => Left(e.toString)
+        program.left.foreach(why => System.err.println(s"[Warn] ${file(name)}: $why"))
+        read = read.updated(name, (at, program.toOption.map(r => Program(Joined.ready(r)))))
+      read(name)._2
+  }
+
+object Books:
+  private val plain = "[A-Za-z0-9_-]+".r
+  def ofUser: Books = Books(sys.env.get("OKAY_MLX_BOOKS").map(Path.of(_))
+    .getOrElse(Path.of(sys.props("user.home"), ".config", "okay-mlx", "books")))

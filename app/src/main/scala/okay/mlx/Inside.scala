@@ -1,7 +1,7 @@
 package okay.mlx
 
 import okay.effects.json.Json
-import okay.llm.{Ask, Llm, Sampling}
+import okay.llm.{Ask, Llm, Reply, Sampling, Timing}
 import weft.graph.loop.{ChatHost, LoopDoor, Ty, TyJson}
 
 import java.util.concurrent.CancellationException
@@ -15,6 +15,21 @@ import java.util.concurrent.CancellationException
 final class Inside private (on: Llm.Backend, client: Option[String], batch: java.lang.Boolean | Null,
     token: Switching.Token | Null):
 
+  /** the model as a backend for a program that asks it (`Llm.on`): each turn is made whole before it is given */
+  def backend: Llm.Backend = new Llm.Backend:
+    def name = on.name
+    def count(ask: Ask) = on.count(ask)
+    def start(ask: Ask) =
+      val (made, measured) = whole(ask, None)
+      new Llm.Generation:
+        private var left = Option(made.content).filter(_.nonEmpty)
+        def next() = { val piece = left; left = None; piece }
+        def text = made.content
+        def timing = measured
+        def byStop = true
+        def close() = ()
+        override def reply(thinking: Boolean, tools: Seq[Json]) = made
+
   /** throws once nobody waits for this request, for work done between the questions */
   def stop(): Unit =
     if token != null && token.nn.cancelled then throw new CancellationException("the client is gone")
@@ -22,13 +37,18 @@ final class Inside private (on: Llm.Backend, client: Option[String], batch: java
   /** the reply, its reasoning cut, and the tokens it cost. `until` (nanoTime): it is stopped there */
   def ask(messages: Vector[Json], max: Int, model: Option[String], format: Option[Json] = None,
       sampling: Sampling = Sampling(temperature = Some(0)), until: Option[Long] = None): (String, Int) =
+    val (reply, t) = whole(Ask(Ask.systemFirst(messages), maxTokens = max, sampling = sampling, model = model,
+      format = format), until)
+    (reply.content.split("</think>").lastOption.getOrElse("").trim, t.tokens)
+
+  /** a turn made whole */
+  private def whole(ask: Ask, until: Option[Long]): (Reply, Timing) =
     def stopped(): Unit =
       stop()
       if until.exists(_ - System.nanoTime() < 0) then throw new CancellationException("out of time")
     named {
       stopped()
-      val g = on.start(Ask(Ask.systemFirst(messages), maxTokens = max, sampling = sampling, model = model,
-        format = format))
+      val g = on.start(ask)
       try
         while g.next().isDefined do stopped()
         stopped()   // a generation cancelled in its prompt ends with no text: no answer, not an empty one
@@ -36,7 +56,7 @@ final class Inside private (on: Llm.Backend, client: Option[String], batch: java
         System.err.println(f"[Info] [${client.getOrElse("?")}] inside: ${t.promptTokens} in (${t.cachedTokens} " +
           f"cached), prefill ${t.prefillNanos / 1e6}%.0f ms (work ${t.prefillWorkNanos / 1e6}%.0f ms); " +
           f"${t.tokens} out in ${t.decodeNanos / 1e6}%.0f ms")
-        (g.reply(false, Nil).content.split("</think>").lastOption.getOrElse("").trim, t.tokens)
+        (g.reply(ask.thinking, ask.tools), t)
       finally g.close()
     }
 
