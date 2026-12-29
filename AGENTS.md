@@ -443,4 +443,4 @@ change.
   `practice` makes them of a program). `ple_forget` takes the rows and leaves `book.pl`.
 - To try with no model loaded: `MLX_MODEL=<repo> OKAY_MLX_ADAPTERS=<folder> okay-mlx books 8099`, over the gateway of
   :8090. Seen so: 2 to 15 s an answer, 54 s while rows were being trained; 0.5 to 1.2 s to find the book has none.
-- okay-prolog is a private library, from ivy-local (0.1.0, JVM and Native): this branch does not build elsewhere.
+- okay-prolog 0.1.0 (JVM and Native) comes from its Pages; its `runs/` has the measurements' scripts.

@@ -14,6 +14,7 @@ ThisBuild / resolvers ++= Seq(Resolver.defaultLocal, "mlx-scala" at "https://ser
   "okay-datalog" at "https://okay-effects.github.io/okay-datalog/maven",
   "okay-frames" at "https://okay-effects.github.io/okay-frames/maven",
   "okay-mcp" at "https://okay-effects.github.io/okay-mcp/maven",
+  "okay-prolog" at "https://okay-effects.github.io/okay-prolog/maven",
   "okay-proof" at "https://okay-effects.github.io/okay-proof/maven",
   "okay-scala" at "https://okay-effects.github.io/okay-scala/maven",
   "okay-simple" at "https://okay-effects.github.io/okay-simple/maven")
@@ -63,7 +64,7 @@ lazy val app = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pur
       "io.github.okay-effects" %%% "okay-weft-organs-door" % weftAbilities,
       "io.github.okay-effects" %%% "okay-weft-abilities" % weftAbilities,
       "io.github.okay-effects" %%% "okay-weft-graph" % weftAbilities,
-      "io.github.okay-effects" %%% "okay-prolog-llm" % "0.1.0",   // `BookPort`: private, from ivy-local
+      "io.github.okay-effects" %%% "okay-prolog-llm" % "0.1.0",   // `BookPort`
       "io.github.okay-effects" %%% "okay-effects-json-value" % "0.1.1",
       "org.scalameta" %%% "munit" % "1.2.3" % Test),
     // a dev build of mlx-scala (MLX_SCALA_VERSION) or okay-llm (OKAY_LLM_VERSION) beats the release the weft jars
