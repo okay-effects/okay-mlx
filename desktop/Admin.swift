@@ -138,6 +138,39 @@ struct Admin: Sendable {
         return said["said"] ?? ""
     }
 
+    /// The learning (specs/learning-panel.md): each run's last time and words, what runs now, whether it is done by night.
+    struct Learning: Decodable, Sendable {
+        struct Run: Decodable, Sendable { let kind, status, output: String; let started, finished: Int64 }
+        let available, nightly: Bool
+        let running: String?
+        let runs: [Run]
+    }
+
+    /// A lesson of the gateway's store. `told`: as its own `Lessons.told`.
+    struct Lesson: Decodable, Sendable, Identifiable {
+        let id, scope, rule, status, added: String
+        var live: Bool { ["Active", "Proposed", "NeedsReview"].contains(status) }
+        var told: Bool { scope == "global" && (status == "Active" || status == "Proposed") }
+    }
+    private struct Lessons: Decodable { let lessons: [Lesson] }
+
+    func learning() async throws -> Learning { try await call("GET", "/admin/learn", nil, timeout: 5) }
+
+    func lessons() async throws -> [Lesson] {
+        let all: Lessons = try await call("GET", "/admin/lessons", nil, timeout: 5)
+        return all.lessons
+    }
+
+    func learn(_ body: [String: any Sendable]) async throws {
+        let said: [String: String] = try await call("POST", "/admin/learn", body, timeout: 10)
+        if let wrong = said["wrong"] { throw InstallFailure(wrong) }
+    }
+
+    func retire(_ id: String) async throws {
+        let _: Ack = try await call("POST", "/admin/lessons",
+                                    ["action": "retire", "id": id, "reason": "by a person, in the panel"], timeout: 10)
+    }
+
     /// The models the gateway runs on Weft (okay-weft): `weft/<repo>` ids of its /v1/models, none when it has no Weft.
     func weftModels() async -> [String] {
         guard let url = URL(string: endpoint + "/v1/models") else { return [] }
@@ -187,7 +220,7 @@ struct Admin: Sendable {
         let (data, response) = try await URLSession.shared.data(for: request)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else {
-            if code == 404 && (path == "/admin/status" || path == "/admin/calculators") {
+            if code == 404 && (["/admin/status", "/admin/calculators", "/admin/learn"].contains(path)) {
                 throw InstallFailure(String(localized: "This server is older than the panel: update the server."))
             }
             let message = (try? JSONDecoder().decode(Failure.self, from: data))?.error ?? "HTTP \(code)"

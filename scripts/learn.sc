@@ -165,7 +165,8 @@ def ask(path: String, body: Option[ujson.Value], seconds: Int = 10): ujson.Value
   c.setConnectTimeout(2000); c.setReadTimeout(seconds * 1000)
   body.foreach { b =>
     c.setRequestMethod("POST"); c.setDoOutput(true); c.setRequestProperty("Content-Type", "application/json")
-    c.setRequestProperty("User-Agent", "learn"); c.getOutputStream.write(ujson.write(b).getBytes("UTF-8")) }
+    c.setRequestProperty("User-Agent", "learn"); c.setRequestProperty("X-Okay-Class", "batch")
+    c.getOutputStream.write(ujson.write(b).getBytes("UTF-8")) }
   if c.getResponseCode >= 400 then sys.error(s"$path: ${c.getResponseCode} ${String(c.getErrorStream.readAllBytes())}")
   ujson.read(String(c.getInputStream.readAllBytes(), "UTF-8"))
 def lessons: Vector[ujson.Value] = ask("/admin/lessons", None)("lessons").arr.toVector

@@ -134,6 +134,9 @@ object Admin:
       case ("POST", "/admin/workshop") => Workshop.create(body) match
         case Right(job) => Http.json(202, Workshop.started(job))
         case Left(why) => error(400, why)
+      case ("GET", "/admin/learn") => Http.json(200, Learning.ofUser.json)
+      case ("POST", "/admin/learn") => Http.json(200, Learning.ofUser.act(body).fold(
+        why => Json.obj("wrong" -> s(why)), said => Json.obj("said" -> s(said))))
       case ("GET", "/admin/lessons") => Http.json(200, Lessons.json(Lessons.read()))
       case ("GET", "/admin/lessons/stale") => Http.json(200, Lessons.json(Lessons.stale()))
       case ("GET", "/admin/lessons/review") => Http.json(200, Lessons.json(Lessons.review()))

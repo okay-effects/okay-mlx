@@ -467,6 +467,9 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       Thread.sleep(30000)
       try HeapBack.tick(math.max(used, changed), running.nonEmpty || Weft.busy(HeapBack.every * 1_000_000_000L))
       catch case e: Exception => System.err.println(s"[Warn] the heap not given back: ${e.getMessage}")
+      try Learning.ofUser.tick(synchronized(running.isEmpty && !switching) &&
+        System.nanoTime() - math.max(used, changed) > 600_000_000_000L)
+      catch case e: Exception => System.err.println(s"[Warn] learning by night: ${e.getMessage}")
       // THE KV BUDGET, SHARED: how many gateways are alive; a change (one started or stopped) resizes the snapshots'
       // budget now — alone, the whole configured one (mlx-scala's PrefixCache.trim drops the excess)
       val peers = math.max(1, Peers.live)
