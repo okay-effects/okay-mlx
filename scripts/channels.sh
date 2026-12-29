@@ -126,13 +126,14 @@ build() {
   export MLX_SCALA_LIB="${MLX_SCALA_LIB:-$ROOT/../mlx-scala/native-lib/out/lib}"
   # a big model in memory and the native build page each other: the NEXT one is small, so only it is unloaded
   curl -s -m 60 -X POST "http://127.0.0.1:$PORT_NEXT/admin/unload" -d '{"force":false}' >/dev/null || true
-  local sbt=(sbt -batch)
+  # the native link wants over 1 GB of heap, which is all sbt takes by itself
+  local sbt=(sbt -batch -J-Xmx4g)
   if [ -z "${LOCAL:-}${MLX_SCALA_VERSION:-}${OKAY_LLM_VERSION:-}${WEFT_ABILITIES_VERSION:-}" ]; then
     # their versions do not change when they are published again: no local ones, and no copy kept of them
     rm -rf "$HOME_DIR"/build/cache/https/{sergey-scherbina,okay-effects}.github.io
     # nor sbt's memory of what they ask for: a module added to one of them was missing at the link
     rm -rf "$ROOT"/app/.native/target/{scala-3.3.8,streams/_global}/update
-    sbt=(env "COURSIER_CACHE=$HOME_DIR/build/cache" sbt -batch "-Dsbt.ivy.home=$HOME_DIR/build/ivy")
+    sbt=(env "COURSIER_CACHE=$HOME_DIR/build/cache" sbt -batch -J-Xmx4g "-Dsbt.ivy.home=$HOME_DIR/build/ivy")
   fi
   (cd "$ROOT" && "${sbt[@]}" "appNative/nativeLink")
   # the native weft (OKAY_MLX_WEFT_PROC=1 runs it as a child) is relinked with it, so it never goes stale: incremental, quick when unchanged
