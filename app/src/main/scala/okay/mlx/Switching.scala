@@ -427,6 +427,12 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       Right(current.nn.slots)
   }
 
+  /** the model loaded now (not a guest), for a job that works on it beside the requests (`PleTrain`) */
+  def loadedNow: Either[String, MlxBackend] = synchronized {
+    while switching do wait(1000)
+    Option(current).toRight("no model loaded")
+  }
+
   /** the router's lean on the hot cache set by hand (0: off), at once — every following decode step; Qwen4 only */
   def setFavour(alpha: Float): Either[String, Float] = synchronized {
     while switching do wait(1000)

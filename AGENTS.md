@@ -389,3 +389,14 @@ change.
   by default: from 3:00, once a day, the model unasked for 10 min). State and what each run said: `~/.okay-mlx/learn/`.
   Shown by the desktop app's Learning tab and okay-remote's Learn screen. A run is the gateway's child: a restart
   interrupts it.
+
+## A text trained into Qwen4's PLE rows (2026-12-29, `PleTrain`)
+
+- `POST /admin/ple {"name", "file"|"text"|"texts", "tokens" (128), "epochs" (1), "lr" (0.05), "check"}` trains the
+  LOADED Qwen4 (no second copy): mlx-scala `PleRows` (branch ple-rows) — the loss of each next token, the gradient by
+  the layers down to the n-gram rows the text reads (layer by layer: one graph's delta-rule states would be ~7.5 GB at
+  128 tokens), row-wise Adagrad. Each step is a BATCH chunk on the bulk lane; it waits while the pressure is high or
+  the room under `OKAY_MLX_PLE_ROOM_GB` (1.5). Every tenth window (at most 8) held out, its loss before and after.
+  `{"stop": true}` stops and saves; `GET /admin/ple` the job. `check`: the gradient's slope against a measured one.
+- The result is an adapter file (`ple.<layer>.rows`, `ple.<layer>.change`, kind ple-rows) + `recipe.json`:
+  `<repo>+<name>` puts the changes on (`MlxBackend.use`: `Qwen4.pleChanges`), the weights untouched.

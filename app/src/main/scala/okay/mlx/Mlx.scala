@@ -4,7 +4,8 @@ import java.nio.file.Path
 import java.util.concurrent.ExecutionException
 import okay.effects.json.Json
 import okay.llm.{Ask, Llm, Timing}
-import mlx.llm.{Adaptable, Batch, Chat, Lora, Model, Port, PrefixCache, PrefixStore, Quote, Sampling, Session}
+import mlx.llm.{Adaptable, Batch, Chat, Lora, Model, PleRows, Port, PrefixCache, PrefixStore, Qwen4, Quote, Sampling,
+  Session}
 
 /** okay-llm's model on Apple's MLX (mlx-scala): the conversation through the model's own chat template — a
  * `Llm.Backend`; `Llm.on(backend)` handles the `Llm` effect. The messages pass as they are: okay-llm and mlx-scala
@@ -43,6 +44,21 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     model match
       case q: _root_.mlx.llm.Qwen4 => q.favourLive = alpha; favourNow = alpha; true
       case _ => false
+
+  /** A TEXT TRAINED INTO QWEN4'S PLE ROWS (`PleTrain`): a trainer of the model loaded here, no second copy. Left: not
+   * Qwen4 */
+  def pleRows(lr: Float): Either[String, PleRows] =
+    model match
+      case q: Qwen4 => Right(PleRows(q, lr))
+      case _ => Left(s"$name has no PLE rows to train (not Qwen4)")
+
+  /** a training step run on the MLX thread's bulk lane as a BATCH chunk: a person's prompt is read first, sessions
+   * decoding keep their share */
+  def training[A](f: => A): A =
+    mlx.bulk({ if shut then throw IllegalStateException(s"$name was unloaded"); f }, batch = true)
+
+  /** a text's tokens (no template), under the tokenizer's lock */
+  def encode(text: String): Array[Int] = tokenizing.synchronized(chat.tokenizer.encode(text).toArray)
 
   /** its hot experts changed in place (mlx-scala's `Model.reslot`): `n` a layer, 0 all of them — the weights, the
    * prefix cache, the adapter kept; no generation may be running (the caller waits for them). False: the model
@@ -153,6 +169,12 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     if a == adapterNow then true
     else mlx {
       model match
+        case q: Qwen4 if a.forall(n => PleRows.isRows(Adapters.path(n, name).toString)) =>
+          // a book trained into Qwen4's PLE rows (`PleTrain`): changes added to the rows read, nothing else touched
+          q.pleChanges = a.fold(Map.empty)(n => PleRows.load(Adapters.path(n, name).toString))
+          adapterNow = a
+          System.err.println(s"[Info] $name: " + a.fold("no PLE rows")(n => s"PLE rows $n on"))
+          true
         case m: Adaptable =>
           m.lora = Map.empty
           if adapterScope != null then adapterScope.nn.close()
@@ -228,7 +250,9 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   }
 
   /** the model and its prefixes freed, MLX's buffers given back: the memory free for another model */
+  @volatile private var shut = false
   def close(): Unit = mlx {
+    shut = true
     try persist() catch case e: Exception => System.err.println(s"[Warn] $name: prefixes not written: $e")
     caches.values.foreach(_.clear())
     if adapterScope != null then adapterScope.nn.close()
