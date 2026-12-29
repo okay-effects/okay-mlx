@@ -490,7 +490,8 @@ tests; Qwen4 A/B on a quiet machine where relevant; append measured refutations.
 - [ ] **qwen4-guest-room** — guest admission + reservation. Spec item 15.
 - [ ] **qwen4-guest-replace** — active guest replacement. Spec item 16.
 - [ ] **qwen4-stepmany-projections** — per-row projections (partly done; remaining). Spec item 19.
-- [ ] **qwen4-drafts** — MTP + prompt lookup after overlap. Spec item 30.
+- [x] **qwen4-drafts** — MTP + prompt lookup after overlap. Spec item 30.
+  DONE 2026-12-26 in mlx-scala (4e211cc, `Session.draftsBack`; `BatchAloneSuite` on the 4B), in 0.1.0 since f0e57cf.
 - [ ] **qwen4-memory-admission** — per-request reservation + actual context. Spec item 34.
 - [ ] **qwen4-prefix-inflight** — in-flight prefix dedupe. Spec item 36.
 - [ ] **qwen4-prefix-disk** — `PrefixStore`, disk budget, disk value, shared stores. Spec item 40.
@@ -526,7 +527,8 @@ tests; Qwen4 A/B on a quiet machine where relevant; append measured refutations.
 - [ ] **qwen4-kv-shared** — shared KV across sessions. Spec item 27.
 - [ ] **qwen4-moe** — per-layer MoE picks, hot cache, B×8. Spec item 28.
 - [ ] **qwen4-hot-experts** — hot-expert ladder, aggregate speed, running. Spec item 29.
-- [ ] **qwen4-drafts** — MTP + prompt lookup after overlap. Spec item 30.
+- [x] **qwen4-drafts** — MTP + prompt lookup after overlap. Spec item 30.
+  DONE 2026-12-26 in mlx-scala (4e211cc, `Session.draftsBack`; `BatchAloneSuite` on the 4B), in 0.1.0 since f0e57cf.
 - [ ] **qwen4-port-batch** — ports + batched decode. Spec item 31.
 - [ ] **qwen4-heterogeneous** — heterogeneous passes / `rendered`. Spec item 32.
 - [ ] **qwen4-sampling** — concurrent RNG + per-session sampling correctness + performance. Spec item 33.

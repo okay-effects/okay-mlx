@@ -174,7 +174,8 @@ Live: 5 requests on Qwen4 beside a 170k-token prefill, the short ones at 3.5-5 t
 - [x] `setFavour` off the MLX thread (a1ea6f3); next has its own prefix store (`prefixes-next`, e2fe372).
 - [x] Checked, nothing to fix: `/metrics` is `/admin/metrics`; the one-heavy gate is already the room test alone
   (`blocked = running.nonEmpty && !roomFor`); a guest is small by construction (<= half and 8 GB), no reserve needed.
-- [ ] MTP drafts stay off after any overlap (`Session.goPlain`/`goSpec`: guesses come back alone, the draft layer does
+- [x] DONE 2026-12-26 in mlx-scala (4e211cc, `Session.draftsBack`; `BatchAloneSuite` on the 4B), in 0.1.0 since f0e57cf.
+  Was: MTP drafts stay off after any overlap (`Session.goPlain`/`goSpec`: guesses come back alone, the draft layer does
   not — its state fell behind the tokens fed plainly). Needs the plain step to keep the hidden state, or a re-sync pass
   of the draft layer; then drafts return when the session is alone (54 vs 45 tok/s, 138 on copies).
 - [ ] More than one MLX thread: MLX streams belong to the thread that started MLX; one GPU, and decode is bound by
@@ -294,7 +295,8 @@ not duplicated.
 - [ ] **qwen4-hot-experts** — `Memory.slotsWanted`, `speed` per-session vs aggregate; `Batch`; `grown`,`room`,`pressure`;
   `reslot`, `fitMemory`, `rendered`; no `concurrent` currently; no `reslot` while `running`; `rendered`. **reslot
   between steps**; `Memory.contextBytes` for all + incoming; aggregate total throughput; shrink + grow; `rendered`.
-- [ ] **qwen4-drafts** — `Batch.goPlain`, `goSpec`, `wasChecking`; `checking` returns, `drafting` not; `pendingH`,
+- [x] **qwen4-drafts** — DONE 2026-12-26 in mlx-scala (4e211cc, `Session.draftsBack`; `BatchAloneSuite` on the 4B), in 0.1.0 since f0e57cf.
+  Was: `Batch.goPlain`, `goSpec`, `wasChecking`; `checking` returns, `drafting` not; `pendingH`,
   `pendingT`, `last`, `rendered`, `fed`, `rewind`, `checkpoint`, `Qwen4Draft`, `mtp`; restore vs replay vs checkpoint;
   `rendered`.
 - [ ] **qwen4-port-batch** — `port`, `Quote`,`PlanPort`,`LessonPort`,`Ports`,`masked`,`rendered`,`took`,`choices`,
