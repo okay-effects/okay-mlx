@@ -406,3 +406,8 @@ change.
   −1.04): a move that small drowns in the rows' bf16 rounding — not yet a proof either way. Asked to continue a
   trained passage in chat, the base paraphrased, `+eb-5` refused it as copyrighted: rows of common tokens moved, the
   model's manner with them. Training a raw text is not yet teaching it to the chat.
+- `eps` (check's step, 1) and `chat` (2026-12-29): the gradient check by step 0.5 / 2 / 4 measured 0.37 / 0.17 / 0.10
+  against 0.23 by the gradient (0.01 drowns in bf16): consistent, curvature. `chat: true` trains each window as the
+  answer to "Continue the text of the book, word for word:" + the window before: 5 epochs, 19 windows, 6.4 min,
+  held-out 3.447 → 2.878, trained 1.44. Asked so, the base refuses (copyright); `+eb-chat` goes on in the book's
+  voice and line width but writes its own text, not the book's: the manner is learned, the content not (yet).
