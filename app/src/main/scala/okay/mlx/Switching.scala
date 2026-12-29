@@ -429,6 +429,9 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       Right(current.nn.slots)
   }
 
+  /** requests being answered now, and those waiting: a job beside them waits until there are none (`Bits`) */
+  def runningCount: Int = synchronized(running.size) + (if switching then 1 else 0)
+
   /** the model loaded now (not a guest), for a job that works on it beside the requests (`PleTrain`) */
   def loadedNow: Either[String, MlxBackend] = synchronized {
     while switching do wait(1000)

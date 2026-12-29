@@ -52,6 +52,12 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
       case q: Qwen4 => Right(PleRows(q, lr))
       case _ => Left(s"$name has no PLE rows to train (not Qwen4)")
 
+  /** WHAT ITS LAYERS LOSE AT FEWER BITS (`Bits`): the measure on the model loaded here, and how many layers it has */
+  def sensitivity: Either[String, (_root_.mlx.llm.Sensitivity, Int)] =
+    model match
+      case q: Qwen4 => Right((_root_.mlx.llm.Sensitivity.of(q), q.config.layers))
+      case _ => Left(s"$name: only Qwen4's experts are measured")
+
   /** a training step run on the MLX thread's bulk lane as a BATCH chunk: a person's prompt is read first, sessions
    * decoding keep their share */
   def training[A](f: => A): A =

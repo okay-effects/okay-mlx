@@ -444,3 +444,13 @@ change.
 - To try with no model loaded: `MLX_MODEL=<repo> OKAY_MLX_ADAPTERS=<folder> okay-mlx books 8099`, over the gateway of
   :8090. Seen so: 2 to 15 s an answer, 54 s while rows were being trained; 0.5 to 1.2 s to find the book has none.
 - okay-prolog 0.1.0 (JVM and Native) comes from its Pages; its `runs/` has the measurements' scripts.
+
+## Bits by layer, measured on the live model (2026-12-30)
+
+- `POST /admin/bits {"pairs": <file of {"prompt", "answer"} lines>, "bits": 2, "layers": [..]}`, `GET /admin/bits`,
+  `{"stop": true}`: how much each Qwen4 layer's experts lose at 2 bits (`Bits`, mlx-scala's `Sensitivity`): the KL of the
+  model's next token, a line a layer in `~/.okay-mlx/bits/`; the same pairs asked again go on where the file ends.
+- No second copy: `qwen4Sensitivity` needs 27 GB free beside the gateway, which the 36 GB machine does not have.
+- A layer is squeezed, one window run and the layer given back in ONE task of the MLX thread (`BitsSuite`): a request
+  never meets a squeezed layer; it may wait for that task (`longest_task_ms`). Between tasks the job waits while any
+  request runs. `restored_kl` at the end is the model against its own first distributions.
