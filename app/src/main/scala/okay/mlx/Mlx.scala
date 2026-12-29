@@ -174,17 +174,39 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   private val caches = scala.collection.concurrent.TrieMap[Option[String], PrefixCache](None -> cache)
   def adapter: Option[String] = adapterNow
 
+  /** THE PLE ROWS A REQUEST NAMES (`<repo>+<adapter>`, an adapter `PleTrain` made), when this model is Qwen4 */
+  private def ownRows(ask: Ask): Option[String] =
+    model match
+      case _: Qwen4 =>
+        ask.model.map(Adapters.split(_)).collect { case (m, Some(a)) if m == name && Adapters.ple(a) => a }
+      case _ => None
+
+  // the rows read from their files once (their file's time: trained again, read again), on the MLX thread
+  private type Rows = Map[Int, java.util.Map[Long, Array[Float]]]
+  private val rowsRead = scala.collection.concurrent.TrieMap[String, (Long, Rows)]()
+  private def rowsFor(a: String): _root_.mlx.llm.Model.State => Unit =
+    val f = Adapters.path(a, name)
+    val at = java.nio.file.Files.getLastModifiedTime(f).toMillis
+    val rows = rowsRead.get(a).filter(_._1 == at).map(_._2).getOrElse {
+      val r = mlx(PleRows.load(f.toString))
+      rowsRead(a) = (at, r)
+      System.err.println(s"[Info] $name: PLE rows $a read (${r.values.map(_.size).sum} rows)")
+      r
+    }
+    model match
+      case q: Qwen4 => q.pleFor(rows)
+      case _ => _root_.mlx.llm.Session.asIs
+
   /** the adapter put on (or, None, taken off): no generation may be running (the caller waits for them). Whether it
    * is on the model now: a model that takes none says no (and the caller must not record it as on) */
   def use(a: Option[String]): Boolean =
     if a == adapterNow then true
     else mlx {
       model match
-        case q: Qwen4 if a.forall(n => PleRows.isRows(Adapters.path(n, name).toString)) =>
-          // a book trained into Qwen4's PLE rows (`PleTrain`): changes added to the rows read, nothing else touched
-          q.pleChanges = a.fold(Map.empty)(n => PleRows.load(Adapters.path(n, name).toString))
-          adapterNow = a
-          System.err.println(s"[Info] $name: " + a.fold("no PLE rows")(n => s"PLE rows $n on"))
+        case q: Qwen4 if a.isEmpty =>
+          // PLE rows are a request's own (`ownRows`), never the model's: nothing on it to take off
+          q.pleChanges = Map.empty
+          adapterNow = None
           true
         case m: Adaptable =>
           m.lora = Map.empty
@@ -296,7 +318,10 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
 
   private def startOn(ask: Ask, tokens: Array[Int], marks: Seq[Int], askedBatch: Boolean,
       askedAt: Long): Llm.Generation = mlx(new MlxBackend.Cancellable:
-    private val prefixes = caches.getOrElseUpdate(adapterNow, PrefixCache(cache.budget))
+    // A REQUEST'S OWN PLE ROWS (`<repo>+<adapter>` of `PleTrain`): on its session's states alone — the model, and the
+    // sessions beside it, as they are (one batch for all); its prefixes its own, as an adapter's are
+    private val own: Option[String] = ownRows(ask)
+    private val prefixes = caches.getOrElseUpdate(own.orElse(adapterNow), PrefixCache(cache.budget))
     // a prompt's prefixes kept across requests: an agent's system prompt, tools and the conversation so far
     // kept too: the state after the answer and after a tool call's opener (the next turn begins there); the model's
     // own drafts when it has a draft layer (Settings.drafts), else guesses from the text
@@ -371,10 +396,10 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
       .flatMap(_.field("guesses")).map(_.int).map(math.max(0, _))
     private val session = Session(model, tokens, ask.maxTokens, chat.stops, prefixes, marks,
       sampling(ask), if alone then guessesAsked.getOrElse(guesses) else 0, port = port, anchors = chat.anchors,
-      drafts = drafts, batch = batch)
+      drafts = drafts, batch = batch, prepare = own.fold(Session.asIs)(rowsFor))
     // TWINS: the same prompt asked while another request is still reading it (`n` answers, a retry) is read once -
     // the first (the leader) keeps the state of all but the last token, the others wait for it and restore it
-    private val twinKey = MlxBackend.TwinKey(adapterNow, tokens)
+    private val twinKey = MlxBackend.TwinKey(own.orElse(adapterNow), tokens)
     private val twinGate: java.util.concurrent.CountDownLatch | Null =
       if !MlxBackend.twins then null else MlxBackend.leaders.putIfAbsent(twinKey, java.util.concurrent.CountDownLatch(1))
     private val leader = MlxBackend.twins && twinGate == null

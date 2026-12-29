@@ -28,3 +28,9 @@ object Adapters:
       try entries.toArray.map(_.asInstanceOf[Path])
         .filter(d => Files.exists(path(d.getFileName.toString, repo, root))).map(_.getFileName.toString).sorted.toVector
       finally entries.close()
+
+  /** an adapter of PLE rows (`PleTrain`: its recipe's kind), not a LoRA: put on a request's session alone, never on
+   * the model — read from the files, no MLX call */
+  def ple(adapter: String, root: Path = dir): Boolean =
+    val r = root.resolve(adapter).resolve("recipe.json")
+    Files.exists(r) && Files.readString(r).replaceAll("\\s", "").contains("\"kind\":\"ple\"")

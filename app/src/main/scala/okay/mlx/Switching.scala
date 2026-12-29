@@ -217,8 +217,10 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
 
   /** the model for a request and its adapter: the one it names if that one loads (`<repo>+<adapter>`: with an
    * adapter that is there), else the one there now (or last) as it is */
+  // an adapter of PLE rows is the request's own (`MlxBackend.start`): the model as it is, nothing switched
   private def wanted(ask: Ask): (String, Option[String]) =
-    ask.model.map(Adapters.split(_)).filter((m, _) => m.contains("/") && modelsCached.contains(m))
+    ask.model.map(Adapters.split(_)).map((m, a) => (m, a.filterNot(Adapters.ple(_))))
+      .filter((m, _) => m.contains("/") && modelsCached.contains(m))
       .getOrElse(Option(current).fold(last)(c => (c.name, c.adapter)))
 
   /** the generations running let end (one silent for a minute: its client gone, closed) */
