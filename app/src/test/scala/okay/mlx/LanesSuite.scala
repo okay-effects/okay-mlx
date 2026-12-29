@@ -18,7 +18,8 @@ class LanesSuite extends munit.FunSuite:
     val prompt = Thread(() => while !stop do { mlx.bulk(spin(200)); chunks.incrementAndGet() })
     prompt.start()
     // a slow turnaround (writing the token out): the share is kept for it all the same
-    val decoder = Thread(() => while !stop do { mlx(spin(20)); steps.incrementAndGet(); Thread.sleep(30) })
+    // (spun, not slept: macOS stretches a background process's 30 ms sleep to 200 and more, and the steps were too few)
+    val decoder = Thread(() => while !stop do { mlx(spin(20)); steps.incrementAndGet(); spin(30) })
     decoder.start()
     Thread.sleep(4000)
     stop = true
