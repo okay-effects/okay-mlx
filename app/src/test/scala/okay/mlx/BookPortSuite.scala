@@ -3,6 +3,8 @@ package okay.mlx
 import okay.effects.json.Json
 import okay.llm.*
 import okay.llm.Streamer.Part
+import okay.scala3.*
+import okay.scala3.std.*
 
 import java.nio.file.Files
 
@@ -131,3 +133,16 @@ class BookPortSuite extends munit.FunSuite:
     assertEquals(PleTrain.pairs(None), Right(Vector.empty))
     Files.writeString(f, "{\"prompt\":\"a\"}")
     assert(PleTrain.pairs(Some(f.toString)).isLeft)
+
+  test("through the gateway, itself a program: whole and streamed"):
+    type Gw[X] = (Llm + Http + Clock + Fresh + Log)[X]
+    def post(stream: Boolean) =
+      val body = Json.obj("model" -> Json.Str("org/fake+physics"), "stream" -> Json.Bool(stream),
+        "messages" -> Json.arr(user("Как быстро едут сани?")))
+      val out = java.io.ByteArrayOutputStream()
+      run(Log.collect()(Fresh.from(0)(Clock.system(Http.socket(out)(Llm.on(port(Fake(sled, words = "Они едут 4 м/с.")))(
+        Gateway.route[Gw](Request("POST", "/v1/chat/completions", Map.empty, body.render))))))))
+      out.toString("UTF-8")
+    for stream <- Vector(false, true) do
+      val said = post(stream)
+      assert(said.contains("Они едут 4 м/с.\\n\\n**speed = 4 m/s**"), said)

@@ -32,6 +32,8 @@ private def serveOrAsk(args: Seq[String]): Unit =
   val stderr = (l: Level, m: String) => System.err.println(s"[$l] $m")
   /** a request's entries, its client named first ("[Info] [opencode] 17013 in, ..."): a crowd is attributed */
   def asking(client: String): (Level, String) => Unit = (l, m) => System.err.println(s"[$l] [$client] $m")
+  if args.headOption.contains("books") then
+    return BookDoor.serve(args.lift(1).flatMap(_.toIntOption).getOrElse(8092), repo)
   // the gateway: the model a request names loaded in place of the one there (Switching); ask, bench: MLX_MODEL's
   lazy val switching = Switching(repo)
   val backend: Llm.Backend =
@@ -130,4 +132,4 @@ private def serveOrAsk(args: Seq[String]): Unit =
             early.close()
             token.end()
       }
-    case _ => System.err.println("usage: ask <question> | bench [runs] [source file] | serve [port]")
+    case _ => System.err.println("usage: ask <question> | bench [runs] [source file] | serve [port] | books [port]")

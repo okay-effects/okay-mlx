@@ -1,10 +1,11 @@
 package okay.mlx
 
 import okay.effects.json.Json
-import okay.llm.{Abled, Ask, Llm, Reply, Timing}
+import okay.llm.*
 import okay.prolog.{Joined, Rules}
 import okay.prolog.llm.{Functions, Program, Told}
-import okay.scala3.run
+import okay.scala3.*
+import okay.scala3.std.*
 
 import java.nio.file.{Files, Path}
 import java.util.concurrent.CancellationException
@@ -78,7 +79,7 @@ final class BookPort(on: Llm.Backend, inside: Option[String] => Llm.Backend, boo
           case e: CancellationException => throw e
           case e: Exception =>
             System.err.println(s"[Warn] book $book: $e")
-            Left(Some(e.getMessage))
+            Left(Some("it could not be asked"))
       System.err.println(f"[Info] book $book: ${if found.isRight then "told" else "not told"}, " +
         f"${(System.nanoTime() - from) / 1e9}%.1f s")
       found match
@@ -88,22 +89,24 @@ final class BookPort(on: Llm.Backend, inside: Option[String] => Llm.Backend, boo
           mark = BookPort.mark(book, why, question.now)
           own = Some(on.start(plain))
 
+    /** run to its end on purpose: the gateway that asks for this turn is a program itself */
+    private def alone[A](p: A ! Llm): A = runIsolated(Llm.on(asked)(p))
     /** the book's answer, or why it has none */
     private def look(): Either[Option[String], String] = books(book) match
       case None => Left(None)
       case _ if question.now.length > most => Left(None)
       case Some(program) if Functions.joins(program.rules) =>
-        run(Llm.on(asked)(Functions.byLaws[Llm](program, question.whole))) match
+        alone(Functions.byLaws[Llm](program, question.whole)) match
           case None => Left(None)
           case Some(t) if t.values.isEmpty =>
-            Left(Option.when(t.reading.known.nonEmpty)(t.answers.open.mkString("; ")).filter(_.nonEmpty))
+            Left(Option.when(t.reading.known.nonEmpty)(t.open.mkString("; ")).filter(_.nonEmpty))
           case Some(t) =>
             val words = if question.now.forall(c => c < 128 || !c.isLetter) then None
-              else run(Llm.on(asked)(Told.inWords[Llm](t, question.now)))
+              else alone(Told.inWords[Llm](t, question.now))
             Right(words.fold(s"**${t.sentence}**")(w => s"$w\n\n**${t.name} = ${t.values.mkString}**") + "\n\n" +
               t.why(Told.titles(question.now)))
       case Some(program) =>
-        val s = run(Llm.on(asked)(Functions.converse[Llm](program, question.whole)))
+        val s = alone(Functions.converse[Llm](program, question.whole))
         if s.own then Left(None) else Right(s"${s.text}\n\n${s.log.map("- " + _).mkString("\n")}")
 
     /** the model's next words, the mark before the first of them: after its thinking, and not before a call alone */
@@ -214,3 +217,18 @@ final class Books(dir: Path):
 
 object Books:
   private val plain = "[A-Za-z0-9][A-Za-z0-9._-]*".r
+
+/** THE SAME BESIDE A GATEWAY THAT RUNS, by HTTP (`okay-mlx books <port>`, its url in OKAY_MLX_GATEWAY, its model in
+ * MLX_MODEL): to try a book, or a new version of this, with no model loaded here and that gateway as it is */
+object BookDoor:
+  def serve(port: Int, model: String): Unit =
+    val far = HttpBackend(sys.env.getOrElse("OKAY_MLX_GATEWAY", "http://127.0.0.1:8090/v1"), model)
+    def named(m: Option[String]): Llm.Backend = new Llm.Backend:
+      def name = m.getOrElse(model)
+      def count(ask: Ask) = far.count(ask)
+      def start(ask: Ask) = far.start(ask.copy(model = ask.model.orElse(m)))
+    val door = BookPort(far, named, Books(Adapters.dir), (repo, book) => Files.exists(Adapters.path(book, repo)))
+    type Gw[X] = (Llm + Http + Clock + Fresh + Log)[X]
+    val log = (l: Level, m: String) => System.err.println(s"[$l] $m")
+    Server.run(port)((req, out) => run(Log.to(log, Level.Info)(Fresh.from(0)(Clock.system(Http.socket(out)(
+      Llm.on(door)(Gateway.route[Gw](req))))))))
