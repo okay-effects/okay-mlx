@@ -77,7 +77,7 @@ object PleTrain:
   private def maxBytes: Long = sys.env.get("OKAY_MLX_PLE_MAX_KB").flatMap(_.toLongOption).getOrElse(512L) * 1024
 
   /** `{"name", "folder" | "files" | "file" | "text" | "texts", "preset" (memorize | manner; memorize),
-   * "tokens", "epochs", "lr", "chat" (over the preset's), "check", "eps"}`, or `{"stop": true}` */
+   * "pairs" (a file, beside the texts or alone), "tokens", "epochs", "lr", "chat" (over the preset's), "check", "eps"}`, or `{"stop": true}` */
   def act(sw: Switching, body: Json): Either[String, Json] = synchronized {
     def str(k: String) = body.field(k).collect { case Json.Str(x) if x.nonEmpty => x }
     def num(k: String) = body.field(k).collect { case Json.Num(n) => n }
@@ -88,7 +88,8 @@ object PleTrain:
       for
         name <- str("name").filter(nameOk.matches).toRight("name: letters, digits, . _ - (the adapter's name)")
         preset <- presets.get(str("preset").getOrElse("memorize")).toRight("preset: memorize or manner")
-        docs <- documents(body)
+        asked <- pairs(str("pairs"))
+        docs <- if asked.nonEmpty && !told.exists(body.field(_).isDefined) then Right(Vector.empty) else documents(body)
         _ <- Either.cond(docs.map(_._2.length.toLong).sum <= maxBytes, (),
           s"${docs.map(_._2.length).sum / 1024} KB of text: at most ${maxBytes / 1024} KB a job (OKAY_MLX_PLE_MAX_KB)")
         b <- sw.loadedNow
@@ -104,8 +105,8 @@ object PleTrain:
           // chat: each window the model's answer to "continue" after the window before it, as it will be asked
           if !chat then plain.map(_ -> 1) else plain.sliding(2).collect { case Seq(a, w) =>
             b.chatIds(PleTrain.ask + b.decode(a), b.decode(w)) }.toVector
-        }
-        _ <- Either.cond(windows.length >= 2, (), "the text is too short: two windows of 8 tokens at least")
+        } ++ asked.map(b.chatIds(_, _)).filter(_._1.length <= 512)
+        _ <- Either.cond(windows.length >= 2, (), "too little: two windows of 8 tokens, or two pairs of at most 512, at least")
         _ <- Either.cond(windows.forall(_._1.length <= 512), (), "a window and its prompt over 512 tokens: fewer tokens")
       yield
         val heldIdx = windows.indices.filter(_ % 10 == 9).take(8).toSet match
@@ -115,11 +116,20 @@ object PleTrain:
         val train = windows.indices.filterNot(heldIdx).map(windows).toVector
         val job = Job(name, b.name, train.length, held.length, epochs, lr)
         last = Some(job)
-        val source = str("folder").orElse(str("file")).getOrElse(s"${docs.length} text(s)")
+        val source = str("folder").orElse(str("file")).orElse(str("pairs")).getOrElse(s"${docs.length} text(s)")
         Thread(() => run(job, b, rows, train, held, body.field("check").contains(Json.Bool(true)), source,
           num("eps").map(_.toFloat).getOrElse(1f)), s"ple-$name").start()
         job.json
   }
+
+  private val told = Vector("folder", "files", "file", "text", "texts")
+
+  /** `pairs`: a file of lines `{"prompt", "answer"}` — how a book's questions are read, how its language is written */
+  private[mlx] def pairs(file: Option[String]): Either[String, Vector[(String, String)]] =
+    file.fold(Right(Vector.empty))(f =>
+      try Right(Files.readString(Path.of(f)).linesIterator.filter(_.trim.nonEmpty).map(Json.fromText)
+        .map(j => j("prompt").string -> j("answer").string).toVector)
+      catch case e: Exception => Left(s"pairs: $f: $e"))
 
   /** the texts to learn, each with where it came from */
   private def documents(body: Json): Either[String, Vector[(String, String)]] =
@@ -139,20 +149,24 @@ object PleTrain:
       .orElse(str("file").map(f => all(Vector(Path.of(f)))))
       .orElse(str("text").map(t => Right(Vector("text" -> t))))
       .orElse(strs("texts").map(ts => Right(ts.map("text" -> _))))
-      .getOrElse(Left("folder, files, file, text or texts: what to learn"))
+      .getOrElse(Left("folder, files, file, text, texts or pairs: what to learn"))
 
-  /** the adapter of PLE rows taken away: its folder, with its recipe. Only what `PleTrain` made, never while it trains */
+  /** the adapter of PLE rows taken away: its folder, with its recipe; a book's program (`BookPort`) stays, no training
+   * made it. Only what `PleTrain` made, never while it trains */
   def forget(name: String): Either[String, String] = synchronized {
     if !nameOk.matches(name) then Left("name: letters, digits, . _ -")
     else if last.exists(j => j.status == "running" && j.name == name) then Left(s"$name is training: stop it first")
     else if !Adapters.ple(name) then Left(s"$name is not PLE rows made here")
     else
-      val d = Adapters.dir.resolve(name)
-      val s = Files.walk(d)
-      try s.toArray.toVector.map(_.asInstanceOf[Path]).sortBy(-_.getNameCount).foreach(Files.delete)
-      finally s.close()
+      clear(Adapters.dir.resolve(name))
       Right(s"$name forgotten")
   }
+  /** an adapter's folder emptied and gone; a book's program in it is kept */
+  private[mlx] def clear(d: Path): Unit =
+    val s = Files.walk(d)
+    val all = try s.toArray.toVector.map(_.asInstanceOf[Path]) finally s.close()
+    val book = all.filter(_ == d.resolve("book.pl"))
+    all.filterNot(f => book.exists(_.startsWith(f))).sortBy(-_.getNameCount).foreach(Files.delete)
 
   /** the adapters of PLE rows there, with their recipes */
   def made: Json =

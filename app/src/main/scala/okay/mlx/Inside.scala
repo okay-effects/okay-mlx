@@ -15,12 +15,13 @@ import java.util.concurrent.CancellationException
 final class Inside private (on: Llm.Backend, client: Option[String], batch: java.lang.Boolean | Null,
     token: Switching.Token | Null):
 
-  /** the model as a backend for a program that asks it (`Llm.on`): each turn is made whole before it is given */
-  def backend: Llm.Backend = new Llm.Backend:
+  /** a model, `model` where the asker names none, as a backend for a program that asks it (`Llm.on`): each turn is
+   * made whole before it is given */
+  def backend(model: Option[String]): Llm.Backend = new Llm.Backend:
     def name = on.name
     def count(ask: Ask) = on.count(ask)
     def start(ask: Ask) =
-      val (made, measured) = whole(ask, None)
+      val (made, measured) = whole(ask.copy(model = ask.model.orElse(model)), None)
       new Llm.Generation:
         private var left = Option(made.content).filter(_.nonEmpty)
         def next() = { val piece = left; left = None; piece }

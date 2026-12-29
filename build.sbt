@@ -63,7 +63,7 @@ lazy val app = crossProject(JVMPlatform, NativePlatform).crossType(CrossType.Pur
       "io.github.okay-effects" %%% "okay-weft-organs-door" % weftAbilities,
       "io.github.okay-effects" %%% "okay-weft-abilities" % weftAbilities,
       "io.github.okay-effects" %%% "okay-weft-graph" % weftAbilities,
-      "io.github.okay-effects" %%% "okay-prolog-llm" % "0.1.0",   // book/<name>: private, from ivy-local
+      "io.github.okay-effects" %%% "okay-prolog-llm" % "0.1.0",   // `BookPort`: private, from ivy-local
       "io.github.okay-effects" %%% "okay-effects-json-value" % "0.1.1",
       "org.scalameta" %%% "munit" % "1.2.3" % Test),
     // a dev build of mlx-scala (MLX_SCALA_VERSION) or okay-llm (OKAY_LLM_VERSION) beats the release the weft jars

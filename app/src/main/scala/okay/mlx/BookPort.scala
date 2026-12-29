@@ -9,32 +9,48 @@ import okay.scala3.run
 import java.nio.file.{Files, Path}
 import java.util.concurrent.CancellationException
 
-/** A MODEL THAT KNOWS A BOOK (okay-prolog specs/concept.md §6): `book/<name>` is the model loaded and a program made
- * of a book; a client chooses it and configures nothing. The model only reads the question, what is asked and what is
- * known chosen among the book's quantities, and is asked of the conditions; the program finds the answer and it is
- * told in the program's words, with its steps, what was taken to be so, and the book's own words. What the book does
- * not tell the model answers itself, and that is said first, always.
+/** A BOOK ADDED TO THE MODEL (okay-prolog specs/concept.md §6): `<model>+<book>` is that model and what an addition of
+ * this name has in its folder (`Adapters`): `book.pl`, the program made of the book, here; and rows or a LoRA trained
+ * on it, if any, which the model runs with as with any adapter. A client chooses it and configures nothing; the model is
+ * not switched, and other requests have it as it is. `+<book>` alone is the model loaded now.
  *
- * `on` answers what the book does not; `inside` is the model asked in the name of the request being served. */
-final class BookPort(on: Llm.Backend, inside: () => Llm.Backend, books: Books) extends Llm.Backend:
+ * The model only reads the question, what is asked and what is known chosen among the book's quantities, and is asked
+ * of the conditions; the program finds the answer and it is told in the program's words, with its steps, what was taken
+ * to be so, and the book's own words. What the book does not tell the model answers itself, and that is said first,
+ * always.
+ *
+ * `on` answers what the book does not; `inside` is a model, by its name, asked in the name of the request served;
+ * `trained`: whether an addition has weights for a model. */
+final class BookPort(on: Llm.Backend, inside: Option[String] => Llm.Backend, books: Books,
+    trained: (String, String) => Boolean) extends Llm.Backend:
   import BookPort.*
 
   def name: String = on.name
   override def models: Vector[String] = on.models match
-    case first +: rest => first +: (books.names.map(prefix + _) ++ rest)
+    case all @ first +: rest => first +: (books.names.map(b => s"$first+$b").filterNot(all.contains) ++ rest)
     case none => none
 
-  def count(ask: Ask): Int = on.count(if named(ask).isEmpty then ask else bare(ask))
-  def start(ask: Ask): Llm.Generation = named(ask).fold(on.start(ask)) { book =>
-    question(ask).fold(on.start(bare(ask)))(q => Turn(book, q, bare(ask), inside())) }
+  def count(ask: Ask): Int = on.count(named(ask).fold(ask)(bare(ask, _)))
+  def start(ask: Ask): Llm.Generation = named(ask).fold(on.start(ask)) { n =>
+    val plain = bare(ask, n)
+    // `plain/`: the model as it is
+    question(ask).filterNot(_ => n.model.startsWith(AbilityPort.plain)).fold(on.start(plain))(q =>
+      Turn(n.book, q, plain, inside(plain.model.map(_.stripPrefix(AbilityPort.prefix))))) }
 
-  private def named(ask: Ask): Option[String] = ask.model.filter(_.startsWith(prefix)).map(_.stripPrefix(prefix))
-  /** the request without the book, for the model loaded; what was said of an answer before is no part of it */
-  private def bare(ask: Ask): Ask = ask.copy(model = None, messages = ask.messages.map {
-    case m @ Json.Obj(fields) if m.field("role").contains(Json.Str("assistant")) => Json.Obj(fields.map {
-      case ("content", Json.Str(s)) => "content" -> Json.Str(marked.replaceFirstIn(s, ""))
-      case other => other })
-    case m => m })
+  private final case class Named(model: String, book: String)
+  private def named(ask: Ask): Option[Named] = ask.model.flatMap { m =>
+    val i = m.lastIndexOf('+')
+    Option.when(i >= 0 && books(m.drop(i + 1)).isDefined)(Named(if i == 0 then on.name else m.take(i), m.drop(i + 1))) }
+  /** the request to the model itself: with the addition's weights, if it has them; what was said of an answer before is
+   * no part of it */
+  private def bare(ask: Ask, n: Named): Ask =
+    val repo = n.model.stripPrefix(AbilityPort.prefix).stripPrefix(AbilityPort.plain)
+    ask.copy(model = Some(if trained(repo, n.book) then s"${n.model}+${n.book}" else n.model),
+      messages = ask.messages.map {
+        case m @ Json.Obj(fields) if m.field("role").contains(Json.Str("assistant")) => Json.Obj(fields.map {
+          case ("content", Json.Str(s)) => "content" -> Json.Str(marked.replaceFirstIn(s, ""))
+          case other => other })
+        case m => m })
 
   /** a turn of a person: first the book is asked, then, if it does not tell, the model */
   private final class Turn(book: String, question: Question, plain: Ask, asked: Llm.Backend) extends Llm.Generation:
@@ -74,7 +90,7 @@ final class BookPort(on: Llm.Backend, inside: () => Llm.Backend, books: Books) e
 
     /** the book's answer, or why it has none */
     private def look(): Either[Option[String], String] = books(book) match
-      case None => Left(Some("there is no such book here"))
+      case None => Left(None)
       case _ if question.now.length > most => Left(None)
       case Some(program) if Functions.joins(program.rules) =>
         run(Llm.on(asked)(Functions.byLaws[Llm](program, question.whole))) match
@@ -126,7 +142,6 @@ final class BookPort(on: Llm.Backend, inside: () => Llm.Backend, books: Books) e
       case _ => Reply("", "", Vector.empty)
 
 object BookPort:
-  val prefix = "book/"
   private val Close = "</think>"
   private val Call = "<tool_call>"
   /** a longer message is no question of a book: a file, a log */
@@ -134,7 +149,8 @@ object BookPort:
 
   /** the gateway's own model, asked in this process */
   def of(on: Llm.Backend, switching: Switching): BookPort =
-    BookPort(on, () => Inside.of(switching).backend, Books.ofUser)
+    BookPort(on, Inside.of(switching).backend(_), Books(Adapters.dir), (repo, book) =>
+      Files.exists(Adapters.path(book, repo)))
 
   /** `now`: what is asked; `whole`: with what was said before, for "and if the mass is 100 kg?" */
   private[mlx] final case class Question(now: String, whole: String)
@@ -144,7 +160,8 @@ object BookPort:
   private[mlx] def question(ask: Ask): Option[Question] =
     def text(m: Json) = m.field("content").collect { case Json.Str(s) => s }.getOrElse("")
     def role(m: Json) = m.field("role").collect { case Json.Str(s) => s }.getOrElse("")
-    val chore = ask.tools.isEmpty && ask.messages.exists(m => role(m) == "system" && aside.findFirstIn(text(m)).nonEmpty)
+    val chore = ask.tools.isEmpty && ask.messages.exists(m =>
+      role(m) == "system" && aside.findFirstIn(text(m)).nonEmpty)
     if ask.format.isDefined || chore then None
     else Abled.asked(ask).map { now =>
       val before = ask.messages.take(ask.messages.lastIndexWhere(role(_) == "assistant") + 1)
@@ -169,18 +186,18 @@ object BookPort:
     s"> *$from${why.fold("")(w => s" (${w.replace("*", "·")})")}: $own.*\n\n"
   private val marked = "^> \\*(Not from the book|Не из книги|Не з книги) [^\n]*\n\n".r
 
-/** THE PROGRAMS OF BOOKS, `<name>.pl` of a folder, as okay-prolog's compiler writes them: put there or taken away with
- * no restart. A file that cannot be read is said and is not on the list */
+/** THE PROGRAMS OF BOOKS, `<name>/book.pl` of the additions' folder, as okay-prolog's compiler writes them: put there
+ * or taken away with no restart. A file that cannot be read is said and is not on the list */
 final class Books(dir: Path):
   private var read = Map.empty[String, (Long, Option[Program])]
-  private def file(name: String) = dir.resolve(s"$name.pl")
+  private def file(name: String) = dir.resolve(name).resolve("book.pl")
 
   def names: Vector[String] =
     if !Files.isDirectory(dir) then Vector.empty
     else
       val all = Files.list(dir)
-      try all.toArray.toVector.map(_.asInstanceOf[Path].getFileName.toString).filter(_.endsWith(".pl"))
-        .map(_.stripSuffix(".pl")).sorted.filter(apply(_).isDefined)
+      try all.toArray.toVector.map(_.asInstanceOf[Path].getFileName.toString).sorted
+       .filter(apply(_).isDefined)
       finally all.close()
 
   def apply(name: String): Option[Program] = synchronized {
@@ -196,6 +213,4 @@ final class Books(dir: Path):
   }
 
 object Books:
-  private val plain = "[A-Za-z0-9_-]+".r
-  def ofUser: Books = Books(sys.env.get("OKAY_MLX_BOOKS").map(Path.of(_))
-    .getOrElse(Path.of(sys.props("user.home"), ".config", "okay-mlx", "books")))
+  private val plain = "[A-Za-z0-9][A-Za-z0-9._-]*".r
