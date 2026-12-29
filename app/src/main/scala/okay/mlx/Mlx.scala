@@ -60,6 +60,17 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   /** a text's tokens (no template), under the tokenizer's lock */
   def encode(text: String): Array[Int] = tokenizing.synchronized(chat.tokenizer.encode(text).toArray)
 
+  /** tokens as text */
+  def decode(ids: Array[Int]): String = tokenizing.synchronized(chat.tokenizer.decode(ids.toSeq))
+
+  /** a person's message and the model's answer as the chat template writes them (no thinking): the tokens, and where
+   * the answer begins */
+  def chatIds(user: String, answer: String): (Array[Int], Int) = tokenizing.synchronized {
+    val p = chat.prompt(Vector(Json.obj("role" -> Json.Str("user"), "content" -> Json.Str(user))), Vector.empty,
+      Map("enable_thinking" -> false))
+    (p ++ chat.tokenizer.encode(answer).toArray, p.length)
+  }
+
   /** its hot experts changed in place (mlx-scala's `Model.reslot`): `n` a layer, 0 all of them — the weights, the
    * prefix cache, the adapter kept; no generation may be running (the caller waits for them). False: the model
    * cannot (not a mixture, or not mapped) — the caller reloads instead */

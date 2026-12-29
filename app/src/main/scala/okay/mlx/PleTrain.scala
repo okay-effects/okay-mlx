@@ -39,6 +39,8 @@ object PleTrain:
       "message" -> Json.Str(message),
       "seconds" -> Json.num(((if finished > 0 then finished else System.currentTimeMillis()) - started) / 1000.0))
 
+  /** what a chat window asks: the window before it follows */
+  val ask = "Continue the text of the book, word for word:\n\n"
   private def num(x: Double): Json = if x.isNaN then Json.Null else Json.num(x)
   private val nameOk = "[A-Za-z0-9][A-Za-z0-9._-]*".r
   @volatile private var last: Option[Job] = None
@@ -47,7 +49,8 @@ object PleTrain:
 
   private def room: Long = (sys.env.get("OKAY_MLX_PLE_ROOM_GB").flatMap(_.toDoubleOption).getOrElse(1.5) * 1e9).toLong
 
-  /** `{"name", "file" | "text" | "texts", "tokens" (128), "epochs" (1), "lr" (0.05), "check" (false)}`, or
+  /** `{"name", "file" | "text" | "texts", "tokens" (128), "epochs" (1), "lr" (0.05), "check" (false), "eps" (1),
+   * "chat" (false)}`, or
    * `{"stop": true}` */
   def act(sw: Switching, body: Json): Either[String, Json] = synchronized {
     def str(k: String) = body.field(k).collect { case Json.Str(x) if x.nonEmpty => x }
@@ -68,8 +71,13 @@ object PleTrain:
         lr = body.field("lr").collect { case Json.Num(n) => n.toFloat }.getOrElse(0.05f)
         rows <- b.pleRows(lr)
         ids = b.encode(text)
-        windows = ids.grouped(tokens).filter(_.length >= 8).toVector
+        plain = ids.grouped(tokens).filter(_.length >= 8).toVector
+        chat = body.field("chat").contains(Json.Bool(true))
+        // chat: each window the model's answer to "continue" after the window before it, as it will be asked
+        windows = if !chat then plain.map(_ -> 1) else plain.sliding(2).collect { case Seq(a, w) =>
+          b.chatIds(PleTrain.ask + b.decode(a), b.decode(w)) }.toVector
         _ <- Either.cond(windows.length >= 2, (), s"the text is ${ids.length} tokens: two windows of 8 at least")
+        _ <- Either.cond(windows.forall(_._1.length <= 512), (), "a window and its prompt over 512 tokens: fewer tokens")
       yield
         val heldIdx = windows.indices.filter(_ % 10 == 9).take(8).toSet match
           case s if s.isEmpty => Set(windows.length - 1)
@@ -79,7 +87,8 @@ object PleTrain:
         val job = Job(name, b.name, train.length, held.length, epochs, lr)
         last = Some(job)
         Thread(() => run(job, b, rows, train, held, body.field("check").contains(Json.Bool(true)),
-          str("file").getOrElse("text")), s"ple-$name").start()
+          str("file").getOrElse("text"),
+          body.field("eps").collect { case Json.Num(x) => x.toFloat }.getOrElse(1f)), s"ple-$name").start()
         job.json
   }
 
@@ -88,23 +97,23 @@ object PleTrain:
     while !job.stop && (Memory.pressure >= 2 || Memory.room < room) do Thread.sleep(2000)
     job.waitedSeconds += (System.nanoTime() - t) / 1_000_000_000L
 
-  private def run(job: Job, b: MlxBackend, rows: _root_.mlx.llm.PleRows, train: Vector[Array[Int]],
-      held: Vector[Array[Int]], check: Boolean, source: String): Unit =
+  private def run(job: Job, b: MlxBackend, rows: _root_.mlx.llm.PleRows, train: Vector[(Array[Int], Int)],
+      held: Vector[(Array[Int], Int)], check: Boolean, source: String, eps: Float): Unit =
     def heldLoss(): Double =
-      held.map { w => await(job); b.training(rows.loss(w, 1)).toDouble }.sum / held.length
+      held.map { w => await(job); b.training(rows.loss(w._1, w._2)).toDouble }.sum / held.length
     try
       System.err.println(s"[Info] ple: ${job.name} on ${b.name}: ${train.length} windows, ${held.length} held out")
       job.heldBefore = heldLoss()
       if check then
         await(job)
-        job.check = Some(b.training(rows.check(train.head, 1, 1e-2f)))
+        job.check = Some(b.training(rows.check(train.head._1, train.head._2, eps)))
       val rnd = scala.util.Random(1)
       for e <- 0 until job.epochs if !job.stop do
         var sum = 0.0
         var n = 0
         for w <- rnd.shuffle(train) if !job.stop do
           await(job)
-          sum += b.training(rows.step(w, 1))
+          sum += b.training(rows.step(w._1, w._2))
           n += 1
           job.steps += 1
           job.rows = rows.rows
