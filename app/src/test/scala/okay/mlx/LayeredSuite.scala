@@ -26,6 +26,9 @@ class LayeredSuite extends munit.FunSuite:
     assertEquals(Layered.wanted(10, 0, 0.02, 5, 1, 121 * second), 5)
     assertEquals(Layered.wanted(10, 0, 0.2, 5, 1, 121 * second), 10)    // still reads some
     assertEquals(Layered.wanted(10, 0, 0.02, 5, 2, 121 * second), 10)   // others are short
+    assertEquals(Layered.wanted(5, 0, 2.43, 2.4, 1, 121 * second), 5)   // too short to judge, yet it reads fast
+    assertEquals(Layered.wanted(5, 0, 0.2, 2.4, 1, 121 * second), 0)
+    assertEquals(Layered.wanted(5, 0, 0.0, 0, 1, 121 * second), 0)      // no work since the last look
     assertEquals(Layered.wanted(10, 10, 0.02, 5, 1, 121 * second), 10)
     assertEquals(Layered.wanted(0, 10, 0.0, 0, 1, second), 10)
 
