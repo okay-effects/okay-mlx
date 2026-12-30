@@ -38,11 +38,13 @@ object Layered:
     if short <= 0 then 0 else atLeast(math.ceil(short.toDouble / layerBytes).toInt)
 
   /** the layers on copies wanted: `least` for the context about to run; `read` GB/s over `busy` seconds of work since
-   * the last look (less than `enough`: not judged) */
+   * the last look. Less than `enough` is too little for a step to more copies, but reading fast in it holds the step
+   * back: it would be undone at once (2026-12-30: 2.43 GB/s over 2.4 s, back to 0 layers, on 5 again 7 s later) */
   def wanted(now: Int, least: Int, read: Double, busy: Double, pressure: Int, since: Long, quiet: Long = easy): Int =
+    val calm = read < paging / 3 || (busy < enough && read <= paging)
     if pressure >= 4 || (busy >= enough && read > paging) then math.max(more(now), least)
     else if now < least then least
-    else if since > quiet && pressure < 2 && (busy < enough || read < paging / 3) then math.max(fewer(now), least)
+    else if since > quiet && pressure < 2 && calm then math.max(fewer(now), least)
     else now
 
   /** the wait before the next step back, after a step to more copies `since` the last move: doubled when that undoes a
