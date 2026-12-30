@@ -47,9 +47,9 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
 
   /** A TEXT TRAINED INTO QWEN4'S PLE ROWS (`PleTrain`): a trainer of the model loaded here, no second copy. Left: not
    * Qwen4 */
-  def pleRows(lr: Float, decay: Float = 0f): Either[String, PleRows] =
+  def pleRows(lr: Float, decay: Float = 0f, answerOnly: Boolean = false): Either[String, PleRows] =
     model match
-      case q: Qwen4 => Right(PleRows(q, lr, decay))
+      case q: Qwen4 => Right(PleRows(q, lr, decay, answerOnly))
       case _ => Left(s"$name has no PLE rows to train (not Qwen4)")
 
   /** WHAT ITS LAYERS LOSE AT FEWER BITS (`Bits`): the measure on the model loaded here, and how many layers it has */

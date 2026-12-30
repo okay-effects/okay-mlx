@@ -109,7 +109,8 @@ object PleTrain:
         lr = num("lr").map(_.toFloat).getOrElse(preset._2)
         chat = body.field("chat").collect { case Json.Bool(x) => x }.getOrElse(preset._1)
         decay = num("decay").map(_.toFloat).getOrElse(0f)
-        rows <- b.pleRows(lr, decay)
+        answerOnly = body.field("answer_only").collect { case Json.Bool(x) => x }.getOrElse(chat)
+        rows <- b.pleRows(lr, decay, answerOnly)
         probe <- pairs(str("probe"))
         // each document windowed alone: a window never runs from one file into the next
         windows = docs.flatMap { (_, text) =>
