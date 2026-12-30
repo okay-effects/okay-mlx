@@ -17,7 +17,8 @@ import java.nio.file.{Files, Path, StandardOpenOption}
  * A line a layer in `~/.okay-mlx/bits/<model>-<bits>-<the windows' hash>.tsv`: asked again, a job goes on
  * from there. */
 object Bits:
-  final class Job(val name: String, val bits: Int, val file: Path, val layers: Vector[Int], val windows: Int):
+  final class Job(val name: String, val bits: Int, val file: Path, val layers: Vector[Int], val windows: Int,
+      val planes: Boolean = false):
     val started = System.currentTimeMillis()
     @volatile var status = "running"
     @volatile var done = 0
@@ -28,6 +29,7 @@ object Bits:
     @volatile var stop = false
     @volatile var finished = 0L
     def json: Json = Json.obj("model" -> Json.Str(name), "bits" -> Json.num(bits.toDouble),
+      "planes" -> Json.Bool(planes),
       "status" -> Json.Str(status), "layers_done" -> Json.num(done.toDouble), "of" -> Json.num(layers.length.toDouble),
       "windows" -> Json.num(windows.toDouble), "waited_seconds" -> Json.num(waitedSeconds.toDouble),
       "longest_task_ms" -> Json.num(longestMillis.toDouble),
@@ -40,7 +42,8 @@ object Bits:
   def folder: Path = Path.of(sys.props("user.home"), ".okay-mlx", "bits")
   private def room: Long = (sys.env.get("OKAY_MLX_BITS_ROOM_GB").flatMap(_.toDoubleOption).getOrElse(3.0) * 1e9).toLong
 
-  /** `{"pairs": <a file of {"prompt", "answer"} lines>, "bits": 2, "layers": [..] (all)}`, or `{"stop": true}` */
+  /** `{"pairs": <a file of {"prompt", "answer"} lines>, "bits": 2, "layers": [..] (all), "planes": false}`, or
+   * `{"stop": true}`. `planes`: the high bits of the codes there are, not the weights quantized again */
   def act(sw: Switching, body: Json): Either[String, Json] = synchronized {
     if body.field("stop").contains(Json.Bool(true)) then
       last.filter(_.status == "running").fold(Left("no job is running")) { j => j.stop = true; Right(j.json) }
@@ -51,6 +54,8 @@ object Bits:
         asked <- PleTrain.pairs(Some(file))
         bits = body.field("bits").collect { case Json.Num(n) => n.toInt }.getOrElse(2)
         _ <- Either.cond(Set(2, 3, 4)(bits), (), "bits: 2, 3 or 4")
+        planes = body.field("planes").contains(Json.Bool(true))
+        _ <- Either.cond(!planes || bits == 2, (), "planes: 2 bits of 4")
         b <- sw.loadedNow
         s <- b.sensitivity
         windows = asked.map(b.chatIds(_, _)).filter((ids, from) => ids.length <= 512 && ids.length - from >= 8)
@@ -61,12 +66,16 @@ object Bits:
         _ <- Either.cond(wanted.nonEmpty && wanted.forall(l => l >= 0 && l < s._2), (), s"layers: 0..${s._2 - 1}")
       yield
         val hash = windows.foldLeft(17)((h, w) => h * 31 + java.util.Arrays.hashCode(w._1) * 7 + w._2)
-        val out = folder.resolve(f"${b.name.replace('/', '-')}-$bits-$hash%08x.tsv")
-        val job = Job(b.name, bits, out, wanted, windows.length)
+        val out = folder.resolve(Bits.file(b.name, bits, planes, hash))
+        val job = Job(b.name, bits, out, wanted, windows.length, planes)
         last = Some(job)
         Thread(() => run(job, sw, b, s._1, windows), "bits").start()
         job.json
   }
+
+  /** a measurement's own file: the two ways of the same width never go on in each other's */
+  private[mlx] def file(model: String, bits: Int, planes: Boolean, windows: Int): String =
+    f"${model.replace('/', '-')}-$bits${if planes then "-planes" else ""}-$windows%08x.tsv"
 
   private def await(job: Job, sw: Switching, b: MlxBackend): Unit =
     val t = System.nanoTime()
@@ -92,7 +101,7 @@ object Bits:
       job.done = job.layers.count(have)
       val refs = windows.flatMap((ids, from) => task(s.reference(ids, from)))
       for layer <- job.layers if !have(layer) && !job.stop do
-        val costs = refs.flatMap(r => task(s.cost(r, layer, job.bits)))
+        val costs = refs.flatMap(r => task(s.cost(r, layer, job.bits, job.planes)))
         if costs.length == windows.length then
           Files.writeString(job.file, line(layer, costs), StandardOpenOption.APPEND)
           job.done += 1

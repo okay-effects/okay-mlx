@@ -28,6 +28,10 @@ class BitsSuite extends munit.FunSuite:
     assertEquals(failures, 8)
     assert(ran.get > 20, s"${ran.get} request steps beside the job")
 
+  test("the two ways of the same width have a file each; the old one's name stays"):
+    assertEquals(Bits.file("a/b", 2, false, 0x6c3d7a88), "a-b-2-6c3d7a88.tsv")
+    assertEquals(Bits.file("a/b", 2, true, 0x6c3d7a88), "a-b-2-planes-6c3d7a88.tsv")
+
   test("a layer's line: the windows weighed by their places"):
     val l = Bits.line(3, Vector(Cost(0.1, 1.0, -0.5, 30), Cost(0.3, 0.8, -1.5, 10))).trim.split('\t')
     assertEquals(l.toVector.take(4), Vector("3", "0.150000", "0.9500", "-0.7500"))

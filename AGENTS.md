@@ -451,6 +451,7 @@ change.
 - `POST /admin/bits {"pairs": <file of {"prompt", "answer"} lines>, "bits": 2, "layers": [..]}`, `GET /admin/bits`,
   `{"stop": true}`: how much each Qwen4 layer's experts lose at 2 bits (`Bits`, mlx-scala's `Sensitivity`): the KL of the
   model's next token, a line a layer in `~/.okay-mlx/bits/`; the same pairs asked again go on where the file ends.
+  `"planes": true`: the two high bits of the 4-bit codes (mlx-scala's `Planes`), not the weights quantized again.
 - No second copy: `qwen4Sensitivity` needs 27 GB free beside the gateway, which the 36 GB machine does not have.
 - A layer is squeezed, one window run and the layer given back in ONE task of the MLX thread (`BitsSuite`): a request
   never meets a squeezed layer; it may wait for that task (`longest_task_ms`). Between tasks the job waits while any
