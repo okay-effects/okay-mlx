@@ -13,7 +13,7 @@ import java.nio.file.{Files, Path}
  * Between tasks it waits as `Bits` does: requests first. */
 object Against:
   private val slice = 8
-  final class Job(val dir: Path, val out: Path, val of: Int):
+  final class Job(val dir: Path, val out: Path, val of: Int, val limit: Int = 200):
     @volatile var status = "running"
     @volatile var done = 0
     @volatile var layers = Vector.empty[Int]
@@ -36,8 +36,8 @@ object Against:
   @volatile private var last: Option[Job] = None
   def state: Json = Json.obj("job" -> last.fold(Json.Null)(_.json))
 
-  /** `{"dir": <the squeezed model>, "questions": <[{"q", "expect": [any of these is right]}]>, "out": <file>}`, or
-   * `{"stop": true}` */
+  /** `{"dir": <the squeezed model>, "questions": <[{"q", "expect": [any of these is right]}]>, "out": <file>, "limit": 200
+   * (tokens an answer)}`, or `{"stop": true}`. `out` is written after each question */
   def act(sw: Switching, body: Json): Either[String, Json] = synchronized {
     def text(k: String) = body.field(k).collect { case Json.Str(v) => v }.toRight(s"$k is wanted")
     if body.field("stop").contains(Json.Bool(true)) then
@@ -53,7 +53,8 @@ object Against:
         b <- sw.loadedNow
         model <- b.qwen4
       yield
-        val job = Job(dir, out, asked.length)
+        val limit = body.field("limit").collect { case Json.Num(n) => n.toInt }.getOrElse(200)
+        val job = Job(dir, out, asked.length, math.max(1, math.min(1000, limit)))
         last = Some(job)
         Thread(() => run(job, sw, b, model, asked), "against").start()
         job.json
@@ -63,9 +64,16 @@ object Against:
     Json.fromText(text).list.toVector.map(q => (q("q").string,
       q.field("expect").fold(Vector.empty[String])(_.list.map(_.string).toVector)))
 
-  /** any of the words is in the answer; with none to look for, not judged */
+  /** any of the words is in the answer — and when it has an "Answer:" line, is that line's whole value (emphasis, a
+   * thousands' comma and a full stop aside): a right number on the way to a wrong one is not right. With none to look
+   * for, not judged */
   private[mlx] def right(answer: String, expect: Vector[String]): Option[Boolean] =
-    Option.when(expect.nonEmpty)(expect.exists(answer.contains))
+    def plain(t: String) = t.replaceAll("[*`$\\s]|(?<=\\d),(?=\\d{3})", "").stripSuffix(".")
+    val last = answer.linesIterator.map(_.replaceAll("[*#`]", "").trim).filter(_.startsWith("Answer:"))
+      .toVector.lastOption
+    Option.when(expect.nonEmpty)(last match
+      case Some(l) => expect.exists(e => plain(e) == plain(l.stripPrefix("Answer:")))
+      case None => expect.exists(e => plain(answer).contains(plain(e))))
 
   private def run(job: Job, sw: Switching, b: MlxBackend, model: Qwen4, asked: Vector[(String, Vector[String])]): Unit =
     def task[A](f: => A): A =
@@ -78,15 +86,18 @@ object Against:
       others = task(model.expertsOf(job.dir))
       val o = others.nn
       job.layers = o.at
-      val rows = asked.zipWithIndex.map { case ((q, expect), i) =>
+      var rows = Vector.empty[Json]
+      for ((q, expect), i) <- asked.zipWithIndex do
         val (ids, _) = b.chatIds(q, "")
-        def answer() = task(Beside(model, ids, 200, b.stops.contains))
+        def answer() = task(Beside(model, ids, job.limit, b.stops.contains))
         val own = answer()
         val other = answer()
         try
           while !own.done || !other.done do
-            if !own.done then task(own.steps(slice))
-            if !other.done then task(model.on(o)(other.steps(slice)))
+            // by turns who goes first: the second finds the pages both use read in
+            def a() = if !own.done then task(own.steps(slice))
+            def z() = if !other.done then task(model.on(o)(other.steps(slice)))
+            if i % 2 == 0 then { a(); z() } else { z(); a() }
           // the first question reads the squeezed layers in from the disk: not timed
           if i > 0 then
             job.ownSeconds += own.nanos / 1e9; job.ownTokens += own.timed
@@ -102,12 +113,15 @@ object Against:
           if r.nonEmpty then job.checked += 1
           if r.contains(true) then job.own += 1
           if s.contains(true) then job.squeezed += 1
+          rows :+= Json.obj("q" -> Json.Str(q), "own" -> Json.Str(x), "squeezed" -> Json.Str(y),
+            "own_right" -> r.fold(Json.Null)(Json.Bool(_)), "squeezed_right" -> s.fold(Json.Null)(Json.Bool(_)),
+            "own_cut" -> Json.Bool(own.tokens.length >= job.limit),
+            "squeezed_cut" -> Json.Bool(other.tokens.length >= job.limit),
+            "own_ms" -> Json.num(own.nanos / 1e6), "own_tokens" -> Json.num(own.timed.toDouble),
+            "squeezed_ms" -> Json.num(other.nanos / 1e6), "squeezed_tokens" -> Json.num(other.timed.toDouble))
+          Files.writeString(job.out, Json.Arr(rows).render)
           job.done += 1
-          Json.obj("q" -> Json.Str(q), "own" -> Json.Str(x), "squeezed" -> Json.Str(y),
-            "own_right" -> r.fold(Json.Null)(Json.Bool(_)), "squeezed_right" -> s.fold(Json.Null)(Json.Bool(_)))
         finally b.training { own.close(); other.close() }
-      }
-      Files.writeString(job.out, Json.Arr(rows).render)
       job.status = "done"
     catch case e: Throwable =>
       job.status = if job.stop then "stopped" else "failed"
