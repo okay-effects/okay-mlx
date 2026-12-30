@@ -77,10 +77,14 @@ object Bits:
   private[mlx] def file(model: String, bits: Int, planes: Boolean, windows: Int): String =
     f"${model.replace('/', '-')}-$bits${if planes then "-planes" else ""}-$windows%08x.tsv"
 
+  /** waited until no request runs, the model is off hot experts and the machine has room, or `stop` */
+  private[mlx] def quiet(sw: Switching, b: MlxBackend, stop: => Boolean): Unit =
+    while !stop && (sw.runningCount > 0 || b.slots > 0 || Memory.pressure >= 2 || Memory.room < room) do
+      Thread.sleep(1000)
+
   private def await(job: Job, sw: Switching, b: MlxBackend): Unit =
     val t = System.nanoTime()
-    while !job.stop && (sw.runningCount > 0 || b.slots > 0 || Memory.pressure >= 2 || Memory.room < room) do
-      Thread.sleep(1000)
+    quiet(sw, b, job.stop)
     job.waitedSeconds += (System.nanoTime() - t) / 1_000_000_000L
 
   private def run(job: Job, sw: Switching, b: MlxBackend, s: Sensitivity, windows: Vector[(Array[Int], Int)]): Unit =

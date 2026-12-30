@@ -58,6 +58,13 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
       case q: Qwen4 => Right((_root_.mlx.llm.Sensitivity.of(q), q.config.layers))
       case _ => Left(s"$name: only Qwen4's experts are measured")
 
+  /** the tokens an answer ends at */
+  private[mlx] def stops: Set[Int] = chat.stops
+  /** the model itself, when it is Qwen4 (`Against`); used on the MLX thread alone (`training`) */
+  private[mlx] def qwen4: Either[String, Qwen4] = model match
+    case q: Qwen4 => Right(q)
+    case _ => Left(s"$name: only Qwen4 is compared")
+
   /** a training step run on the MLX thread's bulk lane as a BATCH chunk: a person's prompt is read first, sessions
    * decoding keep their share */
   def training[A](f: => A): A =

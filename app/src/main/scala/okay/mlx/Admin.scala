@@ -134,6 +134,10 @@ object Admin:
       case ("POST", "/admin/workshop") => Workshop.create(body) match
         case Right(job) => Http.json(202, Workshop.started(job))
         case Left(why) => error(400, why)
+      case ("GET", "/admin/against") => Http.json(200, Against.state)
+      case ("POST", "/admin/against") => Against.act(sw, body) match
+        case Right(j) => Http.json(202, j)
+        case Left(why) => error(409, why)
       case ("GET", "/admin/bits") => Http.json(200, Bits.state)
       case ("POST", "/admin/bits") => Bits.act(sw, body) match
         case Right(job) => Http.json(202, job)
