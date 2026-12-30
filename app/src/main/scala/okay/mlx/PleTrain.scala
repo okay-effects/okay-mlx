@@ -28,6 +28,12 @@ object PleTrain:
     @volatile var stop = false
     @volatile var finished = 0L
     @volatile var waitedSeconds = 0L
+    // GENERALISING: each epoch's losses (trained, held-out windows, the probe), the epoch whose rows are kept
+    @volatile var probeBefore = Double.NaN
+    @volatile var probeAfter = Double.NaN
+    @volatile var best = 0
+    @volatile var stoppedEarly = false
+    val curve = java.util.concurrent.CopyOnWriteArrayList[(Int, Double, Double, Double)]()
     def json: Json = Json.obj("name" -> Json.Str(name), "model" -> Json.Str(s"$repo+$name"),
       "status" -> Json.Str(status), "windows" -> Json.num(windows.toDouble), "held_out" -> Json.num(held.toDouble),
       "epochs" -> Json.num(epochs.toDouble), "lr" -> Json.num(lr.toDouble),
@@ -36,6 +42,10 @@ object PleTrain:
       "rows" -> Json.num(rows.toDouble), "waited_seconds" -> Json.num(waitedSeconds.toDouble),
       "check" -> check.fold(Json.Null)((g, m) => Json.obj("slope_by_gradient" -> Json.num(g),
         "slope_measured" -> Json.num(m))),
+      "probe_loss_before" -> num(probeBefore), "probe_loss_after" -> num(probeAfter),
+      "best_epoch" -> Json.num(best.toDouble), "stopped_early" -> Json.Bool(stoppedEarly),
+      "curve" -> Json.Arr(curve.toArray.toVector.map(_.asInstanceOf[(Int, Double, Double, Double)]).map((e, t, h, p) =>
+        Json.obj("epoch" -> Json.num(e.toDouble), "train" -> num(t), "held" -> num(h), "probe" -> num(p)))),
       "message" -> Json.Str(message),
       "seconds" -> Json.num(((if finished > 0 then finished else System.currentTimeMillis()) - started) / 1000.0))
 
@@ -98,7 +108,9 @@ object PleTrain:
         epochs = num("epochs").map(_.toInt).getOrElse(preset._3)
         lr = num("lr").map(_.toFloat).getOrElse(preset._2)
         chat = body.field("chat").collect { case Json.Bool(x) => x }.getOrElse(preset._1)
-        rows <- b.pleRows(lr)
+        decay = num("decay").map(_.toFloat).getOrElse(0f)
+        rows <- b.pleRows(lr, decay)
+        probe <- pairs(str("probe"))
         // each document windowed alone: a window never runs from one file into the next
         windows = docs.flatMap { (_, text) =>
           val plain = b.encode(text).grouped(tokens).filter(_.length >= 8).toVector
@@ -117,8 +129,11 @@ object PleTrain:
         val job = Job(name, b.name, train.length, held.length, epochs, lr)
         last = Some(job)
         val source = str("folder").orElse(str("file")).orElse(str("pairs")).getOrElse(s"${docs.length} text(s)")
+        // THE PROBE (`probe`, pairs never trained: questions in other words than the text's): what decides the stop
+        val probed = probe.map(b.chatIds(_, _)).filter(_._1.length <= 512)
         Thread(() => run(job, b, rows, train, held, body.field("check").contains(Json.Bool(true)), source,
-          num("eps").map(_.toFloat).getOrElse(1f)), s"ple-$name").start()
+          num("eps").map(_.toFloat).getOrElse(1f), probed, num("patience").map(_.toInt).getOrElse(2)),
+          s"ple-$name").start()
         job.json
   }
 
@@ -182,18 +197,33 @@ object PleTrain:
     while !job.stop && (Memory.pressure >= 2 || Memory.room < room) do Thread.sleep(2000)
     job.waitedSeconds += (System.nanoTime() - t) / 1_000_000_000L
 
+  /** THE TRAINING: each epoch measured on the held-out windows and the probe, the rows of the best epoch kept — by the
+   * probe when there is one (held-out windows of the same text fell while hand-written questions got worse: the books
+   * session, 2026-12-30), else by the held-out windows; `patience` epochs without a better one and it stops */
   private def run(job: Job, b: MlxBackend, rows: _root_.mlx.llm.PleRows, train: Vector[(Array[Int], Int)],
-      held: Vector[(Array[Int], Int)], check: Boolean, source: String, eps: Float): Unit =
-    def heldLoss(): Double =
-      held.map { w => await(job); b.training(rows.loss(w._1, w._2)).toDouble }.sum / held.length
+      held: Vector[(Array[Int], Int)], check: Boolean, source: String, eps: Float,
+      probe: Vector[(Array[Int], Int)], patience: Int): Unit =
+    def mean(ws: Vector[(Array[Int], Int)]): Double =
+      if ws.isEmpty then Double.NaN
+      else ws.map { w => await(job); b.training(rows.loss(w._1, w._2)).toDouble }.sum / ws.length
+    def judged(h: Double, p: Double): Double = if probe.nonEmpty then p else h
     try
-      System.err.println(s"[Info] ple: ${job.name} on ${b.name}: ${train.length} windows, ${held.length} held out")
-      job.heldBefore = heldLoss()
+      System.err.println(s"[Info] ple: ${job.name} on ${b.name}: ${train.length} windows, ${held.length} held out, " +
+        s"${probe.length} probes")
+      job.heldBefore = mean(held)
+      job.probeBefore = mean(probe)
+      job.curve.add((0, Double.NaN, job.heldBefore, job.probeBefore))
       if check then
         await(job)
         job.check = Some(b.training(rows.check(train.head._1, train.head._2, eps)))
+      var bestScore = judged(job.heldBefore, job.probeBefore)
+      var bestRows = rows.snapshot()
+      var (bestHeld, bestProbe) = (job.heldBefore, job.probeBefore)
+      var since = 0
       val rnd = scala.util.Random(1)
-      for e <- 0 until job.epochs if !job.stop do
+      var e = 0
+      while e < job.epochs && !job.stop && since < patience do
+        e += 1
         var sum = 0.0
         var n = 0
         for w <- rnd.shuffle(train) if !job.stop do
@@ -203,17 +233,29 @@ object PleTrain:
           job.steps += 1
           job.rows = rows.rows
           job.trainLoss = sum / n
-      job.heldAfter = heldLoss()
+        val (h, p) = (mean(held), mean(probe))
+        job.curve.add((e, sum / math.max(n, 1), h, p))
+        System.err.println(f"[Info] ple: ${job.name} epoch $e: trained ${sum / math.max(n, 1)}%.3f, held $h%.3f, probe $p%.3f")
+        if judged(h, p) < bestScore then
+          bestScore = judged(h, p); bestRows = rows.snapshot(); bestHeld = h; bestProbe = p; job.best = e; since = 0
+        else since += 1
+      job.stoppedEarly = since >= patience && e < job.epochs
+      rows.restore(bestRows)
+      job.heldAfter = bestHeld
+      job.probeAfter = bestProbe
+      job.rows = rows.rows
       val file = Adapters.path(job.name, b.name)
       Files.createDirectories(file.getParent)
       b.training(rows.save(file.toString, Map("from" -> b.name, "source" -> source)))
       Files.writeString(file.getParent.resolve("recipe.json"), Json.obj("kind" -> Json.Str("ple"),
         "from" -> Json.Str(b.name), "source" -> Json.Str(source), "lr" -> Json.num(job.lr.toDouble),
-        "epochs" -> Json.num(job.epochs.toDouble), "steps" -> Json.num(job.steps.toDouble),
-        "held_loss_before" -> num(job.heldBefore), "held_loss_after" -> num(job.heldAfter)).render)
+        "epochs" -> Json.num(job.best.toDouble), "steps" -> Json.num(job.steps.toDouble),
+        "held_loss_before" -> num(job.heldBefore), "held_loss_after" -> num(job.heldAfter),
+        "probe_loss_before" -> num(job.probeBefore), "probe_loss_after" -> num(job.probeAfter)).render)
       job.status = if job.stop then "stopped" else "done"
-      job.message = s"${job.rows} rows changed; ask ${b.name}+${job.name}" +
-        f" (held-out loss ${job.heldBefore}%.3f -> ${job.heldAfter}%.3f)"
+      job.message = s"${job.rows} rows changed, epoch ${job.best} kept; ask ${b.name}+${job.name}" +
+        f" (held-out ${job.heldBefore}%.3f -> ${job.heldAfter}%.3f" +
+        (if probe.nonEmpty then f", probe ${job.probeBefore}%.3f -> ${job.probeAfter}%.3f)" else ")")
     catch case e: Throwable =>
       job.status = "failed"
       job.message = Option(e.getMessage).getOrElse(e.toString)
