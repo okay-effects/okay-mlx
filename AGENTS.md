@@ -456,6 +456,7 @@ change.
   squeezed one of its own where two do not fit: the squeezed layers stay mapped in their files and take the model's
   place for one task of the MLX thread, a few tokens at a time (mlx-scala's `Qwen4.on`, `Beside`). Answers right, the
   same picks, the KL, tokens a second of both by the same plain loop; `self_kl` at the end is the model against itself.
+  `"exact": [64, 32], "calibrate": <pairs>`: that many of each layer's experts stay exact, the ones asked most (`Picks`).
 - No second copy: `qwen4Sensitivity` needs 27 GB free beside the gateway, which the 36 GB machine does not have.
 - A layer is squeezed, one window run and the layer given back in ONE task of the MLX thread (`BitsSuite`): a request
   never meets a squeezed layer; it may wait for that task (`longest_task_ms`). Between tasks the job waits while any
