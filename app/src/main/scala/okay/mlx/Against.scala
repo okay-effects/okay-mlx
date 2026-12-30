@@ -17,10 +17,11 @@ object Against:
     @volatile var status = "running"
     @volatile var done = 0
     @volatile var layers = Vector.empty[Int]
-    @volatile var (own, squeezed, checked) = (0, 0, 0)        // answers right, of those with an `expect`
-    @volatile var (identical, places) = (0, 0)
-    @volatile var (kl, agree) = (0.0, 0.0)                    // sums over the places
-    @volatile var (ownSeconds, ownTokens, seconds, tokens) = (0.0, 0, 0.0, 0)
+    @volatile var own, squeezed, checked = 0                  // answers right, of those with an `expect`
+    @volatile var identical, places = 0
+    @volatile var kl, agree = 0.0                             // sums over the places
+    @volatile var ownSeconds, seconds = 0.0
+    @volatile var ownTokens, tokens = 0
     @volatile var self = Double.NaN                           // the model against itself at the end: 0 but for rounding
     @volatile var message = ""
     @volatile var stop = false
@@ -47,8 +48,8 @@ object Against:
   /** `{"dir": <the squeezed model>, "questions": <[{"q", "expect": [any of these is right]}]>, "out": <file>,
    * "limit": 200 (tokens an answer)}`, or `{"stop": true}`. `out` is written after each question.
    * `"exact": [64, 32], "calibrate": <pairs>`: that many of each layer's experts stay the model's own, the ones it
-   * asked most over the pairs (`{"prompt", "answer"}` lines, not of these questions); the squeezed one answers with the first
-   * number, the KL is taken with each */
+   * asked most over the pairs (`{"prompt", "answer"}` lines, not of these questions); the squeezed one answers with
+   * the first number, the KL is taken with each */
   def act(sw: Switching, body: Json): Either[String, Json] = synchronized {
     def text(k: String) = body.field(k).collect { case Json.Str(v) => v }.toRight(s"$k is wanted")
     if body.field("stop").contains(Json.Bool(true)) then
