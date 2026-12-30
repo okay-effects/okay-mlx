@@ -4,8 +4,8 @@ import java.nio.file.Path
 import java.util.concurrent.ExecutionException
 import okay.effects.json.Json
 import okay.llm.{Ask, Llm, Timing}
-import mlx.llm.{Adaptable, Batch, Chat, Lora, Model, PleRows, Port, PrefixCache, PrefixStore, Qwen4, Quote, Sampling,
-  Session}
+import mlx.llm.{Adaptable, Batch, Chat, Lora, Model, Pictures, PleRows, Port, PrefixCache, PrefixStore, Qwen4, Quote,
+  Sampling, Session, Vision}
 
 /** okay-llm's model on Apple's MLX (mlx-scala): the conversation through the model's own chat template — a
  * `Llm.Backend`; `Llm.on(backend)` handles the `Llm` effect. The messages pass as they are: okay-llm and mlx-scala
@@ -107,16 +107,30 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   // few asks' tokens are kept (by identity: the count and the start of a request are the same `Ask`)
   private val tokenizing = new Object
   private lazy val heads = Heads(file = Heads.at(name))
-  private val tokened = scala.collection.mutable.ArrayBuffer.empty[(Ask, Array[Int])]
-  private def prompt(ask: Ask): Array[Int] = tokenizing.synchronized {
-    tokened.find(_._1 eq ask).map(_._2).getOrElse {
+  private val tokened = scala.collection.mutable.ArrayBuffer.empty[(Ask, Array[Int], Pictures | Null)]
+  private def prompt(ask: Ask): Array[Int] = tokenizedPictured(ask)._1
+  // the prompt's tokens and its PICTURES (`Seeing`: read and laid out here, on the caller's thread; seen by the tower
+  // on the MLX thread when its session's state is made)
+  private def tokenizedPictured(ask: Ask): (Array[Int], Pictures | Null) = tokenizing.synchronized {
+    tokened.find(_._1 eq ask).map(e => (e._2, e._3)).getOrElse {
       MlxBackend.dump(chat, ask)
       val t = chat.prompt(ask.messages, ask.tools, MlxBackend.kwargs(ask))
-      tokened += ask -> t
+      val pics: Pictures | Null = if !Seeing.has(ask.messages) then null else
+        val v = vision.getOrElse(throw IllegalArgumentException(s"$name sees no pictures"))
+        Pictures(t, chat.tokenizer.id("<|image_pad|>"), Seeing.urls(ask.messages).map(Seeing.read), v)
+      val tokens = if pics == null then t else pics.nn.prompt
+      tokened += ((ask, tokens, pics))
       if tokened.length > 4 then tokened.remove(0)
-      t
+      (tokens, pics)
     }
   }
+
+  /** where the model's files are (`open` sets it): its vision tower read from there */
+  @volatile private[mlx] var dir: Path | Null = null
+  // THE VISION TOWER, beside the model (Qwen4's own, 0.85 GB): loaded the first time a picture comes
+  private lazy val vision: Option[Vision] = model match
+    case _: Qwen4 if dir != null => mlx(Vision.load(dir.nn))
+    case _ => None
 
   private def sampling(ask: Ask): Sampling =
     val s = ask.sampling
@@ -301,7 +315,9 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   }
 
   def start(ask: Ask): Llm.Generation =
-    val tokens = prompt(ask)
+    val (tokens, pictures) = tokenizedPictured(ask)
+    // a request's pictures are its session's alone: not laid out again for another
+    if pictures != null then tokenizing.synchronized(tokened.filterInPlace(_._1 ne ask))
     val marks = tokenizing.synchronized {
       val ms = chat.marks(tokens)
       // where this client's prompts part (Heads): one more mark, FIRST — a prompt's first mark is the durable one, its
@@ -314,16 +330,16 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
       learned.foreach(l => System.err.println(s"[Info] the head this client's prompts share: a state kept at $l"))
       (learned.toSeq ++ ms).distinct
     }
-    startWith(ask, tokens, marks)
+    startWith(ask, tokens, marks, pictures)
 
   // the request's class and time read HERE, on its thread: the generation is made on the MLX thread, where
   // Switching.batch is never set (every request was interactive to the bulk lane: a batch queue starved an agent's
   // prompt all the same)
-  private def startWith(ask: Ask, tokens: Array[Int], marks: Seq[Int]): Llm.Generation =
-    startOn(ask, tokens, marks, Switching.batch.get == java.lang.Boolean.TRUE, System.nanoTime())
+  private def startWith(ask: Ask, tokens: Array[Int], marks: Seq[Int], pictures: Pictures | Null): Llm.Generation =
+    startOn(ask, tokens, marks, Switching.batch.get == java.lang.Boolean.TRUE, System.nanoTime(), pictures)
 
   private def startOn(ask: Ask, tokens: Array[Int], marks: Seq[Int], askedBatch: Boolean,
-      askedAt: Long): Llm.Generation = mlx(new MlxBackend.Cancellable:
+      askedAt: Long, pictures: Pictures | Null): Llm.Generation = mlx(new MlxBackend.Cancellable:
     // A REQUEST'S OWN PLE ROWS (`<repo>+<adapter>` of `PleTrain`): on its session's states alone — the model, and the
     // sessions beside it, as they are (one batch for all); its prefixes its own, as an adapter's are
     private val own: Option[String] = ownRows(ask)
@@ -402,10 +418,11 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
       .flatMap(_.field("guesses")).map(_.int).map(math.max(0, _))
     private val session = Session(model, tokens, ask.maxTokens, chat.stops, prefixes, marks,
       sampling(ask), if alone then guessesAsked.getOrElse(guesses) else 0, port = port, anchors = chat.anchors,
-      drafts = drafts, batch = batch, prepare = own.fold(Session.asIs)(rowsFor))
+      drafts = drafts, batch = batch, prepare = own.fold(Session.asIs)(rowsFor), pictures = pictures)
     // TWINS: the same prompt asked while another request is still reading it (`n` answers, a retry) is read once -
     // the first (the leader) keeps the state of all but the last token, the others wait for it and restore it
-    private val twinKey = MlxBackend.TwinKey(own.orElse(adapterNow), tokens)
+    private val twinKey =
+      MlxBackend.TwinKey(own.orElse(adapterNow), if pictures == null then tokens else pictures.nn.key)
     private val twinGate: java.util.concurrent.CountDownLatch | Null =
       if !MlxBackend.twins then null else MlxBackend.leaders.putIfAbsent(twinKey, java.util.concurrent.CountDownLatch(1))
     private val leader = MlxBackend.twins && twinGate == null
@@ -478,6 +495,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
         leaderDone()
         if deciding then { deciding = false; mlx.decoders.decrementAndGet() }
         session.close()
+        if pictures != null then pictures.nn.close()
         live -= 1
         if batch.rounds > 0 then
           System.err.println(f"[Info] batch: ${batch.rounds} rounds, " +
@@ -594,6 +612,7 @@ object MlxBackend:
       val backend = MlxBackend(name, model, Chat.load(dir), sampling, PrefixCache(prefixes, store), mlx,
         Settings.guesses(name), Settings.drafts(name), slots, mixture,
         Memory.bytes(dir))
+      backend.dir = dir
       val alpha = Settings.expertFavour(name)
       if alpha > 0f && backend.setFavour(alpha) then
         System.err.println(s"[Info] $name: the router leans on the hot cache by $alpha")
