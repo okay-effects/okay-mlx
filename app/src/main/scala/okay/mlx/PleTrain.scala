@@ -250,6 +250,11 @@ object PleTrain:
       job.probeAfter = bestProbe
       job.rows = rows.rows
       val file = Adapters.path(job.name, b.name)
+      if job.best == 0 && !job.stop then
+        // no epoch better than none: nothing to keep, no adapter (an empty folder was left, and forget refused it)
+        job.status = "done"
+        job.message = s"no epoch was better than the model as it is (no harm allowed over ${harm}): nothing kept"
+        return
       Files.createDirectories(file.getParent)
       b.training(rows.save(file.toString, Map("from" -> b.name, "source" -> source)))
       Files.writeString(file.getParent.resolve("recipe.json"), Json.obj("kind" -> Json.Str("ple"),
