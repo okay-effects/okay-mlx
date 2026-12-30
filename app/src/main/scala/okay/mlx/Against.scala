@@ -30,11 +30,12 @@ object Against:
     @volatile var status = "running"
     @volatile var result = Result(name)
     @volatile var self = Double.NaN                           // the model against itself at the end: 0 but for rounding
+    @volatile var waited = 0.0                                // seconds, for requests and for room
     @volatile var message = ""
     @volatile var stop = false
     def json: Json = Json.obj("status" -> Json.Str(status), "of" -> Json.num(of.toDouble),
       "result" -> result.json, "self_kl" -> (if self.isNaN then Json.Null else Json.num(self)),
-      "out" -> Json.Str(out.toString), "message" -> Json.Str(message))
+      "waited_seconds" -> Json.num(waited), "out" -> Json.Str(out.toString), "message" -> Json.Str(message))
 
   /** the model's own answers to these questions, and its distributions along them */
   private final class Own(val asked: Vector[(String, Vector[String])]):
@@ -110,7 +111,10 @@ object Against:
       case None => expect.exists(e => plain(answer).contains(plain(e))))
 
   private def tasks(job: Job, sw: Switching, b: MlxBackend): [A] => (() => A) => A = [A] => (f: () => A) =>
+    val t = System.nanoTime()
     Bits.quiet(sw, b, job.stop)
+    job.waited += (System.nanoTime() - t) / 1e9
+    sw.working()
     if job.stop then throw InterruptedException("stopped")
     b.training(f())
 
