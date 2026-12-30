@@ -452,13 +452,13 @@ change.
   `{"stop": true}`: how much each Qwen4 layer's experts lose at 2 bits (`Bits`, mlx-scala's `Sensitivity`): the KL of the
   model's next token, a line a layer in `~/.okay-mlx/bits/`; the same pairs asked again go on where the file ends.
   `"planes": true`: the two high bits of the 4-bit codes (mlx-scala's `Planes`), not the weights quantized again.
-- `POST /admin/against {"dirs", "questions", "out"}`, `GET /admin/against` (`Against`): the loaded Qwen4 against
-  squeezed ones of its own where two do not fit: the squeezed experts stay mapped in their files and take the model's
-  place for one task of the MLX thread, a few tokens at a time (mlx-scala's `Qwen4.on`, `Beside`). All the questions by
-  the model, then all by each squeezed one: by turns two sets of experts evict each other (0.1 tokens a second).
-  Answers right, the same picks, the KL, tokens a second by the same plain loop; `self_kl` is the model against itself.
+- `POST /admin/against {"name", "questions", "out"}`, `GET /admin/against` (`Against`): Qwen4 against squeezed ones of
+  its own. `"name": "own"`: the loaded model answers, its answers and distributions are kept; then `/admin/load` a
+  squeezed one in its place and ask the same questions by another name: answers right, the same picks, the KL, tokens a
+  second by the same plain loop. ONE in memory at a time: experts mapped beside the model's own are read whole from
+  the disk for every token (0.16 a second). `self_kl` is the model against itself.
 - Some experts exact, the others coarse: `{"counts": <file>, "calibrate": <pairs>}` counts the picks, mlx-scala's
-  `qwen4Blurred <counts> <k> <out>` writes the experts (`Requant.blurred`), `<out>` is one of the `dirs`.
+  `qwen4Blurred <counts> <k> <out>` writes the model (`Requant.blurred`: the size of the whole one, a trial only).
 - No second copy: `qwen4Sensitivity` needs 27 GB free beside the gateway, which the 36 GB machine does not have.
 - A layer is squeezed, one window run and the layer given back in ONE task of the MLX thread (`BitsSuite`): a request
   never meets a squeezed layer; it may wait for that task (`longest_task_ms`). Between tasks the job waits while any

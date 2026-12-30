@@ -5,42 +5,49 @@ import okay.effects.json.Json
 
 import java.nio.file.{Files, Path}
 
-/** THE LOADED QWEN4 AGAINST SQUEEZED ONES OF ITS OWN (`POST /admin/against`, `GET /admin/against`) where two do not
- * fit: a squeezed one's experts stay in their files, mapped, and take the model's place for one short task of the MLX
- * thread (mlx-scala's `Qwen4.on`), so no request ever meets them. Every question is answered by the model itself
- * first, then by each squeezed one in its turn: ONE set of experts at a time, for two by turns are read from the disk
- * again and again (0.1 tokens a second, 2026-12-30). All answer greedily, without thinking, by the same plain loop
- * (`Beside`: no drafts); a squeezed one is then held against the model's own answers (`Sensitivity`: the KL, the same
- * picks). Between tasks it waits as `Bits` does: requests first. */
+/** QWEN4 AGAINST SQUEEZED ONES OF ITS OWN (`POST /admin/against`, `GET /admin/against`) where two do not fit: the
+ * model answers the questions (`"name": "own"`), its answers and distributions are kept here; then a squeezed one is
+ * LOADED IN ITS PLACE (`/admin/load`) and asked the same. One set of experts in memory: another beside it, mapped and
+ * swapped in for a task (`Qwen4.on`), was read whole from the disk for every token (0.16 a second, 2026-12-30). All
+ * answer greedily, without thinking, by the same plain loop (`Beside`: no drafts); a squeezed one is then held against
+ * the model's own answers (`Sensitivity`: the KL, the same picks). Between tasks it waits as `Bits` does: requests
+ * first. */
 object Against:
   private val slice = 8
   private val window = 512
 
   /** what one set of experts did; `kl` and `agree` are sums over the places */
-  final case class Result(name: String, layers: Vector[Int] = Vector.empty, done: Int = 0, checked: Int = 0,
+  final case class Result(name: String, done: Int = 0, checked: Int = 0,
       right: Int = 0, identical: Int = 0, kl: Double = 0, agree: Double = 0, places: Int = 0, tokens: Int = 0,
       seconds: Double = 0):
     private def per(a: Double, b: Double) = if b > 0 then Json.num(a / b) else Json.Null
     private def int(n: Int) = Json.num(n.toDouble)
-    def json: Json = Json.obj("name" -> Json.Str(name), "layers" -> int(layers.length), "done" -> int(done),
-      "checked" -> int(checked), "right" -> int(right), "identical" -> int(identical), "kl" -> per(kl, places),
+    def json: Json = Json.obj("name" -> Json.Str(name), "done" -> int(done), "checked" -> int(checked),
+      "right" -> int(right), "identical" -> int(identical), "kl" -> per(kl, places),
       "agree" -> per(agree, places), "places" -> int(places), "per_second" -> per(tokens, seconds))
 
-  final class Job(val out: Path, val of: Int):
+  final class Job(val name: String, val out: Path, val of: Int):
     @volatile var status = "running"
-    @volatile var results = Vector.empty[Result]
+    @volatile var result = Result(name)
     @volatile var self = Double.NaN                           // the model against itself at the end: 0 but for rounding
     @volatile var message = ""
     @volatile var stop = false
     def json: Json = Json.obj("status" -> Json.Str(status), "of" -> Json.num(of.toDouble),
-      "results" -> Json.Arr(results.map(_.json)), "self_kl" -> (if self.isNaN then Json.Null else Json.num(self)),
+      "result" -> result.json, "self_kl" -> (if self.isNaN then Json.Null else Json.num(self)),
       "out" -> Json.Str(out.toString), "message" -> Json.Str(message))
 
+  /** the model's own answers to these questions, and its distributions along them */
+  private final class Own(val asked: Vector[(String, Vector[String])]):
+    val answers = Array.fill(asked.length)(Array.empty[Int])
+    val refs = Array.fill(asked.length)(Option.empty[Sensitivity.Reference])
+
   @volatile private var last: Option[Job] = None
+  @volatile private var kept: Option[Own] = None
   def state: Json = Json.obj("job" -> last.fold(Json.Null)(_.json))
 
-  /** `{"dirs": [<a squeezed model, or its experts alone>], "questions": <[{"q", "expect": [any is right]}]>,
-   * "out": <file>, "limit": 200 (tokens an answer)}`, `out` written after each question;
+  /** `{"name": "own" or any other, "questions": <[{"q", "expect": [any is right]}]>, "out": <file>, "limit": 200
+   * (tokens an answer)}`: the loaded model asked; "own" is kept, another name is held against it, the same questions.
+   * `out` is written after each question.
    * `{"counts": <file>, "calibrate": <pairs>}`: how often each expert is asked over the pairs (`{"prompt", "answer"}`
    * lines), a list a layer; or `{"stop": true}` */
   def act(sw: Switching, body: Json): Either[String, Json] = synchronized {
@@ -65,22 +72,23 @@ object Against:
         b <- sw.loadedNow
         model <- b.qwen4
       yield
-        val job = Job(out, pairs.length)
+        val job = Job("counts", out, pairs.length)
         start(job, sw, b)(count(job, sw, b, model, pairs.map(b.chatIds(_, _))))
     else
       for
-        dirs <- body.field("dirs").collect { case Json.Arr(xs) if xs.nonEmpty => xs.toVector.collect {
-          case Json.Str(d) => Path.of(d) } }.toRight("dirs is wanted")
+        name <- text("name")
         file <- text("questions")
         out <- text("out").map(Path.of(_))
-        _ <- dirs.find(d => !Files.exists(d.resolve("config.json"))).map(d => s"$d is no model").toLeft(())
         asked <- try Right(questions(Files.readString(Path.of(file)))) catch case e: Exception => Left(s"$file: $e")
+        own <- if name == "own" then Right(Own(asked))
+          else kept.filter(_.asked == asked).toRight("the model's own answers to these questions come first")
         b <- sw.loadedNow
         model <- b.qwen4
       yield
         val limit = body.field("limit").collect { case Json.Num(n) => n.toInt }.getOrElse(200)
-        val job = Job(out, asked.length)
-        start(job, sw, b)(run(job, sw, b, model, dirs, asked, math.max(1, math.min(1000, limit))))
+        val job = Job(name, out, asked.length)
+        if name == "own" then kept = None
+        start(job, sw, b)(run(job, sw, b, model, own, math.max(1, math.min(1000, limit))))
   }
 
   private[mlx] def questions(text: String): Vector[(String, Vector[String])] =
@@ -114,52 +122,39 @@ object Against:
     Files.writeString(job.out, Json.Arr(counts.toVector.map(c =>
       Json.Arr(c.toVector.map(n => Json.num(n.toDouble))))).render)
 
-  private def run(job: Job, sw: Switching, b: MlxBackend, model: Qwen4, dirs: Vector[Path],
-      asked: Vector[(String, Vector[String])], limit: Int): Unit =
+  private def run(job: Job, sw: Switching, b: MlxBackend, model: Qwen4, own: Own, limit: Int): Unit =
     val task = tasks(job, sw, b)
     val measure = Sensitivity.of(model)
-    val rows = Array.fill(asked.length)(Vector.empty[(String, Json)])
-    def set(r: Result): Unit = job.results = job.results.init :+ r
-    /** all the questions by one set of experts: `on` puts it in place for a task; `after` sees each answer */
-    def answers(name: String, layers: Vector[Int], on: [A] => (() => A) => A)(
-        after: (Int, Array[Int], Array[Int], Result) => Result): Unit =
-      job.results :+= Result(name, layers)
-      for ((q, expect), i) <- asked.zipWithIndex do
-        val (ids, _) = b.chatIds(q, "")
-        val a = task(() => Beside(model, ids, limit, b.stops.contains))
-        try
-          while !a.done do task(() => on(() => a.steps(slice)))
-          val said = b.decode(a.tokens)
-          val ok = right(said, expect)
-          val r = job.results.last
-          val now = r.copy(done = r.done + 1, checked = r.checked + ok.size, right = r.right + ok.count(identity),
-            // the first question reads the experts in from the disk: not timed
-            tokens = r.tokens + (if i > 0 then a.timed else 0),
-            seconds = r.seconds + (if i > 0 then a.nanos / 1e9 else 0))
-          rows(i) :+= name -> Json.obj("answer" -> Json.Str(said), "right" -> ok.fold(Json.Null)(Json.Bool(_)),
-            "cut" -> Json.Bool(a.tokens.length >= limit), "tokens" -> Json.num(a.tokens.length.toDouble))
-          set(after(i, ids, a.tokens, now))
-          Files.writeString(job.out, Json.Arr(asked.zip(rows).map { case ((q, _), r) =>
-            Json.Obj(("q" -> Json.Str(q)) +: r) }).render)
-        finally b.training(a.close())
-    val own = Array.fill(asked.length)(Array.empty[Int])
-    val refs = Array.fill(asked.length)(Option.empty[Sensitivity.Reference])
-    answers("own", Vector.empty, [A] => (f: () => A) => f()) { (i, ids, tokens, r) =>
-      own(i) = tokens
-      val all = (ids ++ tokens).take(window)
-      if all.length > ids.length + 1 then refs(i) = Some(task(() => measure.reference(all, ids.length)))
-      r
-    }
-    refs.flatten.lastOption.foreach(ref => job.self = task(() => measure.cost(ref, 0, 0)).kl)
-    for dir <- dirs do
-      val o = task(() => model.expertsOf(dir))
+    var rows = Vector.empty[Json]
+    for ((q, expect), i) <- own.asked.zipWithIndex do
+      val (ids, _) = b.chatIds(q, "")
+      val a = task(() => Beside(model, ids, limit, b.stops.contains))
       try
-        val on = [A] => (f: () => A) => model.on(o)(f())
-        answers(dir.getFileName.toString, o.at, on) { (i, _, tokens, r) =>
-          val same = r.copy(identical = r.identical + (if tokens.sameElements(own(i)) then 1 else 0))
-          refs(i).fold(same) { ref =>
-            val c = task(() => on(() => measure.cost(ref, 0, 0)))
-            same.copy(kl = r.kl + c.kl * c.places, agree = r.agree + c.agree * c.places, places = r.places + c.places)
-          }
-        }
-      finally b.training(o.close())
+        while !a.done do task(() => a.steps(slice))
+        val said = b.decode(a.tokens)
+        val ok = right(said, expect)
+        val r = job.result
+        val now = r.copy(done = r.done + 1, checked = r.checked + ok.size, right = r.right + ok.count(identity),
+          // the first question reads the experts in from the disk: not timed
+          tokens = r.tokens + (if i > 0 then a.timed else 0),
+          seconds = r.seconds + (if i > 0 then a.nanos / 1e9 else 0))
+        job.result =
+          if job.name == "own" then
+            own.answers(i) = a.tokens
+            val all = (ids ++ a.tokens).take(window)
+            if all.length > ids.length + 1 then
+              own.refs(i) = Some(task(() => measure.reference(all, ids.length)))
+            now
+          else
+            val same = now.copy(identical = r.identical + (if a.tokens.sameElements(own.answers(i)) then 1 else 0))
+            own.refs(i).fold(same) { ref =>
+              val c = task(() => measure.cost(ref, 0, 0))
+              same.copy(kl = r.kl + c.kl * c.places, agree = r.agree + c.agree * c.places,
+                places = r.places + c.places) }
+        rows :+= Json.obj("q" -> Json.Str(q), "answer" -> Json.Str(said), "right" -> ok.fold(Json.Null)(Json.Bool(_)),
+          "cut" -> Json.Bool(a.tokens.length >= limit), "tokens" -> Json.num(a.tokens.length.toDouble))
+        Files.writeString(job.out, Json.Arr(rows).render)
+      finally b.training(a.close())
+    if job.name == "own" then
+      own.refs.flatten.lastOption.foreach(ref => job.self = task(() => measure.cost(ref, 0, 0)).kl)
+      kept = Some(own)
