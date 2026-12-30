@@ -470,3 +470,13 @@ change.
   sentences in the book's manner, 19.7 %. The decay delays the harm, it does not stop it.
 - Held-out windows of the same text and the probe DISAGREE: kept by held-out, A keeps epoch 0 (nothing); by the probe,
   epoch 6 (the most harm). Hence `harm`: the probe better AND the text never seen no worse.
+- C (decay 1e-4, harm 0): epoch 2 probe 2.76 with held-out 3.58 — refused (over 3.44), nothing kept. With 8 held-out
+  windows a difference of 0.15 is noise. D, the same with harm 0.15: a DIFFERENT curve (epoch 1 probe 3.21 against
+  C's 3.58; the same seed: the GPU's rounding and the batch beside), epoch 1 kept (probe 3.21, held-out 3.42), but asked
+  plainly 11.6 % and broken starts ("The: the") and a loop: one run is a hypothesis, the losses do not foretell the
+  answers.
+- Why the starts break: a window's gradient reaches every row it reads, the instruction and the chat template the same
+  in all 120 windows — their rows moved most, and they begin every answer. `answer_only` (on with `chat`; mlx-scala
+  `PleRows(answerOnly)`, `Qwen4.pleRowsFrom`): only the rows the answer reads change. E (answer_only, lr 0.2, decay
+  1e-4): the TRAINED loss rose (3.79, 4.63): lr 0.2 on the text's rows alone diverges; nothing kept.
+- An epoch no better than none keeps nothing (no adapter, no folder).
