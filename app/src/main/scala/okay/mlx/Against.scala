@@ -86,7 +86,10 @@ object Against:
    * thousands' comma and a full stop aside): a right number on the way to a wrong one is not right. With none to look
    * for, not judged */
   private[mlx] def right(answer: String, expect: Vector[String]): Option[Boolean] =
-    def plain(t: String) = t.replaceAll("[*`$\\s]|(?<=\\d),(?=\\d{3})", "").stripSuffix(".")
+    def plain(t: String) =   // no lookaround in a regex: Scala Native has none
+      val s = t.replaceAll("[*`$\\s]", "")
+      def thousands(i: Int) = i > 0 && s(i) == ',' && s(i - 1).isDigit && s.slice(i + 1, i + 4).count(_.isDigit) == 3
+      s.indices.filterNot(thousands).map(s(_)).mkString.stripSuffix(".")
     val last = answer.linesIterator.map(_.replaceAll("[*#`]", "").trim).filter(_.startsWith("Answer:"))
       .toVector.lastOption
     Option.when(expect.nonEmpty)(last match
