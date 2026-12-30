@@ -132,7 +132,8 @@ object PleTrain:
         // THE PROBE (`probe`, pairs never trained: questions in other words than the text's): what decides the stop
         val probed = probe.map(b.chatIds(_, _)).filter(_._1.length <= 512)
         Thread(() => run(job, b, rows, train, held, body.field("check").contains(Json.Bool(true)), source,
-          num("eps").map(_.toFloat).getOrElse(1f), probed, num("patience").map(_.toInt).getOrElse(2)),
+          num("eps").map(_.toFloat).getOrElse(1f), probed, num("patience").map(_.toInt).getOrElse(2),
+          num("harm").map(_.toDouble).getOrElse(0.0)),
           s"ple-$name").start()
         job.json
   }
@@ -199,10 +200,13 @@ object PleTrain:
 
   /** THE TRAINING: each epoch measured on the held-out windows and the probe, the rows of the best epoch kept — by the
    * probe when there is one (held-out windows of the same text fell while hand-written questions got worse: the books
-   * session, 2026-12-30), else by the held-out windows; `patience` epochs without a better one and it stops */
+   * session, 2026-12-30), else by the held-out windows; `patience` epochs without a better one and it stops.
+   * With a probe, an epoch whose held-out loss is more than `harm` over the loss before training is never kept: the
+   * probe better and the text never seen no worse (A, 2026-12-30: probe 3.65 → 2.51 while held-out 3.44 → 4.44,
+   * the model's own lines broken) */
   private def run(job: Job, b: MlxBackend, rows: _root_.mlx.llm.PleRows, train: Vector[(Array[Int], Int)],
       held: Vector[(Array[Int], Int)], check: Boolean, source: String, eps: Float,
-      probe: Vector[(Array[Int], Int)], patience: Int): Unit =
+      probe: Vector[(Array[Int], Int)], patience: Int, harm: Double): Unit =
     def mean(ws: Vector[(Array[Int], Int)]): Double =
       if ws.isEmpty then Double.NaN
       else ws.map { w => await(job); b.training(rows.loss(w._1, w._2)).toDouble }.sum / ws.length
@@ -236,7 +240,8 @@ object PleTrain:
         val (h, p) = (mean(held), mean(probe))
         job.curve.add((e, sum / math.max(n, 1), h, p))
         System.err.println(f"[Info] ple: ${job.name} epoch $e: trained ${sum / math.max(n, 1)}%.3f, held $h%.3f, probe $p%.3f")
-        if judged(h, p) < bestScore then
+        val harmless = probe.isEmpty || held.isEmpty || h <= job.heldBefore + harm
+        if harmless && judged(h, p) < bestScore then
           bestScore = judged(h, p); bestRows = rows.snapshot(); bestHeld = h; bestProbe = p; job.best = e; since = 0
         else since += 1
       job.stoppedEarly = since >= patience && e < job.epochs

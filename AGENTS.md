@@ -454,3 +454,19 @@ change.
 - A layer is squeezed, one window run and the layer given back in ONE task of the MLX thread (`BitsSuite`): a request
   never meets a squeezed layer; it may wait for that task (`longest_task_ms`). Between tasks the job waits while any
   request runs. `restored_kl` at the end is the model against its own first distributions.
+
+## PLE rows that generalize, not memorize (2026-12-30, branch ple-general)
+
+- `/admin/ple` options: `probe` (a file of {prompt, answer} pairs NEVER trained: questions in other words than the
+  text's), `patience` (2: epochs without a better one, then it stops), `decay` (L2 on the changes toward the table,
+  mlx-scala `PleRows(decay)`), `harm` (0: with a probe, an epoch whose held-out loss is over the loss before training
+  by more than this is never kept). The rows of the best epoch are kept (`PleRows.snapshot/restore`), not the last;
+  `GET /admin/ple` shows `curve` (epoch, trained, held, probe), `best_epoch`, `stopped_early`, the probe's losses.
+- Measured on three effects-book chapters (34 KB, 120 chat windows, lr 0.2, 6 epochs) and 9 own-words questions
+  whose answers are passages of those chapters (book-matrix `probe.scala`, `answers.scala`):
+  A (no decay): probe 3.65 → 2.51, held-out 3.44 → 4.44; asked plainly, the passage's words in the answer 9.5 % (base)
+  → 17 %, but with broken phrases ("a rest is will be consumed") and confident invention.
+  B (decay 2e-5): epoch 2 probe 3.03 with held-out 3.37 (A: 3.04 / 3.56), the end alike (2.51 / 4.11); answers whole
+  sentences in the book's manner, 19.7 %. The decay delays the harm, it does not stop it.
+- Held-out windows of the same text and the probe DISAGREE: kept by held-out, A keeps epoch 0 (nothing); by the probe,
+  epoch 6 (the most harm). Hence `harm`: the probe better AND the text never seen no worse.
