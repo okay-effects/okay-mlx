@@ -20,15 +20,17 @@ class BookPortSuite extends munit.FunSuite:
   Files.writeString(dir.resolve("broken/book.pl"), "whale(")
 
   /** a model: what it reads, and what it says itself, a character a piece */
-  private final class Fake(reading: String, own: String = "I would guess.", words: String = "") extends Llm.Backend:
+  private final class Fake(reading: String, free: String = "I would guess.", words: String = "") extends Llm.Backend:
     var asked = Vector.empty[Ask]
     def name = "org/fake"
     override def models = Vector(name, "able/org/fake", "org/other")
     def count(ask: Ask) = 1
+    /** its reply whatever is asked */
+    def own(ask: Ask) = Fake("", reading).start(ask.copy(format = None))
     def start(ask: Ask) =
       asked :+= ask
       val last = ask.messages.last("content").string
-      val all = if ask.format.isEmpty then { if last.contains("was computed") then words else own }
+      val all = if ask.format.isEmpty then { if last.contains("was computed") then words else free }
         else if last.startsWith("Read the question") then reading else "{\"why\":\"so\",\"answer\":\"yes\"}"
       new Llm.Generation:
         private var at = 0
@@ -107,6 +109,45 @@ class BookPortSuite extends munit.FunSuite:
     val f = Fake(nothing)
     turn(port(f), ask(hi, Inside.message("assistant", before), user("And why?")))
     assertEquals(f.asked.last.messages(1)("content").string, "I would guess.")
+
+  test("a shelf: several books at once are one program; of the whole shelf the model chooses by what each is about"):
+    val root = Files.createTempDirectory("shelf")
+    def put(name: String, text: String) =
+      Files.createDirectories(root.resolve(name)); Files.writeString(root.resolve(name).resolve("book.pl"), text)
+    put("work", "% about: forces and the work they do\n:- solver(work(work:\"J\", force:\"N\", way:\"m\"), " +
+      "formula(\"work = force * way\")) @ proved(\"Work is force by way\", \"work\").")
+    put("motion", ":- solver(motion(work:\"J\", mass:\"kg\", speed:\"m/s\"), formula(\"work = 1/2 * mass * speed^2\"))" +
+      " @ proved(\"Work is half of mass by speed squared\", \"motion\").")
+    val books = Books(root)
+    assertEquals(books.names, Vector("motion", "work"))
+    assertEquals(books.about("work"), "forces and the work they do")
+    assertEquals(books.about("motion"), "mass, speed, work")
+    assertEquals(BookPort.list(books)("data").list.map(_("id").string).toVector, Vector("motion", "work"))
+    /** the model that chooses `chosen` of the shelf */
+    class Chooser(chosen: String) extends Llm.Backend:
+      val m = Fake(sled)
+      var picks = 0
+      def name = m.name
+      override def models = m.models
+      def count(ask: Ask) = 1
+      def start(ask: Ask) =
+        if ask.messages.last("content").string.startsWith("Books, each") then { picks += 1; Fake(chosen).own(ask) }
+        else m.start(ask)
+    def said(chosen: String, model: String) =
+      val c = Chooser(chosen)
+      val b = BookPort(c, Inside.of(c).backend(_), books, (_, _) => false)
+      (turn(b, ask(user("How fast is the sled?")).copy(model = Some(model)))._2, c.picks)
+    // a law of one gives the work, a law of the other the speed: neither tells it alone
+    assert(said("", "org/fake+work+motion")._1.startsWith("**The speed is 4 m/s.**"))
+    assert(said("", "+motion")._1.startsWith("> *Not from the book “motion”"))
+    val (both, picks) = said("{\"books\":[\"work\",\"motion\"]}", "+books")
+    assert(both.startsWith("**The speed is 4 m/s.**") && both.contains("(motion)") && both.contains("(work)"), both)
+    assertEquals(picks, 1)
+    assert(said("{\"books\":[]}", "+books")._1.startsWith("> *Not from the book “books” (no book of the shelf"))
+    assert(port(Fake("")).models.forall(!_.endsWith("+books")), "one book is no shelf")
+    val c = Chooser("")
+    assertEquals(BookPort(c, Inside.of(c).backend(_), books, (_, _) => false).models.take(4),
+      Vector("org/fake", "org/fake+motion", "org/fake+work", "org/fake+books"))
 
   test("a question that leans on the one before is read with it"):
     val q = BookPort.question(ask(user("A sled of 50 kg?"), Inside.message("assistant", "**The speed is 4 m/s.**\n\nSteps:"),

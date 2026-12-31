@@ -61,6 +61,7 @@ private def serveOrAsk(args: Seq[String]): Unit =
       val able = AbilityPort.of(switching)   // `able/<model>`: any model with abilities
       AbilityPort.serving = Some(able)
       val door = BookPort.of(able, switching) // `<model>+<book>`: a book's program beside the model
+      val shelf = Books(Adapters.dir)   // `GET /v1/books`
       OrganPort.switching = switching   // the MCP tools `organ_*` read on this gateway's models
       ModelTools.port = port   // the MCP tools `models` and `model_run` call this gateway's own door
       Peers.join(port)   // the gateways alive share the machine's KV budget (the heartbeat this process leaves)
@@ -88,6 +89,7 @@ private def serveOrAsk(args: Seq[String]): Unit =
           run(Http.socket(out)(Http.json(403, Json.obj("error" -> Json.Str(stranger.get)))))
         // the gateway managed (Admin): the model loaded, unloaded, the state read
         else if Admin.handles(req) then run(Http.socket(out)(Admin.route[Http](req, switching)))
+        else if BookPort.lists(req) then run(Http.socket(out)(Http.json(200, BookPort.list(shelf))))
         // MCP (Events): an agent, okay-loop, the desktop app sleep on the gateway's changes
         else if Mcp.handles(req) then
           type Ev[X] = (Events.Gauge + Clock + Http)[X]
