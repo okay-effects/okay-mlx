@@ -114,6 +114,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   // few asks' tokens are kept (by identity: the count and the start of a request are the same `Ask`)
   private val tokenizing = new Object
   private lazy val heads = Heads(file = Heads.at(name))
+  private val shortHeads = ShortHeads()
   private val tokened = scala.collection.mutable.ArrayBuffer.empty[(Ask, Array[Int], Pictures | Null)]
   private def prompt(ask: Ask): Array[Int] = tokenizedPictured(ask)._1
   // the prompt's tokens and its PICTURES (`Seeing`: read and laid out here, on the caller's thread; seen by the tower
@@ -337,16 +338,22 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
       learned.foreach(l => System.err.println(s"[Info] the head this client's prompts share: a state kept at $l"))
       (learned.toSeq ++ ms).distinct
     }
-    startWith(ask, tokens, marks, pictures)
+    // a short prompt: the beginning it shares with the client's last ones, one more place (after the chat's marks:
+    // the first of them is the durable one)
+    val shared = if pictures != null || MlxBackend.worth == 0 || ShortHeads.minTokens == 0 ||
+        tokens.length >= Session.shortPrompt then None
+      else tokenizing.synchronized(shortHeads.mark(Option(Switching.client.get).getOrElse("?"), tokens))
+    startWith(ask, tokens, (marks ++ shared).distinct, pictures, shared.toSet)
 
   // the request's class and time read HERE, on its thread: the generation is made on the MLX thread, where
   // Switching.batch is never set (every request was interactive to the bulk lane: a batch queue starved an agent's
   // prompt all the same)
-  private def startWith(ask: Ask, tokens: Array[Int], marks: Seq[Int], pictures: Pictures | Null): Llm.Generation =
-    startOn(ask, tokens, marks, Switching.batch.get == java.lang.Boolean.TRUE, System.nanoTime(), pictures)
+  private def startWith(ask: Ask, tokens: Array[Int], marks: Seq[Int], pictures: Pictures | Null,
+      shared: Set[Int] = Set.empty): Llm.Generation =
+    startOn(ask, tokens, marks, Switching.batch.get == java.lang.Boolean.TRUE, System.nanoTime(), pictures, shared)
 
   private def startOn(ask: Ask, tokens: Array[Int], marks: Seq[Int], askedBatch: Boolean,
-      askedAt: Long, pictures: Pictures | Null): Llm.Generation = mlx(new MlxBackend.Cancellable:
+      askedAt: Long, pictures: Pictures | Null, shared: Set[Int]): Llm.Generation = mlx(new MlxBackend.Cancellable:
     // A REQUEST'S OWN PLE ROWS (`<repo>+<adapter>` of `PleTrain`): on its session's states alone — the model, and the
     // sessions beside it, as they are (one batch for all); its prefixes its own, as an adapter's are
     private val own: Option[String] = ownRows(ask)
@@ -430,14 +437,26 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     // the first (the leader) keeps the state of all but the last token, the others wait for it and restore it
     private val twinKey =
       MlxBackend.TwinKey(own.orElse(adapterNow), if pictures == null then tokens else pictures.nn.key)
-    private val twinGate: java.util.concurrent.CountDownLatch | Null =
-      if !MlxBackend.twins then null else MlxBackend.leaders.putIfAbsent(twinKey, java.util.concurrent.CountDownLatch(1))
-    private val leader = MlxBackend.twins && twinGate == null
-    if leader then session.shareEnd = true
+    // A SHORT PROMPT IN ONE PASS (`Session.worth`): the state before its last token is another pass, so a short
+    // prompt's leader keeps it only when somebody waits for it by then; a long one's always (cheap beside it)
+    private val shortPrompt =
+      MlxBackend.worth > 0 && pictures == null && tokens.length < Session.shortPrompt
+    if shortPrompt then { session.worth = MlxBackend.worth; session.heads = shared }
+    private var myGate: MlxBackend.Gate | Null = null
+    /** this request the leader (null), or the gate of the one there is */
+    private def lead(): MlxBackend.Gate | Null =
+      val mine = MlxBackend.Gate()
+      val other = MlxBackend.leaders.putIfAbsent(twinKey, mine)
+      if other == null then myGate = mine else other.nn.wanted = true
+      other
+    private var twinGate: MlxBackend.Gate | Null = if !MlxBackend.twins then null else lead()
     private def leaderDone(): Unit =
-      if leader then
-        val g = MlxBackend.leaders.remove(twinKey)
-        if g != null then g.countDown()
+      val g = myGate
+      if g != null then
+        myGate = null
+        g.nn.shared = session.shareEnd
+        MlxBackend.leaders.remove(twinKey)
+        g.nn.countDown()
     private val stream = chat.tokenizer.Stream()
     private val sb = new StringBuilder
     // THE PROMPT IN CHUNKS, each its own task on the MLX thread: other requests' tokens run between them (a long
@@ -461,7 +480,14 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
         // a follower: no reading of its own while its leader reads the same prompt (a leader gone releases it)
         if twinGate != null then
           val until = System.nanoTime() + MlxBackend.twinWaitSeconds * 1_000_000_000L
-          while !cancelled && twinGate.nn.getCount > 0 && System.nanoTime() < until do twinGate.nn.await(50, java.util.concurrent.TimeUnit.MILLISECONDS)
+          var waiting = true
+          while waiting do
+            val g = twinGate.nn
+            while !cancelled && g.getCount > 0 && System.nanoTime() < until do
+              g.await(50, java.util.concurrent.TimeUnit.MILLISECONDS)
+            // its leader had read it all before this one came, nothing kept: one of those waiting leads now
+            waiting = !cancelled && g.getCount == 0 && !g.shared && System.nanoTime() < until
+            if waiting then { twinGate = lead(); waiting = twinGate != null }
         var more = true
         while more && !cancelled do
           BigLock.yieldToPeer()
@@ -469,13 +495,23 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
           val shared = live > 1 || mlx.decoders.get > 0
           val cap = if shared then MlxBackend.sharedChunk else aloneChunk
           val target = if shared then MlxBackend.chunkTargetMs else MlxBackend.aloneChunkMs
-          val use = math.min(chunker.size, cap)
+          val left = session.promptLength - math.max(0, session.prefillAt)
+          // a short prompt's little rest goes with the chunk: a pass costs 0.1 s whatever it holds
+          val use = { val u = math.min(chunker.size, cap); if shortPrompt && left <= u * 3 / 2 then left else u }
           // the chunk's own run time, measured inside its task: the wall time of the call includes the steps that ran
           // first (the bulk lane's wait), and read as the chunk's cost it shrank every chunk to the floor. Alone too:
           // at 150k depth a 2048-token chunk is seconds, and a request arriving then waited for all of them
           val (m, nanos) = mlx.bulk({
               _root_.mlx.Mlx.setCacheLimit(keep) // each time: the limit is the process's, another model sets its own
-              val t = System.nanoTime(); val r = session.prefillStep(use); (r, System.nanoTime() - t) },
+              val g = myGate
+              if g != null && (!shortPrompt || g.nn.wanted) then session.shareEnd = true
+              val t = System.nanoTime()
+              val before = session.prefillAt
+              val r = session.prefillStep(use)
+              // the first step finds the state kept: what it restored was not read
+              mlx.timeline.tokensIn.addAndGet(math.max(0, session.prefillAt -
+                (if before < 0 then session.timing.cachedTokens else before)))
+              (r, System.nanoTime() - t) },
             math.max(0, session.promptLength - session.prefillAt), born, batchClass)
           more = m
           val ms = math.max(1.0, nanos / 1e6)
@@ -486,6 +522,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
         if !cancelled then deciding = mlx.decoders.incrementAndGet() > 0
       if cancelled then return None
       mlx(session.next().map { t =>
+        mlx.timeline.tokensOut.incrementAndGet()
         val piece = stream.push(t)
         sb.append(piece)
         piece
@@ -525,7 +562,14 @@ object MlxBackend:
       case k: TwinKey => k.adapter == adapter && java.util.Arrays.equals(k.tokens, tokens)
       case _ => false
   /** the prompts being read now: the first of each is its leader; the gate opens when its reading is done */
-  val leaders = java.util.concurrent.ConcurrentHashMap[TwinKey, java.util.concurrent.CountDownLatch]()
+  val leaders = java.util.concurrent.ConcurrentHashMap[TwinKey, Gate]()
+  /** a leader's gate. `wanted`: somebody waits at it; `shared`: the state was kept for them */
+  final class Gate extends java.util.concurrent.CountDownLatch(1):
+    @volatile var wanted = false
+    @volatile var shared = false
+  /** OKAY_MLX_WORTH (128): a prompt under `Session.shortPrompt` tokens keeps a state only this many tokens or more
+   * past the last kept, and its rest is read in one pass (`Session.worth`); 0: every mark kept, as before */
+  val worth: Int = sys.env.get("OKAY_MLX_WORTH").flatMap(_.toIntOption).getOrElse(128)
 
   /** OKAY_MLX_HOT_DRAFTS=1: the model's own drafts also on hot experts (a pass of several tokens picking more experts than
    * the slots runs on the mapped full tensors) — for measuring; off by default */
@@ -638,7 +682,7 @@ object MlxBackend:
       sys.env.get("OKAY_MLX_BULK_AGE_SECONDS").flatMap(_.toDoubleOption).getOrElse(60.0).*(1e9).toLong
     /** THE process's: MLX's streams are the thread's that started MLX (mlx-scala keeps them once), so every model
      * of a process runs on this one */
-    lazy val shared: OnThread = OnThread()
+    lazy val shared: OnThread = OnThread(keepTimeline = true)
   /** THE MLX THREAD, in two lanes: `apply` (a token's step, a status read, a load: short, someone waiting on a stream)
    * and `bulk` (a prompt's chunk: long, and nobody sees it move). While steps wait, a bulk task runs only once the
    * bulk lane's share of the time is due: after a task of `d` ms, the steps get `d * (1 - share) / share` ms
@@ -648,9 +692,12 @@ object MlxBackend:
    * back for its next step only after it has written its token out (milliseconds, on a busy server tens): its
    * share is kept for it (`decoders`, counted by the sessions) unless it has not come back in `graceMs` (a hung
    * client, a pause) */
-  final class OnThread(share: Double = OnThread.prefillShare, graceMs: Double = OnThread.graceMs):
+  final class OnThread(share: Double = OnThread.prefillShare, graceMs: Double = OnThread.graceMs,
+      keepTimeline: Boolean = false):
     /** the sessions decoding now (past their prompt, not closed): they come back for steps */
     val decoders = java.util.concurrent.atomic.AtomicInteger()
+    /** what this thread's time goes to (`Timeline`): the process's own thread writes it down */
+    val timeline = Timeline(if keepTimeline then Timeline.at else null)
     @volatile private var thread: Thread | Null = null
     private val lock = java.util.concurrent.locks.ReentrantLock()
     private val wake = lock.newCondition()
@@ -692,6 +739,7 @@ object MlxBackend:
       while true do
         var task: Runnable | Null = null
         var isBulk = false
+        var waiting = 0
         lock.lock()
         try
           while task == null do
@@ -704,11 +752,16 @@ object MlxBackend:
               // a session decoding is about to come back for its step: wait for it (or the share's end, or the grace's)
               val wait = math.max(1L, (graceMs * 1e6).toLong - (now - lastStep))
               wake.awaitNanos(math.min(wait, math.max(1L, bulkAfter - now)))
-            else wake.await()
+              if decoders.get > 0 then timeline.stood(System.nanoTime() - now)
+            else
+              wake.await()
+              if decoders.get > 0 then timeline.stood(System.nanoTime() - now)
+          waiting = bulks.size
         finally lock.unlock()
         val t0 = System.nanoTime()
         try task.nn.run() catch case _: Throwable => ()   // a task reports its own failure to its caller
         val t1 = System.nanoTime()
+        timeline.took(isBulk, t1 - t0, decoders.get, waiting, t1)
         BigLock.active()   // this gateway is working: a low-priority peer holds its prompt chunks back
         if MlxBackend.trace then
           if isBulk then bulkBusy += t1 - t0 else stepBusy += t1 - t0

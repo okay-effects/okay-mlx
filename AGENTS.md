@@ -197,6 +197,13 @@ the watchdog (60 s): `Token.onEnd/end` now closes what a request's thread left o
 - `Heads`: where a client's prompts part (opencode writes the date and the directory 12.8k tokens into a 13k system
   part) is one more mark, the first (durable: on disk at once); heads in ~/.okay-mlx/heads/<model>.bin. `OKAY_MLX_HEADS=0`
   off, `OKAY_MLX_HEAD_MIN` (2048).
+- SHORT PROMPTS (under `Session.shortPrompt`, 2048 tokens; most requests are): a pass costs ~0.11 s whatever it holds
+  and 1.1 ms a token, and one took three passes for its marks. Now its rest is read in one, a state kept only
+  `OKAY_MLX_WORTH` (128) tokens or more past the last kept (0: as before). `ShortHeads`: the beginning a client's last
+  prompts share, inside the message, kept from the third prompt on (`OKAY_MLX_SHORT_HEAD_MIN` 48, 0: off). A twin's
+  leader keeps the state for others only when one waits (`MlxBackend.Gate`).
+- `Timeline`: what the MLX thread's time went to (writing, reading, away, idle), a line each 10 s of work in
+  ~/.okay-mlx/timeline.tsv; `GET /admin/timeline?minutes=60` sums it by the sessions decoding. `OKAY_MLX_TIMELINE=0` off.
 - `Switching.sessionKey` hashes the whole head (SHA-256): the first 4000 characters made two opencode sessions one.
 
 ## Parallel agents and the machine (2026-12-09)
