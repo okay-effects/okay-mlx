@@ -30,3 +30,12 @@ class TimelineSuite extends munit.FunSuite:
     assertEquals(t.since(0).map(_.out).sum, 30L)
     assert(java.nio.file.Files.size(f) < 400)
     assert(java.nio.file.Files.exists(f.resolveSibling("timeline.tsv.old")))
+
+  test("an idle stretch of status reads leaves no line"):
+    val t = Timeline(null, period = 1_000_000_000L)
+    val t0 = System.nanoTime()
+    t.took(isBulk = false, 1000L, 0, 0, t0 + 30_000_000_000L)
+    assertEquals(t.since(0).size, 0)
+    t.tokensOut.addAndGet(5)
+    t.took(isBulk = false, 1_000_000L, 1, 0, t0 + 32_000_000_000L)
+    assertEquals(t.since(0).map(_.out), Vector(5L))

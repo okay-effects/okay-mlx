@@ -3,7 +3,7 @@ package okay.mlx
 import java.nio.file.{Files, Path, StandardCopyOption, StandardOpenOption}
 import okay.effects.json.Json
 
-/** WHAT THE MLX THREAD'S TIME GOES TO, kept: every `period` seconds in which it worked, one line of how long it wrote
+/** WHAT THE MLX THREAD'S TIME GOES TO, kept: every `period` in which it worked, one line of how long it wrote
  * (steps), read prompts (bulk), stood while a session decoding was away writing its token out (away), and had nothing
  * to do; with the tokens read and written, the sessions decoding and the prompts waiting. From it one sees whether a
  * slow hour was reading, clients or memory - the log has each request's time, not whose turn it was. It changes no
@@ -26,7 +26,10 @@ final class Timeline(file: Path | Null, period: Long = 10_000_000_000L, maxBytes
     if isBulk then { bulk += nanos; bulks += 1 } else { step += nanos; steps += 1 }
     weighted += nanos * decoders
     queued = math.max(queued, waiting)
-    if now - from >= period then
+    // a period of status reads alone tells nothing: not kept
+    if now - from >= period && tokensIn.get == 0 && tokensOut.get == 0 && step + bulk < (now - from) / 50 then
+      from = now; step = 0; bulk = 0; away = 0; weighted = 0; steps = 0; bulks = 0; queued = 0
+    else if now - from >= period then
       val busy = math.max(1L, step + bulk)
       keep(Line(System.currentTimeMillis() / 1000, (now - from) / 1000000, step / 1000000, bulk / 1000000,
         away / 1000000, steps, bulks, tokensIn.getAndSet(0), tokensOut.getAndSet(0), weighted.toDouble / busy, queued,
