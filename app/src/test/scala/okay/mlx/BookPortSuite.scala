@@ -133,10 +133,10 @@ class BookPortSuite extends munit.FunSuite:
       def start(ask: Ask) =
         if ask.messages.last("content").string.startsWith("Books, each") then { picks += 1; Fake(chosen).own(ask) }
         else m.start(ask)
-    def said(chosen: String, model: String) =
+    def said(chosen: String, model: String, q: String = "How fast is the sled?") =
       val c = Chooser(chosen)
       val b = BookPort(c, Inside.of(c).backend(_), books, (_, _) => false)
-      (turn(b, ask(user("How fast is the sled?")).copy(model = Some(model)))._2, c.picks)
+      (turn(b, ask(user(q)).copy(model = Some(model)))._2, c.picks)
     // a law of one gives the work, a law of the other the speed: neither tells it alone
     assert(said("", "org/fake+work+motion")._1.startsWith("**The speed is 4 m/s.**"))
     assert(said("", "+motion")._1.startsWith("> *Not from the book “motion”"))
@@ -145,6 +145,13 @@ class BookPortSuite extends munit.FunSuite:
     assertEquals(picks, 1)
     assert(said("{\"books\":[]}", "+books")._1.startsWith("> *Not from the book “books” (no book of the shelf"))
     assert(port(Fake("")).models.forall(!_.endsWith("+books")), "one book is no shelf")
+    // the sled's force and way are of no quantity of `motion`: the book that measures them is put beside it
+    assertEquals(books.beside(Vector("motion"), "A force of 100 N acts for 4 m on a sled of 50 kg."), Vector("work"))
+    assertEquals(books.beside(Vector("motion"), "A sled of 50 kg has 400 J, 5 times more."), Vector.empty)
+    val (alone, once) = said("{\"books\":[\"motion\"]}", "+books",
+      "A force of 100 N acts for 4 m on a sled of 50 kg. How fast is it?")
+    assert(alone.startsWith("**The speed is 4 m/s.**"), alone)
+    assertEquals(once, 1)
     val c = Chooser("")
     assertEquals(BookPort(c, Inside.of(c).backend(_), books, (_, _) => false).models.take(4),
       Vector("org/fake", "org/fake+motion", "org/fake+work", "org/fake+books"))

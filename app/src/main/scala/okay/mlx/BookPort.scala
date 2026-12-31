@@ -114,7 +114,13 @@ final class BookPort(on: Llm.Backend, inside: Option[String] => Llm.Backend, boo
         case Vector(one) => of(Vector(one))
         case all => alone(Books.pick[Llm](all.map(b => b -> books.about(b)), question.whole)) match
           case Vector() => Left(Some("no book of the shelf speaks of it"))
-          case some => book = some.mkString("+"); of(some)
+          case some =>
+            val beside = books.beside(some, question.now)
+            // of several that could give what is lacking the model chooses, asked of them alone
+            val more = if beside.size < 2 then beside
+              else alone(Books.pick[Llm](beside.map(b => b -> books.about(b)), question.whole)).take(1)
+            val all = (some ++ more).take(Books.atOnce)
+            book = all.mkString("+"); of(all)
     private def of(names: Vector[String]): Either[Option[String], String] = books.joined(names) match
       case None => Left(None)
       case Some(program) if Functions.joins(program.rules) =>
@@ -252,6 +258,14 @@ final class Books(dir: Path):
 
   def apply(name: String): Option[Program] = joined(Vector(name))
 
+  /** WHAT THE BOOKS CHOSEN CANNOT MEASURE: a question tells watts, and a book of heat knows of none. The books of the
+   * shelf that measure the most of what is lacking; none, if nothing is */
+  def beside(chosen: Vector[String], question: String): Vector[String] =
+    def dims(b: String) = apply(b).fold(Set.empty[okay.calc.Dim])(_.rules.joined.quantities.map(_._2).toSet)
+    val lacking = Books.dims(question) -- chosen.flatMap(dims)
+    val by = names.filterNot(chosen.contains).map(b => b -> (dims(b) & lacking).size).filter(_._2 > 0)
+    by.filter(_._2 == by.map(_._2).max).map(_._1)
+
   /** what a book is of: its first line `% about: …`, else the quantities it speaks of */
   def about(name: String): String = of(name).fold("")(_.about)
 
@@ -286,7 +300,12 @@ object Books:
     Llm.complete[R](Reader.held(Reader.say(text, 100), "books", schema)).map(f => scala.util.Try(
       Json.fromText(f.reply.content)("books").list.toVector.map(_.string)).getOrElse(Vector.empty)
         .distinct.filter(about.map(_._1).contains).take(atOnce))
-  private val atOnce = 3
+  private[mlx] val atOnce = 3
+  /** what the values a question tells are measured in */
+  private[mlx] def dims(question: String): Set[okay.calc.Dim] =
+    valued.findAllMatchIn(question).flatMap(m => Exam.value(s"1 ${m.group(1).stripSuffix(".")}")).map(_.dim)
+      .filterNot(_.isNone).toSet
+  private val valued = "[0-9]\\s*([^\\s\\d,;:?!.*^][^\\s,;:?!]*(?:\\s+per\\s+[^\\s,;:?!.]+)?)".r
 
 /** THE SAME BESIDE A GATEWAY THAT RUNS, by HTTP (`okay-mlx books <port>`, its url in OKAY_MLX_GATEWAY, its model in
  * MLX_MODEL): to try a book, or a new version of this, with no model loaded here and that gateway as it is */
