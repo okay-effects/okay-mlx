@@ -280,7 +280,8 @@ object Books:
       s"\"items\":{\"enum\":[$quoted]}}},\"required\":[\"books\"],\"additionalProperties\":false}"
     val text = "Books, each with what it is about:\n" + about.map((n, a) => s"- $n: $a").mkString("\n") +
       s"\n\nA question: $question\n\nIn which of these books are the laws that answer it? One, if one is " +
-      s"enough; more, at most $atOnce, only if the question needs laws of each; none, `[]`, if it is of nothing they are about.\n" +
+      s"enough; more, at most $atOnce, if it needs laws of each, as where what one thing gives, a heater, a motor, a " +
+      "battery, goes into another; none, `[]`, if it is of nothing they are about.\n" +
       "Do not solve the question. Reply as {\"books\":[\"…\"]}."
     Llm.complete[R](Reader.held(Reader.say(text, 100), "books", schema)).map(f => scala.util.Try(
       Json.fromText(f.reply.content)("books").list.toVector.map(_.string)).getOrElse(Vector.empty)
