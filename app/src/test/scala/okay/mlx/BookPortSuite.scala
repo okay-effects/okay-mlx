@@ -110,7 +110,7 @@ class BookPortSuite extends munit.FunSuite:
     turn(port(f), ask(hi, Inside.message("assistant", before), user("And why?")))
     assertEquals(f.asked.last.messages(1)("content").string, "I would guess.")
 
-  test("a shelf: several books at once are one program; of the whole shelf the model chooses by what each is about"):
+  test("a shelf: several books at once are one program; of the whole shelf the model chooses by the question"):
     val root = Files.createTempDirectory("shelf")
     def put(name: String, text: String) =
       Files.createDirectories(root.resolve(name)); Files.writeString(root.resolve(name).resolve("book.pl"), text)

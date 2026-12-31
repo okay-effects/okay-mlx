@@ -449,6 +449,10 @@ change.
   `Gateway.route` does not see a nested run.
 - `/admin/ple {"name", "pairs": <file of {"prompt", "answer"} lines>}`: pairs beside texts or alone (okay-prolog's
   `practice` makes them of a program). `ple_forget` takes the rows and leaves `book.pl`.
+- THE SHELF (2026-12-31): books are apart from models. `GET /v1/books` lists them, each with what it is about (the
+  program's first line `% about: …`, else its quantities); `+<book>+<book>` joins the laws of several (`Books.joined`;
+  one book's weights are used only alone); `+books` is the whole shelf: the model picks at most three by the question
+  (`Books.pick`), or none. A book put in the folder is there at once.
 - To try with no model loaded: `MLX_MODEL=<repo> OKAY_MLX_ADAPTERS=<folder> okay-mlx books 8099`, over the gateway of
   :8090. Seen so: 2 to 15 s an answer, 54 s while rows were being trained; 0.5 to 1.2 s to find the book has none.
 - okay-prolog 0.1.0 (JVM and Native) comes from its Pages; its `runs/` has the measurements' scripts.

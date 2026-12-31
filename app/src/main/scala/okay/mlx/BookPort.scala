@@ -12,8 +12,8 @@ import java.util.concurrent.CancellationException
 
 /** A BOOK ADDED TO THE MODEL (okay-prolog specs/concept.md §6): `<model>+<book>` is that model and what an addition of
  * this name has in its folder (`Adapters`): `book.pl`, the program made of the book, here; and rows or a LoRA trained
- * on it, if any, which the model runs with as with any adapter. A client chooses it and configures nothing; the model is
- * not switched, and other requests have it as it is. `+<book>` alone is the model loaded now.
+ * on it, if any, which the model runs with as with any adapter. A client chooses it and configures nothing; the model
+ * is not switched, and other requests have it as it is. `+<book>` alone is the model loaded now.
  *
  * THE BOOKS ARE A SHELF of their own, no part of a model: any model reads any of them. `+<book>+<book>` is several at
  * once, their laws joined where they speak of one quantity; `+books` is the whole shelf, and which of them a question
@@ -279,8 +279,8 @@ object Books:
     val schema = s"{\"type\":\"object\",\"properties\":{\"books\":{\"type\":\"array\",\"maxItems\":$atOnce," +
       s"\"items\":{\"enum\":[$quoted]}}},\"required\":[\"books\"],\"additionalProperties\":false}"
     val text = "Books, each with what it is about:\n" + about.map((n, a) => s"- $n: $a").mkString("\n") +
-      s"\n\nA question: $question\n\nIn which of these books are the laws that answer it? One, if one is enough; " +
-      s"more, at most $atOnce, only if the question needs laws of each; none, `[]`, if it is of nothing they are about.\n" +
+      s"\n\nA question: $question\n\nIn which of these books are the laws that answer it? One, if one is " +
+      s"enough; more, at most $atOnce, only if the question needs laws of each; none, `[]`, if it is of nothing they are about.\n" +
       "Do not solve the question. Reply as {\"books\":[\"…\"]}."
     Llm.complete[R](Reader.held(Reader.say(text, 100), "books", schema)).map(f => scala.util.Try(
       Json.fromText(f.reply.content)("books").list.toVector.map(_.string)).getOrElse(Vector.empty)
