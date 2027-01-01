@@ -43,9 +43,15 @@ final class AbilityPort(on: Llm.Backend, readers: String => Models, reply: Strin
   private def able(ask: Ask): Option[(Ask, Llm.Backend)] = wanted(ask).map { m =>
     val model = Option(m).filter(_.nonEmpty).getOrElse(on.name)
     val abilities = of(model)
-    (ask.copy(model = Some(model)), Abled(on, (abilities.tools ++ code(ask) ++ web.filterNot(_ => Web.has(ask.tools)).map(_.tool) :+
+    (ask.copy(model = Some(model), messages = round(ask.messages)), Abled(on, (abilities.tools ++ code(ask) ++ web.filterNot(_ => Web.has(ask.tools)).map(_.tool) :+
       Lessons.proposing).map(own), first(abilities, _)))
   }
+
+  /** an agent going round in a circle is told so (`Again`) */
+  private def round(messages: Vector[Json]): Vector[Json] = if !Again.on then messages else
+    val (said, stale) = Again.told(messages)
+    if stale >= Again.atLeast then System.err.println(s"[Info] again: $stale answers in a row brought nothing new")
+    said
 
   /** an agent at work in a folder a person lets this gateway build is given the check of its edits (`CodeCheck`) */
   private def code(ask: Ask): Option[Tool] =

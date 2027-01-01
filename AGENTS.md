@@ -500,3 +500,13 @@ change.
   `PleRows(answerOnly)`, `Qwen4.pleRowsFrom`): only the rows the answer reads change. E (answer_only, lr 0.2, decay
   1e-4): the TRAINED loss rose (3.79, 4.63): lr 0.2 on the text's rows alone diverges; nothing kept.
 - An epoch no better than none keeps nothing (no adapter, no folder).
+
+## Agents going round in a circle (2027-01-01, specs/again.md)
+
+- `Again`: once 3 tool answers in a row brought nothing new (same call, same answer; A-B-A-B too), the answer says so to
+  the model, a long one in place of itself. Of the messages alone, so the prefix cache holds. For agents' requests
+  (`AbilityPort`); `plain/` and `OKAY_MLX_AGAIN=0` without. In the log: `again: N answers in a row brought nothing new`.
+  14 recorded loops ended within 4 steps: 2 -> 13 at temperature 0, 10 -> 14 at the model's own.
+- `value X is not a member of mlx.llm` on a fresh checkout: sbt remembers an older 0.1.0 of mlx-scala. Remove
+  `app/.jvm/target/{streams/_global,scala-3.3.8}/update` and run with the build's cache, as `channels.sh build` does:
+  `COURSIER_CACHE=~/.okay-mlx/build/cache sbt -batch -Dsbt.ivy.home=$HOME/.okay-mlx/build/ivy ...`.
