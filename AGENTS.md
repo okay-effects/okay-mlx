@@ -197,6 +197,13 @@ the watchdog (60 s): `Token.onEnd/end` now closes what a request's thread left o
 - `Heads`: where a client's prompts part (opencode writes the date and the directory 12.8k tokens into a 13k system
   part) is one more mark, the first (durable: on disk at once); heads in ~/.okay-mlx/heads/<model>.bin. `OKAY_MLX_HEADS=0`
   off, `OKAY_MLX_HEAD_MIN` (2048).
+- SHORT PROMPTS (under `Session.shortPrompt`, 2048 tokens; most requests are): a pass costs ~0.11 s whatever it holds
+  and 1.1 ms a token, and one took three passes for its marks. Now its rest is read in one, a state kept only
+  `OKAY_MLX_WORTH` (128) tokens or more past the last kept (0: as before). `ShortHeads`: the beginning a client's last
+  prompts share, inside the message, kept from the third prompt on (`OKAY_MLX_SHORT_HEAD_MIN` 48, 0: off). A twin's
+  leader keeps the state for others only when one waits (`MlxBackend.Gate`).
+- `Timeline`: what the MLX thread's time went to (writing, reading, away, idle), a line each 10 s of work in
+  ~/.okay-mlx/timeline.tsv; `GET /admin/timeline?minutes=60` sums it by the sessions decoding. `OKAY_MLX_TIMELINE=0` off.
 - `Switching.sessionKey` hashes the whole head (SHA-256): the first 4000 characters made two opencode sessions one.
 
 ## Parallel agents and the machine (2026-12-09)
@@ -442,6 +449,10 @@ change.
   `Gateway.route` does not see a nested run.
 - `/admin/ple {"name", "pairs": <file of {"prompt", "answer"} lines>}`: pairs beside texts or alone (okay-prolog's
   `practice` makes them of a program). `ple_forget` takes the rows and leaves `book.pl`.
+- THE SHELF (2026-12-31): books are apart from models. `GET /v1/books` lists them, each with what it is about (the
+  program's first line `% about: …`, else its quantities); `+<book>+<book>` joins the laws of several (`Books.joined`;
+  one book's weights are used only alone); `+books` is the whole shelf: the model picks at most three by the question
+  (`Books.pick`), or none. A book put in the folder is there at once.
 - To try with no model loaded: `MLX_MODEL=<repo> OKAY_MLX_ADAPTERS=<folder> okay-mlx books 8099`, over the gateway of
   :8090. Seen so: 2 to 15 s an answer, 54 s while rows were being trained; 0.5 to 1.2 s to find the book has none.
 - okay-prolog 0.1.0 (JVM and Native) comes from its Pages; its `runs/` has the measurements' scripts.
@@ -452,6 +463,13 @@ change.
   `{"stop": true}`: how much each Qwen4 layer's experts lose at 2 bits (`Bits`, mlx-scala's `Sensitivity`): the KL of the
   model's next token, a line a layer in `~/.okay-mlx/bits/`; the same pairs asked again go on where the file ends.
   `"planes": true`: the two high bits of the 4-bit codes (mlx-scala's `Planes`), not the weights quantized again.
+- `POST /admin/against {"name", "questions", "out"}`, `GET /admin/against` (`Against`): Qwen4 against squeezed ones of
+  its own. `"name": "own"`: the loaded model answers, its answers and distributions are kept; then `/admin/load` a
+  squeezed one in its place and ask the same questions by another name: answers right, the same picks, the KL, tokens a
+  second by the same plain loop. ONE in memory at a time: experts mapped beside the model's own are read whole from
+  the disk for every token (0.16 a second). `self_kl` is the model against itself.
+- Some experts exact, the others coarse: `{"counts": <file>, "calibrate": <pairs>}` counts the picks, mlx-scala's
+  `qwen4Blurred <counts> <k> <out>` writes the model (`Requant.blurred`: the size of the whole one, a trial only).
 - No second copy: `qwen4Sensitivity` needs 27 GB free beside the gateway, which the 36 GB machine does not have.
 - A layer is squeezed, one window run and the layer given back in ONE task of the MLX thread (`BitsSuite`): a request
   never meets a squeezed layer; it may wait for that task (`longest_task_ms`). Between tasks the job waits while any

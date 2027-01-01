@@ -55,6 +55,10 @@ object Admin:
       case ("GET", "/admin/history") =>
         val from = req.path.split("since=").lift(1).flatMap(_.takeWhile(_.isDigit).toLongOption).getOrElse(0L)
         Http.json(200, Sampler.json(from))
+      // what the MLX thread's time went to (`Timeline`): ?minutes=60
+      case ("GET", "/admin/timeline") =>
+        val minutes = req.path.split("minutes=").lift(1).flatMap(_.takeWhile(_.isDigit).toIntOption).getOrElse(60)
+        Http.json(200, MlxBackend.OnThread.shared.timeline.json(minutes))
       case ("GET", "/admin/monitor") => Http.respond(200, "text/html; charset=utf-8", Monitor.page)
       case ("POST", "/admin/load") =>
         body.field("model").collect { case Json.Str(m) => m } match
@@ -147,6 +151,10 @@ object Admin:
       case ("POST", "/admin/workshop") => Workshop.create(body) match
         case Right(job) => Http.json(202, Workshop.started(job))
         case Left(why) => error(400, why)
+      case ("GET", "/admin/against") => Http.json(200, Against.state)
+      case ("POST", "/admin/against") => Against.act(sw, body) match
+        case Right(j) => Http.json(202, j)
+        case Left(why) => error(409, why)
       case ("GET", "/admin/bits") => Http.json(200, Bits.state)
       case ("POST", "/admin/bits") => Bits.act(sw, body) match
         case Right(job) => Http.json(202, job)

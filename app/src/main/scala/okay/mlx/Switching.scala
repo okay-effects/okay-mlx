@@ -460,6 +460,9 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       case other => Left(s"persist or clear, not $other")
   }
 
+  /** a job of this process works on the model, with no request: not idle, so neither unloaded nor fitted under it */
+  def working(): Unit = synchronized { used = System.nanoTime() }
+
   /** the model out of memory, its memory given back — unless a generation runs (`force`: they are closed) */
   def unload(force: Boolean): Either[String, Unit] = synchronized {
     while switching do wait(1000)
