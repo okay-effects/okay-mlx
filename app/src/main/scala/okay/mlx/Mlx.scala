@@ -29,7 +29,8 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   // the same whatever the layers (a draft's pass and a plain one differ in bf16's near ties)
   private def onCopies = slotsNow > 0 && (hotLayersNow == 0 || hotLayersNow > 20)
   private def guesses = if onCopies && MlxBackend.hotGuessesOff then 0 else guessesSet
-  private def drafts = if onCopies && !MlxBackend.hotDrafts then 0 else draftsSet
+  private def drafts = if onCopies && !MlxBackend.hotDrafts then 0
+    else if MlxBackend.draftsNow >= 0 then MlxBackend.draftsNow else draftsSet
   // whether the model drafts its own (it has a draft layer, and drafts are wanted)
   private val canDraft = draftsSet > 0 && { val d = model.newDraft(); if d != null then d.close(); d != null }
   private def drafting = canDraft && (!onCopies || MlxBackend.hotDrafts)
@@ -553,6 +554,8 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     })
 
 object MlxBackend:
+  /** the drafts a round, set live (/admin/qwen4 `drafts`): -1 as configured; a model with no draft layer drafts none */
+  @volatile var draftsNow: Int = -1
   /** OKAY_MLX_TWINS=0: identical prompts read together are each read (as before) */
   def twins: Boolean = !sys.env.get("OKAY_MLX_TWINS").contains("0")
   def twinWaitSeconds: Long = sys.env.get("OKAY_MLX_TWIN_WAIT").flatMap(_.toLongOption).getOrElse(600L)
