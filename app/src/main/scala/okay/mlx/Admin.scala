@@ -138,6 +138,7 @@ object Admin:
         flag("fused_moe_end").foreach(Qwen4.fusedMoeEnd = _)
         flag("fused_back_norm").foreach(Qwen4.fusedBackNorm = _)
         flag("fused_route").foreach(Qwen4.fusedRoute = _)
+        flag("thread_class").foreach(MlxBackend.OnThread.interactive = _)
         // the longest pass in tokens: of the joined kernels, and of the kept states started without a wait
         def most(k: String) = body.field(k).collect { case Json.Num(v) if v >= 0 && v <= 4096 => v.toInt }
         most("fused_most").foreach(Qwen4.fusedMost = _)
@@ -151,6 +152,7 @@ object Admin:
           "fused_back_norm" -> Json.Bool(Qwen4.fusedBackNorm),
           "fused_route" -> Json.Bool(Qwen4.fusedRoute),
           "fused_most" -> Json.num(Qwen4.fusedMost.toDouble), "ahead_most" -> Json.num(Qwen4.aheadMost.toDouble),
+          "thread_class" -> Json.Bool(MlxBackend.OnThread.interactive),
           "drafts" -> Json.num(MlxBackend.draftsNow.toDouble))
         System.err.println(s"[Info] qwen4 switches: ${now.render}")
         Http.json(200, now)

@@ -688,6 +688,11 @@ object MlxBackend:
     /** a prompt read for longer than this (OKAY_MLX_BULK_AGE_SECONDS, 60) goes by its arrival, not by its length */
     @volatile var ageNanos: Long =
       sys.env.get("OKAY_MLX_BULK_AGE_SECONDS").flatMap(_.toDoubleOption).getOrElse(60.0).*(1e9).toLong
+    /** the MLX thread ahead of the other programs' for a core (`ThreadClass`), live (/admin/qwen4 `thread_class`;
+     * OKAY_MLX_THREAD_CLASS=0: as any thread). A step is a third or more encoding on the CPU, and a thread that works
+     * sinks (31 to 10) among busy programs. Two answers beside 14 busy loops, 2027-01-01: the 4B 98 -> 163 tok/s, on a
+     * quiet machine the same */
+    @volatile var interactive: Boolean = !sys.env.get("OKAY_MLX_THREAD_CLASS").contains("0")
     /** THE process's: MLX's streams are the thread's that started MLX (mlx-scala keeps them once), so every model
      * of a process runs on this one */
     lazy val shared: OnThread = OnThread(keepTimeline = true)
@@ -743,8 +748,10 @@ object MlxBackend:
       t.setDaemon(true)
       thread = t
       t.start()
+    private var classNow = false
     private def loop(): Unit =
       while true do
+        if classNow != OnThread.interactive then { classNow = OnThread.interactive; ThreadClass.set(classNow): Unit }
         var task: Runnable | Null = null
         var isBulk = false
         var waiting = 0
