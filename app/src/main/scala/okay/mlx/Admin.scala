@@ -118,6 +118,14 @@ object Admin:
               System.err.println(s"[Info] wired limit ${prev / 1e9} -> $gb GB (by hand)")
               Http.json(200, Json.obj("wired_limit_bytes" -> n(_root_.mlx.Mlx.wiredLimit), "was_bytes" -> n(prev)))
             catch case e: Exception => error(409, s"refused: ${e.getMessage}")
+      case ("POST", "/admin/ahead") =>
+        // Qwen4: the longest pass (tokens) whose kept states are not waited for, live - to compare on one load
+        body.field("tokens").collect { case Json.Num(v) => v.toInt } match
+          case None => error(400, "{\"tokens\": 0..} is wanted")
+          case Some(most) =>
+            val was = _root_.mlx.llm.Qwen4.aheadMost
+            _root_.mlx.llm.Qwen4.aheadMost = math.max(0, most)
+            Http.json(200, Json.obj("ahead_tokens" -> n(_root_.mlx.llm.Qwen4.aheadMost), "was" -> n(was)))
       case ("POST", "/admin/favour") =>
         body.field("favour").collect { case Json.Num(v) => v.toFloat } match
           case None => error(400, "{\"favour\": 0..4} is wanted (0: off; 0.2 favours the experts in a slot by 20%)")
