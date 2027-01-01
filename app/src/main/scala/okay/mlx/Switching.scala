@@ -223,11 +223,18 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       .filter((m, _) => m.contains("/") && modelsCached.contains(m))
       .getOrElse(Option(current).fold(last)(c => (c.name, c.adapter)))
 
+  /** its client gone without a word: no step for a minute, nor of another answer to the SAME request - `n` answers are
+   * written one after another, and the second of two was closed as abandoned while the first was being written: it
+   * came back empty (21 answers on 2027-01-01) */
+  private def silent(r: Running, now: Long): Boolean =
+    Switching.silent(now, r.inside, r.last,
+      running.iterator.filter(o => (o ne r) && o.token != null && (o.token eq r.token)).map(o => (o.inside, o.last)))
+
   /** the generations running let end (one silent for a minute: its client gone, closed) */
   private def drain(): Unit =
     while running.nonEmpty do
       val now = System.nanoTime()
-      running.filter(r => !r.inside && now - r.last > Switching.abandoned).foreach(_.abandon())
+      running.filter(silent(_, now)).foreach(_.abandon())
       if running.nonEmpty then wait(1000)
 
   /** `w` with adapter `a` in memory — loaded, switched to, or (`reload`) loaded again — the generations on another
@@ -502,7 +509,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       // unless it is inside a step (a long prompt's prefill takes minutes)
       synchronized {
         val now = System.nanoTime()
-        running.filter(r => !r.inside && now - r.last > Switching.abandoned).toVector.foreach { r =>
+        running.filter(silent(_, now)).toVector.foreach { r =>
           System.err.println(s"[Warn] a generation on ${r.model} silent for a minute (its client gone): closed")
           r.abandon()
         }
@@ -730,6 +737,8 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     @volatile var generation: Llm.Generation | Null = null
     def release(): Unit = Switching.this.synchronized {
       end(this)
+      // the next answer to the same request begins now: its minute of silence runs from here
+      if token != null then running.foreach(o => if o.token eq token then o.last = System.nanoTime())
       if onGuest then guestUsed = System.nanoTime()
       else { used = System.nanoTime(); trimmed = false }
       Switching.this.notifyAll() }
@@ -847,6 +856,11 @@ object Switching:
 
   /** a generation with no token asked for this long: its client gone */
   val abandoned: Long = 60L * 1000 * 1000 * 1000
+  /** whether a generation is abandoned at `now`: neither it nor its `siblings` (the other answers to the same request:
+   * inside a step, the last one's time) has moved for `abandoned` */
+  def silent(now: Long, inside: Boolean, last: Long, siblings: Iterator[(Boolean, Long)]): Boolean =
+    def still(in: Boolean, at: Long) = !in && now - at > abandoned
+    still(inside, last) && siblings.forall(still(_, _))
   /** nothing generating for this long: a pause, MLX's buffers kept for reuse given back */
   val pause: Long = 60L * 1000 * 1000 * 1000
   /** idle, the model kept warm this often (nanoseconds): OKAY_MLX_WARM_MINUTES, 5; 0 never */

@@ -468,6 +468,10 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     override def stateBytes: _root_.mlx.llm.Model.Bytes = session.stateBytes
     private var prefilled = false
     private var deciding = false   // counted in `mlx.decoders` (once)
+    // closed (set and read on the MLX thread): a request asked on after that - closed by the watchdog, its thread alive -
+    // reads nothing and is NOT counted: counted after its close, nothing counted it off, and every such request left
+    // `decoders` one higher for the life of the process (14 on 2027-01-01): prompts waited for steps of nobody
+    private var gone = false
     // the chunk in tokens: kept at about `chunkTargetMs` of work while others are going (a chunk is a read of the weights
     // and a mask over the context: its time grows with both the tokens and the depth), at most `sharedChunk`
     private val aloneChunk = Settings.prefillChunk(name)
@@ -508,10 +512,11 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
               if g != null && (!shortPrompt || g.nn.wanted) then session.shareEnd = true
               val t = System.nanoTime()
               val before = session.prefillAt
-              val r = session.prefillStep(use)
+              val r = !gone && session.prefillStep(use)
               // the first step finds the state kept: what it restored was not read
               mlx.timeline.tokensIn.addAndGet(math.max(0, session.prefillAt -
                 (if before < 0 then session.timing.cachedTokens else before)))
+              if !r && !gone && !cancelled && !deciding then { deciding = true; mlx.decoders.incrementAndGet() }
               (r, System.nanoTime() - t) },
             math.max(0, session.promptLength - session.prefillAt), born, batchClass)
           more = m
@@ -520,9 +525,8 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
           if more then chunker.took(use, ms, target, latency = shared)
         prefilled = true
         leaderDone()
-        if !cancelled then deciding = mlx.decoders.incrementAndGet() > 0
       if cancelled then return None
-      mlx(session.next().map { t =>
+      mlx((if gone then None else session.next()).map { t =>
         mlx.timeline.tokensOut.incrementAndGet()
         val piece = stream.push(t)
         sb.append(piece)
@@ -537,6 +541,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     private val closed = MlxBackend.Once()
     def close(): Unit = mlx {
       closed {
+        gone = true
         leaderDone()
         if deciding then { deciding = false; mlx.decoders.decrementAndGet() }
         session.close()
