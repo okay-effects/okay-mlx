@@ -18,6 +18,18 @@ class AbandonedSuite extends munit.FunSuite:
     assert(!silent(inside = false, last = 0L, (false, long - 1)))
     assert(silent(inside = false, last = 0L, (false, 0L)), "nobody reads either")
 
+  test("the client leaves: every answer of its request is stopped, but one ended already"):
+    val token = Switching.Token()
+    val stopped = scala.collection.mutable.Set.empty[Int]
+    token.attach(() => stopped += 1)
+    val ended = token.attach(() => stopped += 2)
+    token.attach(() => stopped += 3)
+    ended()
+    token.cancel()
+    assertEquals(stopped.toSet, Set(1, 3))
+    token.attach(() => stopped += 4)
+    assert(stopped(4), "begun after the client left")
+
   test("closed, then asked on: nothing read, nothing counted as decoding"):
     val small = "mlx-community/Qwen3-0.6B-4bit"
     val dir = Models.snapshot(small)

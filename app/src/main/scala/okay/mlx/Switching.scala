@@ -307,7 +307,6 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
         if reserve then
           if running.isEmpty then fitMemory(Memory.contextBytes(ask))
           used = System.nanoTime(); trimmed = false
-          Option(Switching.token.get).foreach(t => t.attach(() => r.cancel()))
           begin(r)
           if running.size > 1 then running.foreach(_.crowded = true)
         (current.nn, r)
@@ -775,7 +774,9 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     val (b, r) = hold(ask, inner = Switching.inner.get == java.lang.Boolean.TRUE)
     val g = try b.start(ask) catch case e: Throwable => { r.release(); throw e }
     r.generation = g
-    if Option(Switching.token.get).exists(_.cancelled) then r.cancel()
+    // the client leaving stops it: every answer of the request (n of them: only the last was stopped, the others were
+    // written to their ends for nobody), a guest's too; at once if it has left already
+    val detach = Option(Switching.token.get).fold(() => ())(_.attach(() => r.cancel()))
     val wrapped: Llm.Generation = new Llm.Generation:
       private val closed = MlxBackend.Once()
       def next(): Option[String] =
@@ -802,7 +803,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
             Metrics.finished(Metrics.Done(System.currentTimeMillis(), r.model, r.client, t.promptTokens, t.cachedTokens,
               t.tokens, t.prefillNanos / 1000000, t.decodePerSecond, t.decodeNanos / 1000000))
         catch case _: Exception => ()
-        try g.close() finally r.release()
+        try g.close() finally { detach(); r.release() }
       }
     Option(Switching.token.get).foreach(t => t.onEnd(() => { r.cancel(); wrapped.close() }))
     wrapped
@@ -836,9 +837,15 @@ object Switching:
    * that cannot write): a request still waiting for the room stops waiting, one still prefilling stops */
   final class Token:
     @volatile var cancelled = false
-    @volatile private var onCancel: () => Unit = () => ()
-    def cancel(): Unit = { cancelled = true; onCancel() }
-    def attach(f: () => Unit): Unit = { onCancel = f; if cancelled then f() }
+    private var onCancel: List[() => Unit] = Nil
+    def cancel(): Unit =
+      val fs = synchronized { cancelled = true; onCancel }
+      fs.foreach(_())
+    /** `f` when the client leaves (now, if it has): with all those attached before; gives what takes it off again */
+    def attach(f: () => Unit): () => Unit =
+      val late = synchronized { onCancel ::= f; cancelled }
+      if late then f()
+      () => synchronized { onCancel = onCancel.filterNot(_ eq f) }
     @volatile private var ends: List[() => Unit] = Nil
     /** to run when the request's thread is done (its generations closed if it left them open: a write to a client
      * gone threw out of the stream, nothing will ask for the next piece) */
