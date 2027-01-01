@@ -137,13 +137,19 @@ object Admin:
         flag("fused_delta").foreach(Qwen4.fusedDelta = _)
         flag("fused_moe_end").foreach(Qwen4.fusedMoeEnd = _)
         flag("fused_back_norm").foreach(Qwen4.fusedBackNorm = _)
+        // the longest pass in tokens: of the joined kernels, and of the kept states started without a wait
+        def most(k: String) = body.field(k).collect { case Json.Num(v) if v >= 0 && v <= 4096 => v.toInt }
+        most("fused_most").foreach(Qwen4.fusedMost = _)
+        most("ahead_most").foreach(Qwen4.aheadMost = _)
         body.field("drafts").collect { case Json.Num(v) if v >= -1 && v <= 6 => v.toInt }
           .foreach(MlxBackend.draftsNow = _)
         val now = Json.obj("fused_low" -> Json.Bool(Qwen4.fusedLow), "fused_hyper" -> Json.Bool(Qwen4.fusedHyper),
           "end_ahead" -> Json.Bool(Qwen4.endAhead), "ahead" -> Json.Bool(Qwen4.ahead),
           "fused_proj" -> Json.Bool(Qwen4.fusedProj), "fused_delta" -> Json.Bool(Qwen4.fusedDelta),
           "fused_moe_end" -> Json.Bool(Qwen4.fusedMoeEnd),
-          "fused_back_norm" -> Json.Bool(Qwen4.fusedBackNorm), "drafts" -> Json.num(MlxBackend.draftsNow.toDouble))
+          "fused_back_norm" -> Json.Bool(Qwen4.fusedBackNorm),
+          "fused_most" -> Json.num(Qwen4.fusedMost.toDouble), "ahead_most" -> Json.num(Qwen4.aheadMost.toDouble),
+          "drafts" -> Json.num(MlxBackend.draftsNow.toDouble))
         System.err.println(s"[Info] qwen4 switches: ${now.render}")
         Http.json(200, now)
       case ("POST", "/admin/prefixes") =>
