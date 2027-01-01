@@ -120,6 +120,19 @@ object Admin:
           case Some(a) => sw.setFavour(a) match
             case Right(now) => Http.json(200, Json.obj("expert_favour" -> Json.num(now.toDouble)))
             case Left(why) => error(409, why)
+      case ("POST", "/admin/qwen4") =>
+        // QWEN4'S DECODE SWITCHES, live, to compare ways on the one model loaded (mlx-scala's Qwen4 flags): each
+        // field given is set; the answer is all of them as they are now
+        import _root_.mlx.llm.Qwen4
+        def flag(k: String) = body.field(k).collect { case Json.Bool(b) => b }
+        flag("fused_low").foreach(Qwen4.fusedLow = _)
+        flag("fused_hyper").foreach(Qwen4.fusedHyper = _)
+        flag("end_ahead").foreach(Qwen4.endAhead = _)
+        flag("ahead").foreach(Qwen4.ahead = _)
+        val now = Json.obj("fused_low" -> Json.Bool(Qwen4.fusedLow), "fused_hyper" -> Json.Bool(Qwen4.fusedHyper),
+          "end_ahead" -> Json.Bool(Qwen4.endAhead), "ahead" -> Json.Bool(Qwen4.ahead))
+        System.err.println(s"[Info] qwen4 switches: ${now.render}")
+        Http.json(200, now)
       case ("POST", "/admin/prefixes") =>
         sw.prefixes(body.field("action").collect { case Json.Str(a) => a }.getOrElse("")) match
           case Right(what) => Http.json(200, Json.obj("result" -> s(what)))
