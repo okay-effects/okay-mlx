@@ -60,8 +60,9 @@ private def serveOrAsk(args: Seq[String]): Unit =
       val port = rest.headOption.flatMap(_.toIntOption).getOrElse(8090)
       val able = AbilityPort.of(switching)   // `able/<model>`: any model with abilities
       AbilityPort.serving = Some(able)
-      val door = BookPort.of(able, switching) // `<model>+<book>`: a book's program beside the model
       val shelf = Books(Adapters.dir)   // `GET /v1/books`
+      shelf.warm()
+      val door = BookPort.of(able, switching, shelf) // `<model>+<book>`: a book's program beside the model
       OrganPort.switching = switching   // the MCP tools `organ_*` read on this gateway's models
       ModelTools.port = port   // the MCP tools `models` and `model_run` call this gateway's own door
       Peers.join(port)   // the gateways alive share the machine's KV budget (the heartbeat this process leaves)

@@ -186,8 +186,8 @@ object BookPort:
     Json.obj("id" -> Json.Str(b), "object" -> Json.Str("book"), "about" -> Json.Str(books.about(b))))*))
 
   /** the gateway's own model, asked in this process */
-  def of(on: Llm.Backend, switching: Switching): BookPort =
-    BookPort(on, Inside.of(switching).backend(_), Books(Adapters.dir), (repo, book) =>
+  def of(on: Llm.Backend, switching: Switching, books: Books): BookPort =
+    BookPort(on, Inside.of(switching).backend(_), books, (repo, book) =>
       Files.exists(Adapters.path(book, repo)))
 
   /** `now`: what is asked; `whole`: with what was said before, for "and if the mass is 100 kg?" */
@@ -237,7 +237,7 @@ final class Books(dir: Path):
     else
       val all = Files.list(dir)
       try all.toArray.toVector.map(_.asInstanceOf[Path].getFileName.toString).sorted
-       .filter(apply(_).isDefined)
+       .filter(of(_).isDefined)
       finally all.close()
 
   private def of(name: String): Option[Read] = synchronized {
@@ -257,6 +257,11 @@ final class Books(dir: Path):
   }
 
   def apply(name: String): Option[Program] = joined(Vector(name))
+
+  /** the books read and made ready beside whatever else begins: the first question finds them so */
+  def warm(): Unit =
+    val all = Thread(() => names.foreach(apply))
+    all.setDaemon(true); all.setName("books"); all.start()
 
   /** WHAT THE BOOKS CHOSEN CANNOT MEASURE: a question tells watts, and a book of heat knows of none. The books of the
    * shelf that measure the most of what is lacking; none, if nothing is */
