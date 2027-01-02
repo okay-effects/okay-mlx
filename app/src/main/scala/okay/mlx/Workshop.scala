@@ -26,6 +26,13 @@ object Workshop:
     @volatile var message = ""
     def log: Path = dir.resolve(s"$id-$name.log")
 
+    /** the job as it is written: the fields as before, and `seconds` — from `started` to `finished`, or till now
+     * while it runs (`finished` 0), as `Bits.Job.json` does */
+    def json: Json = Json.obj("id" -> Json.num(id), "name" -> Json.Str(name), "kind" -> Json.Str(kind),
+      "status" -> Json.Str(status), "models" -> Json.Arr(models.map(Json.Str(_))), "message" -> Json.Str(message),
+      "log" -> Json.Str(log.toString), "started" -> Json.num(started), "tail" -> Json.Str(tail(log)),
+      "seconds" -> Json.num(((if finished > 0 then finished else System.currentTimeMillis()) - started) / 1000.0))
+
   private val nameOk = "[A-Za-z0-9][A-Za-z0-9._-]*".r
   private val ids = AtomicInteger(0)
   private val jobs = scala.collection.mutable.ArrayBuffer.empty[Job]
@@ -114,10 +121,8 @@ object Workshop:
     catch case _: Exception => ""
 
   def json: Json = synchronized {
-    Json.obj("jobs" -> Json.Arr(jobs.toVector.reverse.map(j => Json.obj("id" -> Json.num(j.id), "name" -> Json.Str(j.name),
-      "kind" -> Json.Str(j.kind), "status" -> Json.Str(j.status), "models" -> Json.Arr(j.models.map(Json.Str(_))),
-      "message" -> Json.Str(j.message), "log" -> Json.Str(j.log.toString), "started" -> Json.num(j.started),
-      "tail" -> Json.Str(tail(j.log)))))) }
+    Json.obj("jobs" -> Json.Arr(jobs.toVector.reverse.map(_.json)))
+  }
 
   def started(job: Job): Json = Json.obj("job" -> Json.num(job.id), "name" -> Json.Str(job.name),
     "will_be" -> Json.Arr(job.models.map(Json.Str(_))), "note" -> Json.Str(
