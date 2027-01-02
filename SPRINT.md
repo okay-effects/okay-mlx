@@ -14,7 +14,8 @@
 - [ ] MEASURED: real mends out of our repositories' history, the model with the check and without it: how many are
   done, how many wrong ones are called done, the time. Until then nobody knows that it helps.
 - [ ] After a refactoring: is the new code the same as the old (symdex's `equivalent`, not released).
-- [ ] Tests that load a model fail for want of room while the gateway holds one, and are told as failed.
+- [x] Tests that load a model and are refused for want of memory are told as NOT CHECKED, not as failed (DONE
+  2027-01-02, by Qwen4 through okay-loop in one attempt, 7.5 min; a dot in a test's name was mended after it).
 
 ## Now: agents on one gateway (opened 2026-12-22, the owner: "запиши всё в спринт ... и начинай")
 

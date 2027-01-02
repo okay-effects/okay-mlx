@@ -106,11 +106,25 @@ object CodeCheck:
         // asked for a class that is none, sbt says success: what ran is what is seen to have run
         val lines = plain(out)
         val (ran, silent) = chosen.tests.partition(t => lines.exists(l => l.contains(t) && !l.contains("testOnly")))
-        if code != 0 then Right(Verdict.Failed(telling(out), if ran.isEmpty then chosen.tests else ran))
+        if code != 0 then
+          refused(lines, chosen.tests) match
+            case Vector() => Right(Verdict.Failed(telling(out), if ran.isEmpty then chosen.tests else ran))
+            case without =>
+              val passed = ran.diff(without)
+              Left(s"no memory on this machine for the tests of ${without.mkString(", ")}: they load a model, and " +
+                "did not run." + (if passed.isEmpty then "" else s" Passed: ${passed.mkString(", ")}"))
         else if ran.isEmpty then
           Left(s"the tests were asked for and none is seen to have run: ${lines.takeRight(3).mkString(" ")}")
         else Right(Verdict.Passed(ran, silent, chosen))
     }
+
+  /** the suites with a test that was refused for want of memory (mlx-scala's `BigModel`), if that is all that failed:
+   * it says nothing of the edit. None, if anything else did */
+  private def refused(lines: Vector[String], suites: Vector[String]): Vector[String] =
+    val failed = lines.filter(_.startsWith("==> X "))
+    def of(line: String) = suites.filter(s => line.startsWith(s"==> X $s."))
+    if failed.forall(l => l.contains("java.lang.IllegalStateException: no room for") && of(l).nonEmpty)
+    then suites.intersect(failed.flatMap(of)) else Vector.empty
 
   private def plain(out: String): Vector[String] =
     out.replaceAll("\u001b\\[[0-9;?]*[A-Za-z]", "").linesIterator.map(_.stripTrailing).filter(_.nonEmpty).toVector
@@ -126,7 +140,7 @@ object CodeCheck:
 
 /** WHAT MAY BE BUILT, AND HOW: ~/.okay-mlx/checks.json, `{"<root>": {"compile": [..], "test": [.., "{tests}"],
  * "skip": [classes]}}`. A build
- * runs whatever the folder says, so the folders and the commands are a person's, written in this file: no request and no
+ * runs whatever the folder says, so the folders and the commands are a person's, in this file: no request and no
  * model names either. An allowed folder's git worktrees are allowed with it, by the folder's own list of them: what a
  * folder says of itself counts for nothing */
 final class Checks(file: Path, host: Path => CodeHost = LocalCode(_), log: Option[Path] = None,
@@ -246,9 +260,9 @@ final class Checks(file: Path, host: Path => CodeHost = LocalCode(_), log: Optio
     args => text(args, "root").fold("NOT FOUND OUT: root is wanted, an absolute path")(tests(_,
       args.field("files").toVector.flatMap(_.list).collect { case Json.Str(s) => s })))
 
-  private val purpose = "Check your edits to the code: compiles it, finds the tests that reach what changed since the " +
-    "last commit, runs them. Call it after editing and before you say that the work is done; mend what it names and " +
-    "call it again."
+  private val purpose = "Check your edits to the code: compiles it, finds the tests that reach what changed since " +
+    "the last commit, runs them. Call it after editing and before you say that the work is done; mend what it " +
+    "names and call it again."
 
   private val codeAsk = Tool("code_ask",
     "Ask about Scala or Java code in Prolog: the facts are the compiler's index and git, each answer with its file, " +
