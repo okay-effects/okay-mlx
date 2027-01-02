@@ -145,6 +145,9 @@ object Admin:
         most("fused_most").foreach(Qwen4.fusedMost = _)
         most("ahead_most").foreach(Qwen4.aheadMost = _)
         most("prefill_chunk").foreach(MlxBackend.chunkNow = _)
+        // from this depth on a prompt is read without the copies of layers side by side (0: they stay)
+        body.field("copies_deep").collect { case Json.Num(v) if v >= 0 && v <= 1e6 => v.toInt }
+          .foreach(Qwen4.copiesDeep = _)
         body.field("drafts").collect { case Json.Num(v) if v >= -1 && v <= 6 => v.toInt }
           .foreach(MlxBackend.draftsNow = _)
         val now = Json.obj("fused_low" -> Json.Bool(Qwen4.fusedLow), "fused_hyper" -> Json.Bool(Qwen4.fusedHyper),
@@ -154,6 +157,7 @@ object Admin:
           "fused_back_norm" -> Json.Bool(Qwen4.fusedBackNorm),
           "fused_route" -> Json.Bool(Qwen4.fusedRoute),
           "fused_most" -> Json.num(Qwen4.fusedMost.toDouble), "ahead_most" -> Json.num(Qwen4.aheadMost.toDouble),
+          "copies_deep" -> Json.num(Qwen4.copiesDeep.toDouble),
           "fused_rows" -> Json.Bool(Qwen4.fusedRows), "prefill_chunk" -> Json.num(MlxBackend.chunkNow.toDouble),
           "thread_class" -> Json.Bool(MlxBackend.OnThread.interactive),
           "drafts" -> Json.num(MlxBackend.draftsNow.toDouble))
