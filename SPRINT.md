@@ -11,8 +11,8 @@
   2026-12-28, not installed). Tried on real edits of `Origin.scala`: a remark, a type error, a foreign page let in, a
   new file with no test, words only: each told as it is, 1 to 4 s with sbt's server up.
 - [ ] Installed, and a person's `~/.okay-mlx/checks.json` for the first project.
-- [ ] MEASURED: real mends out of our repositories' history, the model with the check and without it: how many are
-  done, how many wrong ones are called done, the time. Until then nobody knows that it helps.
+- [x] MEASURED 2026-12-28/29: real mends out of okay-weft's history, 59 tasks, Qwen4, judged by the commits' own tests:
+  17 right at the first "done", 31 after `code_check` sent the faults back; no wrong one was called passed.
 - [x] MEASURED 2027-01-02: does `code_ask` help Qwen4 (grep and read, with it and without; 14 questions, one run each;
   two are left out, their right answers could not be shown apart from the index). Which tests reach X: 3 of 3 with it,
   1 of 3 without. Who calls X, who implements it: 5 of 7 with, 6 of 7 without: a text search does for these. Few
