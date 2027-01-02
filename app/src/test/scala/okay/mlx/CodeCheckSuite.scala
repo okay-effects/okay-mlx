@@ -190,6 +190,7 @@ class CodeCheckSuite extends munit.FunSuite:
     def said(goal: String, rules: String = "") = ask.call(Json.obj("root" -> Json.Str(root),
       "goal" -> Json.Str(goal), "rules" -> Json.Str(rules)))
     assert(said("calls(Who, \"LocalCode.worktrees\")").contains("CodeCheck.scala:"))
+    assert(said("calls(_, \"LocalCode.worktrees\")").contains("Checks#copies"), "the name is wanted")
     assert(said("calls(Who, \"no.such.name\")").contains("not known"))
     assert(said("reached(\"LocalCode.worktrees\").", "reached(S) :- once(tests_for(S, _)).").contains("yes"))
     assert(said("calls(").startsWith("NOT FOUND OUT"))

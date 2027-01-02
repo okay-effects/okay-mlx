@@ -235,7 +235,7 @@ final class Checks(file: Path, host: Path => CodeHost = LocalCode(_), log: Optio
     if !Files.isDirectory(Path.of(root)) then s"NOT FOUND OUT: no folder $root"
     else
       val read = for
-        g <- okay.prolog.Parse.term(goal.trim.stripSuffix("."))
+        g <- okay.prolog.Parse.term(goal.trim.stripSuffix(".")).map(named)
         more <- okay.prolog.Rules.parse(rules)
       yield
         val checkout = okay.prolog.code.Checkout(Path.of(root).toAbsolutePath)
@@ -243,6 +243,18 @@ final class Checks(file: Path, host: Path => CodeHost = LocalCode(_), log: Optio
           Code.ask[Code](Code.prelude ++ more, g)(PartialFunction.empty))))
         finally checkout.close()
       read.fold("NOT FOUND OUT: " + _, identity)
+
+  /** `calls(_, "Orders.total")` is answered by yes and one place; a model that writes it wants the names (Qwen4 wrote
+   * it in 13 of its 16 goals, 2027-01-02). Of one goal alone: under a `not` a name would ask another thing */
+  private def named(goal: okay.prolog.Term): okay.prolog.Term =
+    import okay.prolog.Term
+    goal match
+      case Term.Struct(p, args) if !Set(",", ";", "->", "not").contains(p) =>
+        Term.Struct(p, args.zipWithIndex.map {
+          case (Term.Var(n, at), i) if n.startsWith("_") => Term.Var(s"X${i + 1}", at)
+          case (other, _) => other
+        })
+      case other => other
 
   private def text(args: Json, key: String) = args.field(key).collect { case Json.Str(s) if s.nonEmpty => s }
   private def shape(required: Vector[String], fields: (String, Json)*) = Json.obj("type" -> Json.Str("object"),
@@ -266,8 +278,12 @@ final class Checks(file: Path, host: Path => CodeHost = LocalCode(_), log: Optio
 
   private val codeAsk = Tool("code_ask",
     "Ask about Scala or Java code in Prolog: the facts are the compiler's index and git, each answer with its file, " +
-      "and what was not looked at is told from what is not there. Predicates: calls(A,B), calls_at(A,B,File,Line), " +
-      "affects(S,What), tests_for(S,Test), implementers(S,What), callers(S,Who), defined_in(S,File), kind(S,K), " +
+      "and what was not looked at is told from what is not there. " +
+      "Who uses X itself: calls(Who, \"X\"). Which tests reach X, through any calls: tests_for(\"X\", Test). What " +
+      "may break with X: affects(\"X\", What). What implements X: implementers(\"X\", What), all but the unnamed " +
+      "`new X:`, which a text search finds. " +
+      "Predicates: calls(A,B), calls_at(A,B,File,Line), affects(S,What), tests_for(S,Test), implementers(S,What), " +
+      "defined_in(S,File), kind(S,K), " +
       "test(S), overrides(A,B), extends(A,B), changed(File), touched(S), untested(S), rerun(Test), " +
       "unused(S,File), unread(Field,File). " +
       "A name goes for a symbol: \"Orders.total\".",
