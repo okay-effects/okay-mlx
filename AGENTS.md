@@ -25,6 +25,8 @@ converted to mlx-scala's), and `Main` (ask, bench, serve). One crossProject `app
 - The effects, the gateway, the server, the programs are okay-llm's; nothing here but the hardware and the wiring.
 
 Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative/run serve 8090"`. Lines at most 120.
+`RenderSuite` and `AbandonedSuite` load Qwen3-0.6B. Beside a loaded Qwen4 they are refused ("no room": 4 GB are kept for a
+batch job); ask who measures on :8090, then `MLX_SCALA_BATCH_RESERVE_GB=1 sbt "appJVM/testOnly …"`: 4 of 4, 2027-01-02.
 
 ## Managed (2026-11-14)
 

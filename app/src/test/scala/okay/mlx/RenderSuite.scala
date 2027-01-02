@@ -5,7 +5,7 @@ import mlx.llm.Models
 
 class RenderSuite extends munit.FunSuite:
   test("rendering a prompt does not wait for the MLX thread"):
-    val a = "mlx-community/Qwen3-4B-4bit"
+    val a = "mlx-community/Qwen3-0.6B-4bit"
     assume(Models.snapshot(a).isDefined, s"$a is not in the cache")
     val dir = Models.snapshot(a).get
     val onThread = MlxBackend.OnThread()
