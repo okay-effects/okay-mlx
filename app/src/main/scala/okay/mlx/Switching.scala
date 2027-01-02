@@ -90,6 +90,10 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
       last = (model, None)
       System.err.println(s"[Info] started afresh after an idle unload: no model loaded ($model next, if none is named)")
       null
+    // MLX_MODEL=none: nothing is loaded until a request names its model
+    case None if first == "none" =>
+      System.err.println("[Info] no model loaded: the first request names it")
+      null
     case None =>
       try load(first) catch case e: Exception =>
         System.err.println(s"[Warn] $first did not load: ${e.getMessage}")

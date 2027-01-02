@@ -26,6 +26,14 @@ private[mlx] final class Stamped(to: java.io.PrintStream) extends java.io.PrintS
     to.synchronized { to.write(bytes, 0, bytes.length); to.flush() }
   override def println(x: Any | Null): Unit = println(String.valueOf(x))
 
+/** waits until the port can be taken, 40 s at most: a gateway started afresh finds the connections of the one before it
+ * still closing, and one that fell over them was started again by launchd, with a model (every 5 idle minutes) */
+private def bound(port: Int): Unit =
+  def free = try { java.net.ServerSocket(port, 50, java.net.InetAddress.getByName("127.0.0.1")).close(); true }
+    catch case _: java.net.BindException => false
+  val until = System.nanoTime() + 40_000_000_000L
+  while !free && System.nanoTime() < until do Thread.sleep(500)
+
 private def serveOrAsk(args: Seq[String]): Unit =
   val repo = sys.env.getOrElse("MLX_MODEL", "mlx-community/Qwen3.5-4B-MLX-4bit")
   val platform = if System.getProperty("java.vm.name", "").contains("Scala Native") then "native" else "jvm"
@@ -82,6 +90,7 @@ private def serveOrAsk(args: Seq[String]): Unit =
         door.setDaemon(true); door.setName("monitor-door"); door.start()
       }
       Lessons.tell()
+      bound(port)
       Server.watched(port) { (req, out, leaving) =>
         val stranger = Origin.refused(req.headers)
         if stranger.isEmpty && !req.path.startsWith("/admin/") then Spawn.touch()   // the idle clock of a forked child

@@ -9,14 +9,13 @@ import weft.organs.door.{Door, Models}
  * agent with MCP has exact answers over relations, grows the missing ones from examples, and is told when it was not
  * understood. The tools and their laws are Weft's; here only the two models they need.
  *
- * The READER is `OKAY_ORGANS_READER`, else Qwen3.5-4B (the best measured reader) when it is in the cache — a guest
- * beside a big model when the room allows; when it cannot be had the model loaded serves (the reply names which). The
+ * The READER is `OKAY_ORGANS_READER` (Qwen3.5-4B is the best measured one: a guest beside a big model when the room
+ * allows; when it cannot be had the model loaded serves), else the model loaded: no other is brought in by itself, its
+ * 3 GB put a Qwen4's weights out of memory (2027-01-02). The reply names which. The
  * AUTHOR of new rules is `OKAY_ORGANS_AUTHOR`, else the model loaded, asked in this process (`Inside`). */
 object OrganPort:
   /** the gateway's models (set by `serve`) */
   @volatile var switching: Switching | Null = null
-
-  private val preferred = "mlx-community/Qwen3.5-4B-MLX-4bit"
 
   val specs: Vector[Json] = Door.specs.map(t =>
     Json.obj("name" -> Json.Str(t.name), "description" -> Json.Str(t.description), "inputSchema" -> t.schema))
@@ -29,7 +28,7 @@ object OrganPort:
     private val inside = Inside.of(on)
     private val log = sys.env.contains("OKAY_ORGANS_LOG")
     def reader = last
-    private val wanted = only.orElse(sys.env.get("OKAY_ORGANS_READER").orElse(Some(preferred)))
+    private val wanted = only.orElse(sys.env.get("OKAY_ORGANS_READER"))
 
     def score(messages: Vector[Json], options: Vector[String]): Vector[Double] =
       on.using(wanted) { backend =>

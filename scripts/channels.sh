@@ -3,7 +3,7 @@
 # rebuilt from the sources often). Promotion next -> stable is rare and can be undone.
 #
 #   channels.sh setup      once: adopt the installed binary as the first stable version, make the service run from
-#                          channels/stable, add the next service (8091, small model, unloads when idle)
+#                          channels/stable, add the next service (8091, no model at its start, unloads when idle)
 #   channels.sh build      build from the sources, store as a new version, point next at it, restart next, check.
 #                          On the PUBLISHED mlx-scala, okay-llm and okay-weft, fetched anew: a publishLocal of the same
 #                          version, or an older copy in the cache, does not get in. LOCAL=1: with what is on this machine
@@ -16,8 +16,8 @@
 #   channels.sh prune [N]  delete all but the newest N (default 5) versions no channel points at
 #
 # Layout (~/.okay-mlx): versions/<id>/{bin/okay-mlx, lib -> ../../lib}   channels/{stable,next,previous} -> ../versions/<id>
-# The id is <utc time>-<git sha>[-dirty]. A model needs memory, so NEXT starts a small model (OKAY_MLX_NEXT_MODEL) and
-# unloads it after OKAY_MLX_NEXT_UNLOAD_MINUTES idle; test a big model there only with the stable one unloaded.
+# The id is <utc time>-<git sha>[-dirty]. A model needs memory, so NEXT starts with none (OKAY_MLX_NEXT_MODEL names one),
+# loads what a request names and unloads it after OKAY_MLX_NEXT_UNLOAD_MINUTES idle; test a big model there only with the stable one unloaded.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HOME_DIR="$HOME/.okay-mlx"
@@ -69,12 +69,12 @@ setup() {
     echo "stable := $id (the installed binary)"
   fi
   $PB -c "Set :ProgramArguments:0 $C/stable/bin/okay-mlx" "$plist"
-  # the next service: the stable one's settings, its own label, port, log, a small model that goes when idle
+  # the next service: the stable one's settings, its own label, port, log, no model until a request names one, gone when idle
   local n="$PLIST_DIR/$LABEL_NEXT.plist"
   cp "$plist" "$n"
   $PB -c "Set :Label $LABEL_NEXT" -c "Set :ProgramArguments:0 $C/next/bin/okay-mlx" -c "Set :ProgramArguments:2 $PORT_NEXT" \
       -c "Set :StandardOutPath $HOME_DIR/serve-next.log" -c "Set :StandardErrorPath $HOME_DIR/serve-next.log" \
-      -c "Set :EnvironmentVariables:MLX_MODEL ${OKAY_MLX_NEXT_MODEL:-mlx-community/Qwen3.5-4B-MLX-4bit}" \
+      -c "Set :EnvironmentVariables:MLX_MODEL ${OKAY_MLX_NEXT_MODEL:-none}" \
       -c "Delete :EnvironmentVariables:OKAY_MLX_UNLOAD_AFTER" "$n" 2>/dev/null || true
   $PB -c "Add :EnvironmentVariables:OKAY_MLX_PRIORITY string low" "$n" 2>/dev/null || true
   # its own prefix store: two gateways writing one directory evict each other's files (a crash once)
