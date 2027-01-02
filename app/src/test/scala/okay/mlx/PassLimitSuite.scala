@@ -23,6 +23,14 @@ class PassLimitSuite extends munit.FunSuite:
     assert(r.last._1 >= 256, s"${r.last}")
     assert(read(0).forall(_._1 >= 500), "0: no limit")
 
+  test("passes made too small by a hold-up grow back, and stay there"):
+    // another program's load at 90-100k: every pass twice as long
+    val r = read(750, at => if at > 90000 && at < 100000 then 2.0 else 1.0)
+    assert(r.map(_._1).min < 256, "the hold-up is felt")
+    val after = r.takeRight(60).map(_._1)
+    assert(after.forall(_ >= 224), s"$after")
+    assert(after.sliding(2).count(w => w(0) != w(1)) <= 2, s"back and forth: $after")
+
   test("one slow pass changes nothing, two do; once it is fast the size comes back to what is asked"):
     val p = PassLimit(128)
     p.took(512, 2000, 750)
