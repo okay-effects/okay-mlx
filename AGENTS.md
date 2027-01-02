@@ -350,6 +350,8 @@ change.
 - MCP `code_check {root}`: compiles, asks symdex which tests reach what differs from the last commit, runs them.
   PASSED / DOES NOT COMPILE / TESTS FAILED / NOT TESTED / NOT CHECKED: what could not be found out never passes. Call it
   before you commit: what is committed is not looked at. `code_tests {root, files?}` only names the tests.
+- MCP `code_ask {root, goal, rules?}`: a goal of Prolog over the same index and git (okay-prolog's module `code`), as
+  `untested(S)` or `calls(Who, "Switching.requestKey")`; nothing is built or run, and no model is asked.
 - A build runs whatever its folder says, so which folders, and by which commands, is a person's word, in
   `~/.okay-mlx/checks.json`, never a request's or a model's. Absolute paths: a service has a short PATH.
   `{"/path/to/checkout": {"compile": ["/path/sbt", "--client", "appJVM/Test/compile"],

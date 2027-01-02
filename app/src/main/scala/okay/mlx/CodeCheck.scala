@@ -1,6 +1,8 @@
 package okay.mlx
 
 import okay.effects.json.Json
+import okay.prolog.code.Code
+import okay.scala3.*
 import weft.abilities.Tool
 
 import java.nio.file.{Files, Path, StandardOpenOption}
@@ -212,6 +214,22 @@ final class Checks(file: Path, host: Path => CodeHost = LocalCode(_), log: Optio
       found.fold("NOT FOUND OUT: " + _, identity)
     }
 
+  /** A GOAL OF PROLOG ABOUT A CHECKOUT (okay-prolog specs/concept.md §11): the compiler's index and git answer it, and
+   * nothing is built or run, so any folder may be asked about. `rules` are the asker's own. No model is asked here: a
+   * goal `about` stays not known */
+  def ask(root: String, goal: String, rules: String): String =
+    if !Files.isDirectory(Path.of(root)) then s"NOT FOUND OUT: no folder $root"
+    else
+      val read = for
+        g <- okay.prolog.Parse.term(goal.trim.stripSuffix("."))
+        more <- okay.prolog.Rules.parse(rules)
+      yield
+        val checkout = okay.prolog.code.Checkout(Path.of(root).toAbsolutePath)
+        try okay.prolog.code.Question.told(g, run(checkout.on[Code, Pure, okay.prolog.Answers](
+          Code.ask[Code](Code.prelude ++ more, g)(PartialFunction.empty))))
+        finally checkout.close()
+      read.fold("NOT FOUND OUT: " + _, identity)
+
   private def text(args: Json, key: String) = args.field(key).collect { case Json.Str(s) if s.nonEmpty => s }
   private def shape(required: Vector[String], fields: (String, Json)*) = Json.obj("type" -> Json.Str("object"),
     "properties" -> Json.obj(fields*), "required" -> Json.Arr(required.map(Json.Str(_))))
@@ -232,8 +250,20 @@ final class Checks(file: Path, host: Path => CodeHost = LocalCode(_), log: Optio
     "last commit, runs them. Call it after editing and before you say that the work is done; mend what it names and " +
     "call it again."
 
+  private val codeAsk = Tool("code_ask",
+    "Ask about Scala or Java code in Prolog: the facts are the compiler's index and git, each answer with its file, " +
+      "and what was not looked at is told from what is not there. Predicates: calls(A,B), calls_at(A,B,File,Line), " +
+      "affects(S,What), tests_for(S,Test), implementers(S,What), callers(S,Who), defined_in(S,File), kind(S,K), " +
+      "test(S), overrides(A,B), extends(A,B), changed(File), touched(S), untested(S), rerun(Test), unused(S,File). " +
+      "A name goes for a symbol: \"Orders.total\".",
+    shape(Vector("root", "goal"), folder,
+      "goal" -> said("string", "calls(Who, \"Orders.total\") or: touched(S), not tests_for(S, _)"),
+      "rules" -> said("string", "clauses of your own, if the goal needs any")),
+    args => (for root <- text(args, "root"); goal <- text(args, "goal") yield
+      ask(root, goal, text(args, "rules").getOrElse(""))).getOrElse("NOT FOUND OUT: root and goal are wanted"))
+
   /** for an MCP client, that says its folder */
-  def tools: Vector[Tool] = Vector(codeTests, Tool("code_check", purpose, shape(Vector("root"), folder),
+  def tools: Vector[Tool] = Vector(codeTests, codeAsk, Tool("code_check", purpose, shape(Vector("root"), folder),
     args => text(args, "root").fold(Verdict.Unknown("root is wanted, an absolute path"))(verdict).text))
 
   /** for a model at work in a folder that may be built: there is nothing to say */

@@ -1,6 +1,7 @@
 package okay.mlx
 
 import CodeCheck.*
+import okay.effects.json.Json
 
 import java.nio.file.{Files, Path}
 
@@ -180,6 +181,18 @@ class CodeCheckSuite extends munit.FunSuite:
     var said = Vector.empty[String]
     assert(CheckHook.run(List("code-check", "hook"), "no json", said :+= _, checks, seen) && said.isEmpty)
     assert(!CheckHook.run(List("serve"), "", said :+= _, checks, seen))
+
+  test("a goal of Prolog about this checkout: what is there with its place, and a name that is not there no \"no\""):
+    val root = sys.props("user.dir").stripSuffix("/app/.jvm").stripSuffix("/app/.native")
+    assume(Files.isExecutable(Path.of(sys.props("user.home"), ".symdex/current/symdex/bin/symdex")),
+      "symdex is not installed")
+    val ask = Checks.ofUser.tools.find(_.name == "code_ask").get
+    def said(goal: String, rules: String = "") = ask.call(Json.obj("root" -> Json.Str(root),
+      "goal" -> Json.Str(goal), "rules" -> Json.Str(rules)))
+    assert(said("calls(Who, \"LocalCode.worktrees\")").contains("CodeCheck.scala:"))
+    assert(said("calls(Who, \"no.such.name\")").contains("not known"))
+    assert(said("reached(\"LocalCode.worktrees\").", "reached(S) :- once(tests_for(S, _)).").contains("yes"))
+    assert(said("calls(").startsWith("NOT FOUND OUT"))
 
   test("this checkout: objects' tests are found, and git and symdex are asked for real"):
     val root = Path.of(sys.props("user.dir").stripSuffix("/app/.jvm").stripSuffix("/app/.native"))
