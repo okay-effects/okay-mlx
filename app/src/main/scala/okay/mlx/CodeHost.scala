@@ -1,6 +1,6 @@
 package okay.mlx
 
-import okay.effects.json.Json
+import okay.prolog.code.Symdex
 
 import java.nio.file.{Files, Path}
 import java.util.concurrent.{LinkedBlockingQueue, TimeUnit}
@@ -42,26 +42,14 @@ final class LocalCode(root: Path) extends CodeHost:
   def exists(file: String): Boolean = Files.exists(root.resolve(file))
 
   def query(goal: String): Either[String, Vector[Map[String, String]]] =
-    for
-      text <- symdex.flatMap(_.tool("query", Json.obj("goal" -> Json.Str(goal), "limit" -> Json.num(Limit),
-        "format" -> Json.Str("json"))))
-      json <- scala.util.Try(Json.fromText(text)).toEither.left.map(_ => s"symdex: ${text.take(200)}")
-      _ <- json.field("error").toLeft(()).left.map(e => s"symdex, $goal: ${e.render}")
-      found <- json.field("answers").map(_.list).toRight(s"symdex: no answers in ${text.take(200)}")
-      _ <- Either.cond(found.length < Limit, (), s"symdex gave $Limit answers to $goal, and there may be more")
-    yield found.toVector.map {
-      case Json.Obj(fields) => fields.collect { case (k, Json.Str(v)) => k -> v }.toMap
-      case _ => Map.empty
-    }
+    symdex.flatMap(_.query(goal)).left.map(why => s"$goal: $why")
 
   def state: Either[String, String] = run(Vector("/bin/sh", "-c", "{ git rev-parse HEAD && git diff HEAD && " +
     "git ls-files --others --exclude-standard && git ls-files --others --exclude-standard -z | " +
     "xargs -0 git hash-object; } | git hash-object --stdin"), 30).flatMap((code, out) =>
       Either.cond(code == 0 && out.trim.matches("[0-9a-f]{40,64}"), out.trim, s"git: ${out.trim.take(200)}"))
 
-  def edited: Either[String, Vector[String]] = symdex.flatMap(_.tool("status", Json.obj())).map(text =>
-    text.linesIterator.dropWhile(!_.contains("edited since they were compiled")).drop(1)
-      .takeWhile(_.startsWith("  ")).map(_.trim).toVector)
+  def edited: Either[String, Vector[String]] = symdex.flatMap(_.edited)
 
   def run(command: Vector[String], seconds: Int): Either[String, (Int, String)] =
     try
@@ -83,20 +71,13 @@ final class LocalCode(root: Path) extends CodeHost:
 
   private var opened: Option[Either[String, Symdex]] = None
   private def symdex: Either[String, Symdex] = opened.getOrElse {
-    val made =
-      if !Files.isExecutable(bin) then Left(s"symdex is not installed: no $bin")
-      else try Symdex.open(ProcessBuilder(bin.toString, "serve", "--root", root.toString, "--lean")
-        .directory(root.toFile).start())
-      catch case e: java.io.IOException => Left(s"symdex could not be started: ${e.getMessage}")
+    val made = Symdex.at(root)
     opened = Some(made)
     made
   }
   override def close(): Unit = opened.foreach(_.foreach(_.close()))
 
 object LocalCode:
-  private val Limit = 5000
-  private val bin = Path.of(sys.props("user.home"), ".symdex/current/symdex/bin/symdex")
-
   /** the git worktrees of a checkout, itself left out, as the checkout lists them. Asked again after a minute: a chat
    * request may ask, and a process each time was too many once (BigLock) */
   def worktrees(root: String): Vector[String] =
@@ -110,56 +91,7 @@ object LocalCode:
     }(_._2)
   private val listed = java.util.concurrent.ConcurrentHashMap[String, (Long, Vector[String])]()
 
-  private[mlx] def daemon(body: => Unit): Unit =
+  private def daemon(body: => Unit): Unit =
     val t = Thread(() => try body catch case _: java.io.IOException => ())
     t.setDaemon(true)
     t.start()
-
-/** symdex's MCP door on a process's input and output: one question at a time, each with its own answer */
-private final class Symdex(p: Process):
-  private val lines = LinkedBlockingQueue[Option[String]]()
-  LocalCode.daemon {
-    val in = java.io.BufferedReader(java.io.InputStreamReader(p.getInputStream, "UTF-8"))
-    try Iterator.continually(in.readLine()).takeWhile(_ != null).foreach(l => lines.put(Some(l)))
-    finally lines.put(None)
-  }
-  // not read, a full pipe would stop it
-  LocalCode.daemon { p.getErrorStream.readAllBytes(); () }
-  private val out = p.getOutputStream
-  private var id = 0
-
-  private def send(j: Json): Unit = { out.write((j.render + "\n").getBytes("UTF-8")); out.flush() }
-  private def ask(method: String, params: Json): Either[String, Json] =
-    id += 1
-    try
-      send(Json.obj("jsonrpc" -> Json.Str("2.0"), "id" -> Json.num(id), "method" -> Json.Str(method),
-        "params" -> params))
-      answer(id, System.nanoTime() + 60_000_000_000L)
-    catch case e: java.io.IOException => Left(s"symdex is gone: ${e.getMessage}")
-  @annotation.tailrec
-  private def answer(id: Int, until: Long): Either[String, Json] =
-    lines.poll(math.max(0, until - System.nanoTime()), TimeUnit.NANOSECONDS) match
-      case null => Left("symdex did not answer in a minute")
-      case None => { lines.put(None); Left("symdex ended without an answer") }
-      case Some(line) =>
-        scala.util.Try(Json.fromText(line)).toOption.filter(_.field("id").contains(Json.num(id))) match
-          case Some(j) => j.field("result").toRight(s"symdex: ${j.render.take(200)}")
-          case None => answer(id, until)
-
-  def tool(name: String, args: Json): Either[String, String] =
-    ask("tools/call", Json.obj("name" -> Json.Str(name), "arguments" -> args)).flatMap { r =>
-      val text = r.field("content").toList.flatMap(_.list).flatMap(_.field("text"))
-        .collect { case Json.Str(t) => t }.mkString("\n")
-      if r.field("isError").contains(Json.Bool(true)) then Left(s"symdex: ${text.take(200)}") else Right(text)
-    }
-  def close(): Unit = p.destroy()
-
-private object Symdex:
-  def open(p: Process): Either[String, Symdex] =
-    val s = Symdex(p)
-    val hello = s.ask("initialize", Json.obj("protocolVersion" -> Json.Str("2024-11-05"), "capabilities" -> Json.obj(),
-      "clientInfo" -> Json.obj("name" -> Json.Str("okay-mlx"), "version" -> Json.Str("1"))))
-    hello.map { _ =>
-      s.send(Json.obj("jsonrpc" -> Json.Str("2.0"), "method" -> Json.Str("notifications/initialized")))
-      s
-    }.left.map { why => s.close(); why }
