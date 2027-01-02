@@ -17,10 +17,10 @@
   two are left out, their right answers could not be shown apart from the index). Which tests reach X: 3 of 3 with it,
   1 of 3 without. Who calls X, who implements it: 5 of 7 with, 6 of 7 without: a text search does for these. Few
   questions: a direction and no proof. The first run had shown nothing: `calls(_, X)` was answered by a bare yes.
-- [ ] **A test that comes to the code through a library is not seen** by `tests_for`, and so neither by `code_tests` nor
-  `code_check`: MlxBackendSuite runs `Llm.on(backend)`, okay-llm calls `MlxBackend.start`, which calls `JsonSchema.of`;
-  the index has no such call. Wanted in symdex: who uses a class may reach its methods that override a library's.
-  Until then a PASSED of `code_check` may lack such a test.
+- [x] **A test that comes to the code through a library was not seen** by `tests_for`, and so neither by `code_tests` nor
+  `code_check`: MlxBackendSuite runs `Llm.on(backend)`, okay-llm calls `MlxBackend.start`, which calls `JsonSchema.of`.
+  DONE 2027-01-02 in symdex (0.7.1 republished, relation `handed`): who uses a class may reach its methods that override
+  a library's. Here 4.3 suites a method, before 3.4; 105 methods of 816 no test reaches, before 147.
 - [ ] After a refactoring: is the new code the same as the old (symdex's `equivalent`, not released).
 - [x] Tests that load a model and are refused for want of memory are told as NOT CHECKED, not as failed (DONE
   2027-01-02, by Qwen4 through okay-loop in one attempt, 7.5 min; a dot in a test's name was mended after it).
