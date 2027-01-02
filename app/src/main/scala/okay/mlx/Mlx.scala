@@ -566,8 +566,8 @@ object MlxBackend:
   /** the drafts a round, set live (/admin/qwen4 `drafts`): -1 as configured; a model with no draft layer drafts none */
   @volatile var draftsNow: Int = -1
   /** a pass of a prompt read alone, tokens, set live (/admin/qwen4 `prefill_chunk`): 0 as configured and steered. To
-   * compare sizes within one long read: past the memory there is, a pass reads the experts from the disk again (5 s for
-   * 512 tokens as for more) */
+   * compare sizes within one long read: past the memory there is, a pass reads the experts from the disk again, and its
+   * time grows with its tokens (512, 1024 and 2048 all gave 70-97 tokens/s at 90-130k deep, 2027-01-02) */
   @volatile var chunkNow: Int = 0
   /** OKAY_MLX_TWINS=0: identical prompts read together are each read (as before) */
   def twins: Boolean = !sys.env.get("OKAY_MLX_TWINS").contains("0")
