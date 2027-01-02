@@ -254,7 +254,7 @@ final class Checks(file: Path, host: Path => CodeHost = LocalCode(_), log: Optio
     "Ask about Scala or Java code in Prolog: the facts are the compiler's index and git, each answer with its file, " +
       "and what was not looked at is told from what is not there. Predicates: calls(A,B), calls_at(A,B,File,Line), " +
       "affects(S,What), tests_for(S,Test), implementers(S,What), callers(S,Who), defined_in(S,File), kind(S,K), " +
-      "test(S), overrides(A,B), extends(A,B), changed(File), touched(S), untested(S), rerun(Test), unused(S,File). " +
+      "test(S), overrides(A,B), extends(A,B), changed(File), touched(S), untested(S), rerun(Test), unused(S,File), unread(Field,File). " +
       "A name goes for a symbol: \"Orders.total\".",
     shape(Vector("root", "goal"), folder,
       "goal" -> said("string", "calls(Who, \"Orders.total\") or: touched(S), not tests_for(S, _)"),
