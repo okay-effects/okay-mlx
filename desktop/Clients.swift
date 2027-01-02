@@ -114,6 +114,7 @@ enum JSONC {
 /// opencode's provider "okay-mlx" — the models OpenChamber and the opencode CLI offer — kept equal to the models the
 /// server has: their names, tool calls, and their context so opencode compacts a session before it overflows.
 struct OpenCode: Sendable {
+    typealias Offered = (id: String, title: String, context: Int?, thinking: Bool)
     static let provider = "okay-mlx"
     let home: URL
 
@@ -147,7 +148,7 @@ struct OpenCode: Sendable {
     }
 
     /// The provider's entry for these models (each with its context, if known).
-    func block(_ models: [(id: String, title: String, context: Int?)], endpoint: String, indent: String,
+    func block(_ models: [Offered], endpoint: String, indent: String,
                label: String = "okay-mlx") -> String {
         func quoted(_ s: String) -> String {
             let encoder = JSONEncoder()
@@ -161,6 +162,13 @@ struct OpenCode: Sendable {
             // so it compacts a session before it grows past what the KV caches and the memory allow
             if let context = model.context.map({ min($0, 262_144) }) {
                 fields.append("\"limit\": { \"context\": \(context), \"output\": \(min(32768, context / 4)) }")
+            }
+            // it thinks before each step; "#quick" after the model's name in opencode: a session without
+            if model.thinking {
+                fields.append("\"reasoning\": true, \"interleaved\": { \"field\": \"reasoning_content\" }")
+                fields.append("\"options\": { \"chat_template_kwargs\": { \"enable_thinking\": true } }")
+                fields.append("\"variants\": { \"quick\": " +
+                              "{ \"chat_template_kwargs\": { \"enable_thinking\": false } } }")
             }
             return "\(inner)  \(quoted(model.id)): { \(fields.joined(separator: ", ")) }"
         }
@@ -190,7 +198,7 @@ struct OpenCode: Sendable {
 
     /// `text` with the provider's entry set to these models (added when there is none).
     private func put(_ text: String, provider: String, label: String,
-                     _ models: [(id: String, title: String, context: Int?)], endpoint: String) throws -> String {
+                     _ models: [Offered], endpoint: String) throws -> String {
         let root = try JSONC.parse(text)
         guard root.isObject else { throw JSONC.Malformed() }
         let body = block(models, endpoint: endpoint, indent: "    ", label: label)
@@ -211,7 +219,7 @@ struct OpenCode: Sendable {
     }
 
     /// The config written with the provider's entry for `models`; a backup of the person's file is kept once.
-    func sync(_ models: [(id: String, title: String, context: Int?)], endpoint: String) throws {
+    func sync(_ models: [Offered], endpoint: String) throws {
         let files = FileManager.default
         let url = config
         var updated = (try? String(contentsOf: url, encoding: .utf8)) ?? "{\n}\n"

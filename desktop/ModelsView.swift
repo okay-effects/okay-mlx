@@ -162,12 +162,15 @@ final class LibraryModel: ObservableObject {
         return model.id.contains("Qwen4") ? min(own ?? 102_400, 102_400) : own
     }
 
-    var offered: [(id: String, title: String, context: Int?)] {
+    var offered: [OpenCode.Offered] {
         models.filter { !hidden.contains($0.id) }.flatMap { model in
             let context = contextLimit(model)
-            return [(model.id, model.title, context)] +
-                model.adapters.map { ("\(model.id)+\($0)", "\(model.title) + \($0)", context) } +
-                (weft.contains("weft/" + model.id) ? [("weft/" + model.id, model.title + " on Weft", context)] : [])
+            // the owner's `thinking` in models.json: opencode asks the model to think (Weft's is left as it was)
+            let thinking = settings.entry(model.id)["thinking"] as? Bool ?? false
+            return [(model.id, model.title, context, thinking)] +
+                model.adapters.map { ("\(model.id)+\($0)", "\(model.title) + \($0)", context, thinking) } +
+                (weft.contains("weft/" + model.id)
+                    ? [("weft/" + model.id, model.title + " on Weft", context, false)] : [])
         }
     }
 
