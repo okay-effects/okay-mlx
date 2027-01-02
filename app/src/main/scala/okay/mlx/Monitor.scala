@@ -35,6 +35,7 @@ object Monitor:
       |<section><h2>Memory, GB</h2><div class="lg" id="l2"></div><canvas id="c2"></canvas></section>
       |<section><h2>Swap, GB, and page-outs a second</h2><div class="lg" id="l3"></div><canvas id="c3"></canvas></section>
       |<section><h2>LLM: tokens a second, requests</h2><div class="lg" id="l4"></div><canvas id="c4"></canvas></section>
+      |<section><h2>LLM: prompt tokens read a second</h2><div class="lg" id="l5"></div><canvas id="c5"></canvas></section>
       |<section><h2>Numbers</h2><table id="tab"></table></section>
       |<section><h2>Prefix cache and recent</h2><div id="cache"></div><div id="recent"></div></section>
       |<footer>Built on <a href="https://okay-effects.github.io/">okay-effects</a> · Need more?
@@ -55,6 +56,7 @@ object Monitor:
       |{k:'page-outs/s',c:'#b98cff',f:s=>s.pageouts_s||0,u:'',d:0},
       |{k:'decode tok/s',c:'#5ad17a',f:s=>s.llm_decode_tps||0,u:'',d:1},
       |{k:'running',c:'#4c8dff',f:s=>s.llm_running||0,u:'',d:0},{k:'waiting',c:'#f2b84b',f:s=>s.llm_waiting||0,u:'',d:0},
+      |{k:'read tok/s',c:'#5ad17a',f:s=>s.llm_prefill_tps||0,u:'',d:0},
       |{k:'prefill %',c:'#b98cff',f:s=>s.llm_prefill_pct||0,u:'%',d:0},
       |{k:'pressure',c:'#ff6b6b',f:s=>s.pressure||0,u:'',d:0},{k:'load',c:'#8b8d98',f:s=>s.load1||0,u:'',d:2}];
       |const by=Object.fromEntries(S.map(x=>[x.k,x]));
@@ -78,6 +80,7 @@ object Monitor:
       |function draw(){const w=+$('win').value;
       |chart($('c1'),$('l1'),['cpu','gpu'],w,100);chart($('c2'),$('l2'),['mem used','wired','free','MLX'],w);
       |chart($('c3'),$('l3'),['swap used','page-outs/s'],w);chart($('c4'),$('l4'),['decode tok/s','running','waiting'],w);
+      |chart($('c5'),$('l5'),['read tok/s'],w);
       |table(w)}
       |async function history(){const r=await fetch('/admin/history?since='+last);const j=await r.json();
       |if(j.samples.length){H=H.concat(j.samples);last=j.samples[j.samples.length-1].at;if(H.length>1300)H=H.slice(-1200)}draw()}

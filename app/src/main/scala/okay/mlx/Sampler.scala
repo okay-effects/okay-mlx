@@ -37,15 +37,42 @@ object Sampler:
     case Some(Json.Num(d)) => d.toDouble
     case _ => 0.0
 
+  /** the prompts being read, by client and length, with the tokens read so far */
+  private def reading(status: Json): Map[(String, Double), Double] = arr(status, "generations").collect {
+    case g if num(g, "prefill_done") < num(g, "prefill_total") =>
+      (str(g, "client"), num(g, "prefill_total")) -> num(g, "prefill_done") }.toMap
+
+  /** TOKENS OF PROMPTS READ A SECOND between two samples, `before` (taken at `since`, ms) and `now` (at `at`): of the
+   * prompts being read in both, what was added; with none such, of the answers ended between them, whose reading fell
+   * between two samples, the tokens read (not the cached) over the time it took. Pure: tested without a model */
+  def readRate(before: Json, since: Long, now: Json, at: Long): Double =
+    val (was, is) = (reading(before), reading(now))
+    val live = is.toVector.flatMap((k, done) => was.get(k).map(d => math.max(0.0, done - d)))
+    if live.nonEmpty then live.sum * 1000.0 / math.max(1L, at - since)
+    else
+      val ended = arr(now, "recent").filter(r => num(r, "at") > since && num(r, "prefill_ms") > 0 &&
+        num(r, "prefill_ms") < 2000.0 * period)
+      val ms = ended.map(num(_, "prefill_ms")).sum
+      if ms == 0 then 0.0
+      else ended.map(r => math.max(0.0, num(r, "prompt_tokens") - num(r, "cached_tokens"))).sum * 1000.0 / ms
+
+  private def arr(j: Json, k: String): Vector[Json] =
+    j.field(k).collect { case Json.Arr(xs) => xs.toVector }.getOrElse(Vector.empty)
+  private def str(j: Json, k: String): String = j.field(k).collect { case Json.Str(s) => s }.getOrElse("")
+  private var lastStatus: Option[(Json, Long)] = None
+
   private def take(status: Json): Unit =
     val at = System.currentTimeMillis()
     val llm = status.field("generations").collect { case Json.Arr(gs) => gs }.getOrElse(Vector.empty)
     val decoding = llm.filter(g => num(g, "prefill_total") == 0 || num(g, "prefill_done") >= num(g, "prefill_total"))
     val prefilling = llm.filterNot(decoding.contains)
+    val read = lastStatus.fold(0.0)((was, when) => readRate(was, when, status, at))
+    lastStatus = Some((status, at))
     val cache = status.field("prefix_cache").collect { case c @ Json.Obj(_) => c }
     val mine = Vector(
       "llm_running" -> num(status, "running"), "llm_waiting" -> num(status, "waiting"),
       "llm_decode_tps" -> decoding.map(g => num(g, "per_second")).sum,
+      "llm_prefill_tps" -> read,
       "llm_prefill_pct" -> (if prefilling.isEmpty then 0.0 else
         prefilling.map(g => 100.0 * num(g, "prefill_done") / math.max(1.0, num(g, "prefill_total"))).max),
       "mlx_active_gb" -> num(status, "mlx_active_bytes") / 1e9,

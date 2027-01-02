@@ -47,3 +47,20 @@ class SamplerSuite extends munit.FunSuite:
     val writing = reading.copy(prompt = 33, tokens = 101, millis = 62_000L, prefillDone = 32, decodeMs = 2_000L)
     assertEquals(writing.fed, 33); assertEquals(writing.perSecond, 50.0)
   }
+
+  test("the speed a prompt is read at, between two samples") {
+    def status(running: String, recent: String = "") =
+      okay.effects.json.Json.fromText(s"""{"generations":[$running],"recent":[$recent]}""")
+    def read(client: String, done: Int, total: Int) =
+      s"""{"client":"$client","prefill_done":$done,"prefill_total":$total}"""
+    // two prompts read side by side, one of them new: no speed of its own yet
+    assertEquals(Sampler.readRate(status(read("a", 1000, 9000)), 10000, status(read("a", 3000, 9000) + "," +
+      read("b", 500, 800)), 12000), 1000.0)
+    // an answer being written is not a prompt being read
+    assertEquals(Sampler.readRate(status(read("a", 9000, 9000)), 10000, status(read("a", 9000, 9000)), 12000), 0.0)
+    // a short one read and answered between the samples; an older one, and one long enough to have been seen, left out
+    def ended(at: Int, prompt: Int, cached: Int, ms: Int) =
+      s"""{"at":$at,"prompt_tokens":$prompt,"cached_tokens":$cached,"prefill_ms":$ms}"""
+    assertEquals(Sampler.readRate(status(""), 10000, status("", ended(11000, 700, 200, 500) + "," +
+      ended(9000, 700, 0, 100) + "," + ended(11500, 90000, 0, 120000)), 12000), 1000.0)
+  }
