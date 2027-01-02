@@ -11,6 +11,9 @@
   2026-12-28, not installed). Tried on real edits of `Origin.scala`: a remark, a type error, a foreign page let in, a
   new file with no test, words only: each told as it is, 1 to 4 s with sbt's server up.
 - [ ] Installed, and a person's `~/.okay-mlx/checks.json` for the first project.
+- [x] DROPPED by the numbers 2027-01-02: one symdex kept open between the questions of `code_ask`. Opened anew, a question
+  takes about 1 s here and 4 to 7 s on okay-weft; kept, it takes 0.1 to 0.3 s and holds 0.4 to 1.2 GB for each checkout,
+  beside a model whose limit is memory. An agent asks a few goals in minutes: seconds are not worth a gigabyte.
 - [x] MEASURED 2026-12-28/29: real mends out of okay-weft's history, 59 tasks, Qwen4, judged by the commits' own tests:
   17 right at the first "done", 31 after `code_check` sent the faults back; no wrong one was called passed.
 - [x] MEASURED 2027-01-02: does `code_ask` help Qwen4 (grep and read, with it and without; 14 questions, one run each;
