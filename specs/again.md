@@ -41,6 +41,6 @@ the first "done", version 20270102-053928-962a862. Loop = 3 answers of tools in 
 - Said before: the cause of loops is shown if at most half as many runs loop: it is. Worth having if 3 more are right at
   first: 2 more (4 right only with thinking, 2 only without): NOT shown. One sample each.
 - Not compared: thinking against `Again`, which agents' requests have on the gateway already.
-- A limit on a thought must not throw it away. At 1500 tokens the plan of an edit was cut, dropped, and begun anew on the
-  next step, six times in one task. Here: 4000, and a cut thought is handed to the next step (6 cuts in 278 steps).
+- A limit on a thought must not throw it away. At 1500 tokens the plan of an edit was cut, dropped, and begun anew on
+  the next step, six times in one task. Here: 4000, and a cut thought is handed to the next step (6 cuts in 278 steps).
 - Before the run that counts, one had ended on an earlier build: ad0977c, thinking, wrong, no loop; the same came again.
