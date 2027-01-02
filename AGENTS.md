@@ -515,8 +515,8 @@ change.
   14 recorded loops ended within 4 steps: 2 -> 13 at temperature 0, 10 -> 14 at the model's own.
 - Thinking, which opencode never asks for, ended the loops in 14 tasks (6 -> 0; at the step limit 7 -> 0) for about the
   same time; more right solutions are not shown (5 -> 7) (2027-01-02, specs/again.md). The gateway's default
-  is unchanged; opencode asks Qwen4 to think since then: `"thinking": true` by model in models.json, which the desktop app writes
-  into opencode's entry (`OpenCode.block`). `<model>#quick` in opencode: a session without.
+  is unchanged; opencode asks Qwen4 to think since then: `"thinking": true` by model in models.json, which the
+  desktop app writes into opencode's entry (`OpenCode.block`). `<model>#quick` in opencode: a session without.
 - `value X is not a member of mlx.llm` on a fresh checkout: sbt remembers an older 0.1.0 of mlx-scala. Remove
   `app/.jvm/target/{streams/_global,scala-3.3.8}/update` and run with the build's cache, as `channels.sh build` does:
   `COURSIER_CACHE=~/.okay-mlx/build/cache sbt -batch -Dsbt.ivy.home=$HOME/.okay-mlx/build/ivy ...`.
