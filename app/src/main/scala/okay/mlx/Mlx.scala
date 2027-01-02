@@ -504,7 +504,9 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
           val target = if shared then MlxBackend.chunkTargetMs else MlxBackend.aloneChunkMs
           val left = session.promptLength - math.max(0, session.prefillAt)
           // a short prompt's little rest goes with the chunk: a pass costs 0.1 s whatever it holds
-          val use = { val u = math.min(chunker.size, cap); if shortPrompt && left <= u * 3 / 2 then left else u }
+          val asked = MlxBackend.chunkNow
+          val use = if asked > 0 && !shared then math.min(asked, math.max(1, left))
+            else { val u = math.min(chunker.size, cap); if shortPrompt && left <= u * 3 / 2 then left else u }
           // the chunk's own run time, measured inside its task: the wall time of the call includes the steps that ran
           // first (the bulk lane's wait), and read as the chunk's cost it shrank every chunk to the floor. Alone too:
           // at 150k depth a 2048-token chunk is seconds, and a request arriving then waited for all of them
@@ -563,6 +565,10 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
 object MlxBackend:
   /** the drafts a round, set live (/admin/qwen4 `drafts`): -1 as configured; a model with no draft layer drafts none */
   @volatile var draftsNow: Int = -1
+  /** a pass of a prompt read alone, tokens, set live (/admin/qwen4 `prefill_chunk`): 0 as configured and steered. To
+   * compare sizes within one long read: past the memory there is, a pass reads the experts from the disk again (5 s for
+   * 512 tokens as for more) */
+  @volatile var chunkNow: Int = 0
   /** OKAY_MLX_TWINS=0: identical prompts read together are each read (as before) */
   def twins: Boolean = !sys.env.get("OKAY_MLX_TWINS").contains("0")
   def twinWaitSeconds: Long = sys.env.get("OKAY_MLX_TWIN_WAIT").flatMap(_.toLongOption).getOrElse(600L)
