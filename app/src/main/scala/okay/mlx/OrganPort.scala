@@ -9,9 +9,8 @@ import weft.organs.door.{Door, Models}
  * agent with MCP has exact answers over relations, grows the missing ones from examples, and is told when it was not
  * understood. The tools and their laws are Weft's; here only the two models they need.
  *
- * The READER is `OKAY_ORGANS_READER` (Qwen3.5-4B is the best measured one: a guest beside a big model when the room
- * allows; when it cannot be had the model loaded serves), else the model loaded: no other is brought in by itself, its
- * 3 GB put a Qwen4's weights out of memory (2027-01-02). The reply names which. The
+ * The READER is the model loaded, or `OKAY_ORGANS_READER` (a guest beside a big model when the room allows): no model
+ * is brought in by itself, 3 GB more put Qwen4's weights out of memory (2027-01-02). The reply names which. The
  * AUTHOR of new rules is `OKAY_ORGANS_AUTHOR`, else the model loaded, asked in this process (`Inside`). */
 object OrganPort:
   /** the gateway's models (set by `serve`) */

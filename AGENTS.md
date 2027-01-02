@@ -37,8 +37,8 @@ batch job); ask who measures on :8090, then `MLX_SCALA_BATCH_RESERVE_GB=1 sbt "a
   /v1/models), `"*": {"unload_after_minutes": N}` (OKAY_MLX_UNLOAD_AFTER) — unloaded by itself when idle.
 - ORGANS on `/mcp` (2026-12-23, `OrganPort`, okay-weft `organs-door`, its specs/organs.md §23): `organ_ask`,
   `organ_list`, `organ_define`, `organ_grow`, `organ_calibrate` — facts and a question in, an answer derived by
-  datalog out. The reader is `OKAY_ORGANS_READER` (Qwen3.5-4B, a guest beside a big model; `MlxBackend.score`), the
-  author `OKAY_ORGANS_AUTHOR` (the model loaded). `OKAY_ORGANS_LOG=1`: the options' scores.
+  datalog out. The reader is the model loaded (`MlxBackend.score`), the author too; `OKAY_ORGANS_READER`
+  and `OKAY_ORGANS_AUTHOR` name others: none comes in by itself. `OKAY_ORGANS_LOG=1`: the options' scores.
 - THE GATEWAY ASKING ITS OWN MODEL (`Inside`, 2026-12-23): the abilities, the organs and the loop call the backend in
   this process, never through a port. Make it on the request's thread (`Inside.of`): the client, the class (batch or
   not) and the token go with every question, on any thread, so a client gone or a time over stops it. In the log:
