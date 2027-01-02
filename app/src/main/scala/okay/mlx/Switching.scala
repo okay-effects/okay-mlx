@@ -74,6 +74,7 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
   private var busySince = 0L
   private var busyNanos = 0L
   private var pageinsThen = -1L
+  private var promptsThen = 0L
   private var settled = 0L
   private var quiet = Layered.easy
   private var steppedBack = false
@@ -698,9 +699,16 @@ final class Switching(first: String, mlx: MlxBackend.OnThread = MlxBackend.OnThr
     val now = System.nanoTime()
     if context > 0 && now - used > 120_000_000_000L then settle(30)   // idle for minutes: its pages are read back once
     val total = Layered.pageins
-    val busy = if pageinsThen < 0 || now < settled then 0.0 else busyNanos / 1e9
-    val read = if busy > 0 then (total - pageinsThen) / 1e9 / busy else 0.0
-    if pageinsThen < 0 || now < settled || busy >= Layered.enough then { pageinsThen = total; busyNanos = 0L }
+    val worked = if pageinsThen < 0 || now < settled then 0.0 else busyNanos / 1e9
+    val back = if worked > 0 then (total - pageinsThen) / 1e9 / worked else 0.0
+    val promptsNow = mlx.timeline.promptNanos
+    val reading = (promptsNow - promptsThen) / 1e9
+    // work that was mostly prompts is no evidence for copies
+    val judged = !Layered.prompts(worked, reading)
+    val (busy, read) = if judged then (worked, back) else (0.0, math.min(back, Layered.paging))
+    if pageinsThen < 0 || now < settled || worked >= Layered.enough then
+      pageinsThen = total; promptsThen = promptsNow; busyNanos = 0L
+    if !judged && reading >= Layered.long && back > Layered.paging then settle(30)
     val at = if c.slots == 0 then 0 else if c.hotLayers == 0 then Layered.rungs.last else c.hotLayers
     val least = Layered.forContext(Ceiling.physicalBytes, c.bytes, context)
     val want = Layered.wanted(at, least, read, busy, Memory.pressure, now - changed, quiet)

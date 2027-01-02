@@ -21,6 +21,12 @@ class LayeredSuite extends munit.FunSuite:
     assertEquals(Layered.wanted(0, 0, 0.09, 60, 1, second), 0)    // a long prompt that fits
     assertEquals(Layered.wanted(0, 0, 0.0, 0, 4, second), 5)      // the pressure critical
 
+  test("work that was mostly prompts is no evidence for copies"):
+    assert(Layered.prompts(783.8, 780))    // the long read of 2027-01-02
+    assert(!Layered.prompts(60, 6))        // answers written
+    assert(!Layered.prompts(0, 0))
+    assertEquals(Layered.wanted(10, 0, Layered.paging, 0, 1, 121 * second), 5)   // so it goes back in its time
+
   test("a step back after two easy minutes, never under what the context needs"):
     assertEquals(Layered.wanted(10, 0, 0.02, 5, 1, 60 * second), 10)
     assertEquals(Layered.wanted(10, 0, 0.02, 5, 1, 121 * second), 5)

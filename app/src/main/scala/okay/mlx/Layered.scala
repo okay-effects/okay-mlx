@@ -27,6 +27,13 @@ object Layered:
   /** work seen before it is judged, seconds */
   val enough = 3.0
 
+  /** whether the work seen was mostly PROMPTS: what it read back says nothing for copies, a prompt runs on the mapped
+   * file whatever the copies. A read of 130k tokens (784 s at 1.1 GB/s, 2027-01-02) took the model from 10 layers to
+   * 20 and 40, and the short answers after it were written at 4-20 tok/s */
+  def prompts(busy: Double, reading: Double): Boolean = reading > busy / 2
+  /** prompts read this long and paging, seconds: they pushed the weights out, which come back once (`settle`) */
+  val long = 10.0
+
   private def atLeast(n: Int): Int = rungs.find(_ >= n).getOrElse(rungs.last)
   def more(now: Int): Int = atLeast(now + 1)
   def fewer(now: Int): Int = rungs.takeWhile(_ < now).lastOption.getOrElse(0)

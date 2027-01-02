@@ -13,6 +13,8 @@ final class Timeline(file: Path | Null, period: Long = 10_000_000_000L, maxBytes
   import Timeline.Line
   val tokensIn = java.util.concurrent.atomic.AtomicLong()
   val tokensOut = java.util.concurrent.atomic.AtomicLong()
+  /** the nanoseconds of prompts read since the start (written on the MLX thread, read by others) */
+  @volatile var promptNanos = 0L
   private var from = System.nanoTime()
   private var step = 0L; private var bulk = 0L; private var away = 0L; private var weighted = 0L
   private var steps = 0; private var bulks = 0; private var queued = 0
@@ -23,7 +25,7 @@ final class Timeline(file: Path | Null, period: Long = 10_000_000_000L, maxBytes
 
   /** a task done: the sessions decoding and the prompts waiting as it began */
   def took(isBulk: Boolean, nanos: Long, decoders: Int, waiting: Int, now: Long = System.nanoTime()): Unit =
-    if isBulk then { bulk += nanos; bulks += 1 } else { step += nanos; steps += 1 }
+    if isBulk then { bulk += nanos; promptNanos += nanos; bulks += 1 } else { step += nanos; steps += 1 }
     weighted += nanos * decoders
     queued = math.max(queued, waiting)
     // a period of status reads alone tells nothing: not kept
