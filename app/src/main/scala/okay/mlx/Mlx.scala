@@ -351,6 +351,8 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
   // prompt all the same)
   private def startWith(ask: Ask, tokens: Array[Int], marks: Seq[Int], pictures: Pictures | Null,
       shared: Set[Int] = Set.empty): Llm.Generation =
+    if pictures == null then
+      Parted.all(tokens).foreach(f => System.err.println(s"[Info] [${Option(Switching.client.get).getOrElse("?")}] $f"))
     startOn(ask, tokens, marks, Switching.batch.get == java.lang.Boolean.TRUE, System.nanoTime(), pictures, shared)
 
   private def startOn(ask: Ask, tokens: Array[Int], marks: Seq[Int], askedBatch: Boolean,
