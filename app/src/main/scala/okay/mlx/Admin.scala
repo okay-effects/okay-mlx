@@ -145,6 +145,7 @@ object Admin:
         most("fused_most").foreach(Qwen4.fusedMost = _)
         most("ahead_most").foreach(Qwen4.aheadMost = _)
         most("prefill_chunk").foreach(MlxBackend.chunkNow = _)
+        most("pass_ms").foreach(MlxBackend.passMs = _)
         body.field("drafts").collect { case Json.Num(v) if v >= -1 && v <= 6 => v.toInt }
           .foreach(MlxBackend.draftsNow = _)
         val now = Json.obj("fused_low" -> Json.Bool(Qwen4.fusedLow), "fused_hyper" -> Json.Bool(Qwen4.fusedHyper),
@@ -155,6 +156,7 @@ object Admin:
           "fused_route" -> Json.Bool(Qwen4.fusedRoute),
           "fused_most" -> Json.num(Qwen4.fusedMost.toDouble), "ahead_most" -> Json.num(Qwen4.aheadMost.toDouble),
           "fused_rows" -> Json.Bool(Qwen4.fusedRows), "prefill_chunk" -> Json.num(MlxBackend.chunkNow.toDouble),
+          "pass_ms" -> Json.num(MlxBackend.passMs),
           "thread_class" -> Json.Bool(MlxBackend.OnThread.interactive),
           "drafts" -> Json.num(MlxBackend.draftsNow.toDouble))
         System.err.println(s"[Info] qwen4 switches: ${now.render}")

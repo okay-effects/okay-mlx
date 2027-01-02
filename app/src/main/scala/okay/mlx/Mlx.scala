@@ -478,6 +478,7 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
     // and a mask over the context: its time grows with both the tokens and the depth), at most `sharedChunk`
     private val aloneChunk = Settings.prefillChunk(name)
     private val chunker = Chunker(MlxBackend.minChunk, aloneChunk)
+    private val passes = PassLimit(MlxBackend.leastPass)
     private val keep = Settings.cacheBytes(name)
     // for the bulk lane: when this request began, and whether it is a batch job's (Switching.batch, set by Main)
     private val born = askedAt
@@ -506,6 +507,9 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
           // a short prompt's little rest goes with the chunk: a pass costs 0.1 s whatever it holds
           val asked = MlxBackend.chunkNow
           val use = if asked > 0 && !shared then math.min(asked, math.max(1, left))
+            else if !shared && MlxBackend.fills(bytes) then
+              val u = passes.of(math.min(chunker.size, cap))
+              if shortPrompt && left <= u * 3 / 2 then left else u
             else { val u = math.min(chunker.size, cap); if shortPrompt && left <= u * 3 / 2 then left else u }
           // the chunk's own run time, measured inside its task: the wall time of the call includes the steps that ran
           // first (the bulk lane's wait), and read as the chunk's cost it shrank every chunk to the floor. Alone too:
@@ -526,7 +530,9 @@ final class MlxBackend private (val name: String, model: Model, chat: Chat, defa
           more = m
           val ms = math.max(1.0, nanos / 1e6)
           if MlxBackend.trace then System.err.println(f"[Trace] chunk $use tokens: $ms%.0f ms (at ${session.prefillAt})")
-          if more then chunker.took(use, ms, target, latency = shared)
+          if more then
+            chunker.took(use, ms, target, latency = shared)
+            if !shared then passes.took(use, ms, MlxBackend.passMs)
         prefilled = true
         leaderDone()
       if cancelled then return None
@@ -624,6 +630,12 @@ object MlxBackend:
   /** the least a shared chunk shrinks to (tokens): at depth even this is a long pass */
   /** how long a chunk may take while the prompt is read alone (ms): the next request waits for at most that */
   val aloneChunkMs: Double = sys.env.get("OKAY_MLX_ALONE_CHUNK_MS").flatMap(_.toDoubleOption).getOrElse(4000.0)
+  /** a pass of a prompt read alone at most about so long (ms), on a model that fills the machine (`PassLimit`), live
+   * (/admin/qwen4 `pass_ms`; OKAY_MLX_PASS_MS; 0: no limit) */
+  @volatile var passMs: Double = sys.env.get("OKAY_MLX_PASS_MS").flatMap(_.toDoubleOption).getOrElse(750.0)
+  val leastPass = 128
+  /** a model of half the machine's memory or more: its weights are what macOS lets go of first */
+  def fills(bytes: Long): Boolean = Ceiling.physicalBytes > 0 && bytes >= Ceiling.physicalBytes / 2
   val minChunk: Int = sys.env.get("OKAY_MLX_MIN_CHUNK").flatMap(_.toIntOption).getOrElse(64)
 
   /** MLX's memory after a request: what its arrays hold, what it keeps for reuse, the most it held */

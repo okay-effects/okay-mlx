@@ -33,3 +33,26 @@ final class Chunker(min: Int, max: Int, start: Int = 256):
     if !fitted && math.abs(next - n) < 0.25 * n then next = if next >= n then n * 1.5 else n / 1.5
     size = math.max(min, math.min(max, math.round(next).toInt))
     size
+
+/** NO PASS OF A LONG READ NEAR A SECOND. A pass uses each layer's weights once, and macOS lets go of GPU memory that is
+ * not used for about a second: on a model that fills the machine the next pass wires it again, takes longer still, and
+ * a read falls from 550 tokens a second to 100-300 (Qwen4 on 36 GB, 2027-01-02: at 57k to 99k deep, always where a
+ * pass of 512 took 0.8-1 s; 256 a pass kept 400-450 to the end at 143k). So two passes in a row over `limitMs` make the
+ * next ones a quarter smaller, and two under half of it a third bigger again, between `least` and what is asked. */
+final class PassLimit(least: Int, step: Int = 32):
+  private var most = Int.MaxValue
+  private var slow = 0
+  private var fast = 0
+
+  /** the next pass's tokens of the `asked` ones */
+  def of(asked: Int): Int = math.min(asked, most)
+
+  /** a pass of `n` tokens took `ms`; `limitMs` 0: no limit */
+  def took(n: Int, ms: Double, limitMs: Double): Unit =
+    if limitMs <= 0 then { most = Int.MaxValue; slow = 0; fast = 0 }
+    else
+      slow = if ms > limitMs then slow + 1 else 0
+      // only a pass the limit made small says that a bigger one would do
+      fast = if ms < limitMs / 2 && n == most then fast + 1 else 0
+      if slow == 2 then { most = math.max(least, n * 3 / 4 / step * step); slow = 0 }
+      else if fast == 2 then { most = (n * 4 / 3 + step - 1) / step * step; fast = 0 }
