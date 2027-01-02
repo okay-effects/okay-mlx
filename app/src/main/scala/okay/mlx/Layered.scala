@@ -39,9 +39,10 @@ object Layered:
   def fewer(now: Int): Int = rungs.takeWhile(_ < now).lastOption.getOrElse(0)
 
   /** the layers a context of `context` bytes needs on copies: what the machine lacks for it beside the weights and the
-   * apps (the context counted twice: its state and the snapshot kept of it) */
+   * apps. The context counted once: no copy of it is held while it is read (mlx-scala's `Session.cutLeast`). Twice,
+   * as before, it moved the model for 12 contexts of a night (2.1 GB and more) with nothing read back from the disk */
   def forContext(ram: Long, bytes: Long, context: Long, apps: Long = apps): Int =
-    val short = bytes + apps + 2 * context - ram
+    val short = bytes + apps + context - ram
     if short <= 0 then 0 else atLeast(math.ceil(short.toDouble / layerBytes).toInt)
 
   /** the layers on copies wanted: `least` for the context about to run; `read` GB/s over `busy` seconds of work since

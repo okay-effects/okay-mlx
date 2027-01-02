@@ -6,10 +6,11 @@ class LayeredSuite extends munit.FunSuite:
   private val second = 1_000_000_000L
   private val (ram, qwen4) = (38654705664L, 224 * gb / 10)
 
-  test("the layers a context needs: none for short ones on a 36 GB Mac, some for 150k tokens, more on less memory"):
+  test("the layers a context needs: none for short ones on a 36 GB Mac, some for 248k tokens, more on less memory"):
     assertEquals(Layered.forContext(ram, qwen4, 0L, 12 * gb), 0)
     assertEquals(Layered.forContext(ram, qwen4, 20000L * 24000, 12 * gb), 0)
-    assertEquals(Layered.forContext(ram, qwen4, 150000L * 24000, 12 * gb), 10)   // 7.2 GB, 4.3 there
+    assertEquals(Layered.forContext(ram, qwen4, 150000L * 24000, 12 * gb), 0)    // 3.6 GB, 4.3 there
+    assertEquals(Layered.forContext(ram, qwen4, 248000L * 24000, 12 * gb), 5)    // 6.0
     assertEquals(Layered.forContext(32 * gb, qwen4, 0L, 12 * gb), 10)
     assertEquals(Layered.forContext(24 * gb, qwen4, 0L, 12 * gb), 40)
 

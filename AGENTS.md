@@ -124,9 +124,10 @@ Build: `sbt test` (the backend on Qwen3-4B, skipped without it), `sbt "appNative
 
 ## Qwen4 managed (2026-12-08)
 
-- Checkpoints: mlx-scala `Session` keeps the state of a long prompt every `MLX_SCALA_CHECKPOINT` (16384) tokens, the
-  latest alone (`PrefixCache.remove`): a prefill cut off by a cancel, a client gone or a reload continues from there
-  (4096 of 17414 cached after a cancel, tested). `/admin/status` shows `prefill_done/prefill_total` per generation,
+- A prompt CUT OFF (a cancel, a client gone, a reload) keeps its state once, as its session closes, when it is
+  `MLX_SCALA_CHECKPOINT` (4096) tokens or more past its last kept place, and continues from there. Until 2027-01-02 a
+  copy was kept every 16384 tokens while it was read: 1.9 GB at 130k tokens, when the weights most needed the memory.
+  `/admin/status` shows `prefill_done/prefill_total` per generation,
   `waiting` (heavy requests queued), `prefix_cache` (memory and disk entries and bytes).
 - Controls: `POST /admin/cancel` (all generations stopped, waiters dropped), `POST /admin/slots {"slots": 32}` (by hand,
   until the ladder moves it), `POST /admin/prefixes {"action": "persist"|"clear"}`.
@@ -334,9 +335,8 @@ every `OKAY_MLX_HEAP_BACK_SECONDS` (30; 0: never) while requests come and once a
 under the block allocator's lock, compiled against the headers of the nativelib that is linked (`build.sbt` unpacks
 them); without the collector's define it does not compile, rather than doing nothing. A lower
 `GC_MAXIMUM_HEAP_SIZE` is not the way: 1 GB crashed on a 20k prompt.
-ON TRIAL since 2027-01-02 05:52: :8090 has 5 GB there (its plist; 12 before). With 12 the heap's extent went from 4 to
-10 GB in a read of 130k tokens and stayed, and the gateway wrote 4-13 tok/s until it was restarted. NOT CHECKED: that
-5 is enough for a prompt of 85k or more; if it is not, the gateway dies there. Then put 12g back and restart.
+5 GB was tried on :8090 on 2027-01-02 for a quarter of an hour and taken back to 12: the gateway slow after a long
+read was the hot copies' ladder (`Layered.prompts`), not the heap, and 4.8 GB were seen at 85k tokens.
 
 Live on Qwen4, requests of 3–4k tokens one after another: 1.0–1.7 GB given back a time, 0.14–0.15 s to collect and
 0.02 s to return; between two times the heap grows again (0.8–2.4 GB seen).
